@@ -252,7 +252,9 @@ impl App {
         if to != was {
             self.point(n, None);
             let old = self.screens.iter().find(|s| s.m.id == was);
-            self.brought = old.and_then(|s| s.surface(Slot::Sheet)?.page.scrolled()).map(|s| (to, s.0));
+            let far = old.and_then(|s| s.surface(Slot::Sheet)?.page.scrolled()).map(|s| s.0);
+            // There and back before anything was shown.
+            self.brought = far.or(self.brought.map(|b| b.1)).map(|y| (to, y));
             if let Some(p) = &mut self.shown.panel {
                 p.monitor = to;
             }
@@ -585,7 +587,8 @@ impl App {
 
     fn release(&mut self, h: isize, button: Button, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
-        if matches!(self.grab, Grab::Window) {
+        // Where it is let go is what counts.
+        if matches!(self.grab, Grab::Window | Grab::Sheet(..)) {
             self.moved(h, sx, sy);
         }
         let (x, y) = self.screens[n].desktop_point(sx, sy);

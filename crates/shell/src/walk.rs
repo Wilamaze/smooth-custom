@@ -421,7 +421,8 @@ fn walks_through_everything() {
             w.wait(600);
             same!(w, w.a.panel(), Some(&What::Player), "it left before one could press");
             // A click on the song shows everything, and that stays.
-            w.press(slot, |a| matches!(a, Act::Open(What::Home)));
+            let r = w.rect(slot);
+            w.click((r.x + 70.0, r.y + 76.0));
             same!(w, w.a.panel(), Some(&What::Home), "the click did nothing");
             w.move_to((300.0, 300.0));
             w.wait(600);
@@ -477,6 +478,7 @@ fn walks_through_everything() {
         let from = (r.x + r.w * 0.6, r.y + 12.0);
         w.move_to(from);
         w.button(true, from);
+        ok!(w, matches!(w.a.grab, Grab::Sheet(..)), "not taken at {from:?} of {r:?}");
         for x in [from.0 + 30.0, m.w as f32 / w.a.screens[0].scale - 5.0, m.w as f32 / w.a.screens[0].scale + r.w * 0.8] {
             w.move_to((x, from.1 + 20.0));
             w.wait(120);
