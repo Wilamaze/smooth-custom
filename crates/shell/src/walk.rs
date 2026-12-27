@@ -10,13 +10,17 @@ struct Walk {
     a: App,
     /// What is being tried, for the message when it goes wrong.
     step: String,
+    /// What was not as it should be. The walk goes on, so that one run tells everything.
+    bad: Vec<String>,
 }
 impl Walk {
     fn new() -> Walk {
+        // Kept until the test ends.
+        std::mem::forget(crate::app::prepare().expect("no queue"));
         let home = std::env::temp_dir().join(format!("smooth-walk-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&home);
         unsafe { std::env::set_var("SMOOTH_HOME", &home) };
-        let mut w = Walk { a: App::new(Run { trial: true, hands_off: true, screens: 0 }).expect("it does not start"), step: "start".into() };
+        let mut w = Walk { a: App::new(Run { trial: true, hands_off: true, screens: 0 }).expect("it does not start"), step: "start".into(), bad: vec![] };
         w.wait(1500);
         w
     }
@@ -27,7 +31,15 @@ impl Walk {
             self.a.after(Tick::Second, 15);
             self.a.one_turn();
         }
-        assert_eq!(self.a.broken, 0, "{}: something could not be shown", self.step);
+        let n = std::mem::take(&mut self.a.broken);
+        self.check(n == 0, format!("{n} pictures could not be shown"));
+    }
+    fn check(&mut self, ok: bool, what: String) {
+        if !ok {
+            let s = format!("[{}] {what}", self.step);
+            println!("{s}");
+            self.bad.push(s);
+        }
     }
     fn at(&mut self, s: &str) {
         self.step = s.into();
@@ -70,10 +82,18 @@ impl Walk {
         self.move_to((300.0, 300.0));
         self.wait(350);
     }
-    fn fits(&self, slot: Slot) {
+    fn fits(&mut self, slot: Slot) {
         let (r, c) = (self.rect(slot), self.a.screens[0].ctx);
-        assert!(r.x >= 0.0 && r.y >= 0.0 && r.right() <= c.w + 0.5 && r.bottom() <= c.h + 0.5, "{}: {slot:?} {r:?} on {}x{}", self.step, c.w, c.h);
+        self.check(r.x >= 0.0 && r.y >= 0.0 && r.right() <= c.w + 0.5 && r.bottom() <= c.h + 0.5, format!("{slot:?} {r:?} on {}x{}", c.w, c.h));
     }
+}
+
+macro_rules! ok {
+    ($w:ident, $c:expr) => { ok!($w, $c, "{}", stringify!($c)) };
+    ($w:ident, $c:expr, $($m:tt)*) => {{ let c = $c; let m = format!($($m)*); $w.check(c, m); }};
+}
+macro_rules! same {
+    ($w:ident, $a:expr, $b:expr $(, $($m:tt)*)?) => {{ let m = { let (a, b) = (&$a, &$b); (a != b).then(|| format!("{a:?} is not {b:?}")) }; $w.check(m.is_none(), m.unwrap_or_default()); }};
 }
 
 const APPS: Slot = Slot::Bar(Island::Apps);
@@ -89,7 +109,7 @@ fn cog(a: &Act) -> bool {
 #[ignore]
 fn walks_through_everything() {
     let mut w = Walk::new();
-    assert_eq!(w.a.screens[0].side, Side::Here, "the bar is not there");
+    same!(w, w.a.screens[0].side, Side::Here, "the bar is not there");
     for s in [APPS, STATUS, Slot::Bar(Island::Pill)] {
         w.fits(s);
     }
@@ -97,51 +117,51 @@ fn walks_through_everything() {
     w.at("Start opens out of the apps");
     let was = w.rect(APPS);
     w.press(APPS, start);
-    assert_eq!((w.a.panel(), w.a.screens[0].grown), (Some(&What::Start), Some(Island::Apps)));
-    assert_eq!(w.what(APPS), Some(What::Start));
+    same!(w, (w.a.panel(), w.a.screens[0].grown), (Some(&What::Start), Some(Island::Apps)));
+    same!(w, w.what(APPS), Some(What::Start));
     let now = w.rect(APPS);
-    assert!(now.x <= was.cx() && now.right() >= was.cx(), "Start {now:?} is not where the apps were: {was:?}");
+    ok!(w, now.x <= was.cx() && now.right() >= was.cx(), "Start {now:?} is not where the apps were: {was:?}");
     w.fits(APPS);
     w.at("Escape closes it");
     w.a.input(Ev::Key(VK_ESCAPE.0));
     w.wait(450);
-    assert!(w.a.panel().is_none());
-    assert_eq!(w.what(APPS), Some(What::Island(Island::Apps)));
+    ok!(w, w.a.panel().is_none());
+    same!(w, w.what(APPS), Some(What::Island(Island::Apps)));
 
     w.at("the clock opens Home where it is");
     w.press(STATUS, |a| matches!(a, Act::Toggle(What::Home)));
-    assert_eq!((w.what(STATUS), w.a.screens[0].grown), (Some(What::Home), Some(Island::Status)));
+    same!(w, (w.what(STATUS), w.a.screens[0].grown), (Some(What::Home), Some(Island::Status)));
     w.fits(STATUS);
     w.close();
 
     w.at("the settings stay while other things open");
     w.press(STATUS, cog);
-    assert!(matches!(w.what(Slot::Sheet), Some(What::Settings(_))));
+    ok!(w, matches!(w.what(Slot::Sheet), Some(What::Settings(_))));
     w.a.input(Ev::Key(VK_ESCAPE.0));
     w.wait(300);
-    assert!(matches!(w.a.panel(), Some(What::Settings(_))), "Escape closed the settings");
+    ok!(w, matches!(w.a.panel(), Some(What::Settings(_))), "Escape closed the settings");
     w.press(APPS, start);
-    assert_eq!(w.a.panel(), Some(&What::Start));
-    assert!(w.a.shown.parked.is_some() && matches!(w.what(Slot::Sheet), Some(What::Settings(_))), "the settings are gone");
+    same!(w, w.a.panel(), Some(&What::Start));
+    ok!(w, w.a.shown.parked.is_some() && matches!(w.what(Slot::Sheet), Some(What::Settings(_))), "the settings are gone");
     // A press on the settings brings them back.
     let r = w.rect(Slot::Sheet);
     w.click((r.x + 60.0, r.y + 24.0));
-    assert!(matches!(w.a.panel(), Some(What::Settings(_))) && w.a.shown.parked.is_none());
-    assert_eq!(w.what(APPS), Some(What::Island(Island::Apps)));
+    ok!(w, matches!(w.a.panel(), Some(What::Settings(_))) && w.a.shown.parked.is_none());
+    same!(w, w.what(APPS), Some(What::Island(Island::Apps)));
     w.a.start_over();
     w.wait(900);
-    assert!(matches!(w.what(Slot::Sheet), Some(What::Settings(_))), "the settings did not come back with the screen");
+    ok!(w, matches!(w.what(Slot::Sheet), Some(What::Settings(_))), "the settings did not come back with the screen");
     w.press(Slot::Sheet, |a| matches!(a, Act::Close));
-    assert!(w.a.panel().is_none() && w.what(Slot::Sheet).is_none(), "the button did not close the settings");
+    ok!(w, w.a.panel().is_none() && w.what(Slot::Sheet).is_none(), "the button did not close the settings");
 
     w.at("floating panels");
     w.a.set(|c| c.bar.floating_panels = true);
     w.wait(200);
     let button = w.find(APPS, start);
     w.click(button);
-    assert_eq!((w.what(Slot::Pop), w.what(APPS)), (Some(What::Start), Some(What::Island(Island::Apps))));
+    same!(w, (w.what(Slot::Pop), w.what(APPS)), (Some(What::Start), Some(What::Island(Island::Apps))));
     let r = w.rect(Slot::Pop);
-    assert!(r.x <= button.0 && r.right() >= button.0, "{r:?} does not lie above {button:?}");
+    ok!(w, r.x <= button.0 && r.right() >= button.0, "{r:?} does not lie above {button:?}");
     w.fits(Slot::Pop);
     w.close();
     w.a.set(|c| c.bar.floating_panels = false);
@@ -152,7 +172,7 @@ fn walks_through_everything() {
     w.a.dirty |= topic::ALL;
     w.wait(500);
     w.press(Slot::Bar(Island::Call), |a| matches!(a, Act::Toggle(What::Widget(Island::Call))));
-    assert_eq!(w.a.screens[0].grown, Some(Island::Call));
+    same!(w, w.a.screens[0].grown, Some(Island::Call));
     w.press(Slot::Bar(Island::Call), |a| matches!(a, Act::CallMic));
     w.a.st.call = None;
     w.a.st.downloads.clear();
@@ -175,7 +195,7 @@ fn walks_through_everything() {
                 w.at(&format!("{what:?} as {d:?}"));
                 w.a.open(what.clone(), None, None);
                 w.wait(180);
-                assert_eq!(w.a.panel(), Some(what), "{}", w.step);
+                same!(w, w.a.panel(), Some(what), "{}", w.step);
                 let slot = w.a.front().unwrap_or_else(|| panic!("{} is nowhere", w.step)).1;
                 w.fits(slot);
             }
@@ -194,7 +214,7 @@ fn walks_through_everything() {
                 w.a.tint_to((h as f32 * 60.0, 0.8, 0.5));
                 w.wait(25);
             }
-            assert!(w.a.st.ink_color(ink).1, "{ink:?} was not taken");
+            ok!(w, w.a.st.ink_color(ink).1, "{ink:?} was not taken");
         }
     }
     w.wait(200);
@@ -214,10 +234,10 @@ fn walks_through_everything() {
             w.move_to((r.x + 6.0 + (r.w - 12.0) * i as f32 / 29.0, r.cy()));
             w.wait(16);
         }
-        assert_eq!(w.rect(APPS).h > rest, big, "the bar did not do what it was told");
+        same!(w, w.rect(APPS).h > rest, big, "the bar did not do what it was told");
         w.move_to((300.0, 300.0));
         w.wait(300);
-        assert_eq!(w.rect(APPS).h, rest);
+        same!(w, w.rect(APPS).h, rest);
     }
 
     w.at("names while pointing");
@@ -229,7 +249,11 @@ fn walks_through_everything() {
         w.wait(100);
         w.move_to(at);
         w.wait(800);
-        assert_eq!(w.a.shown.tip.is_some(), on, "names {on}");
+        same!(w, w.a.shown.tip.is_some(), on, "names {on}");
     }
     w.close();
+    if !w.bad.is_empty() {
+        let bad = w.bad.join(" | ");
+        panic!("{} things: {bad}", w.bad.len());
+    }
 }

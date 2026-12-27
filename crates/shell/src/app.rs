@@ -2513,14 +2513,18 @@ fn step_aside_game(enabled: bool, was_game: bool, covered: bool, front_is_game: 
     enabled && (covered && front_is_game || was_game && front_is_shell_overlay)
 }
 
-/// Start the interface and stay in it until the end.
-pub fn start(run: Run) -> Result<()> {
+/// What Windows wants of a thread before it shows anything.
+pub fn prepare() -> Result<windows::System::DispatcherQueueController> {
     unsafe { RoInitialize(RO_INIT_SINGLETHREADED)? };
-    // Animations need it for as long as the thread runs.
-    let _queue =
-        unsafe { CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA })? };
+    let queue = unsafe { CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA })? };
     // For dragging things onto the bar.
     unsafe { windows::Win32::System::Ole::OleInitialize(None)? };
+    Ok(queue)
+}
+/// Start the interface and stay in it until the end.
+pub fn start(run: Run) -> Result<()> {
+    // Animations need it for as long as the thread runs.
+    let _queue = prepare()?;
     App::new(run)?.main_loop();
     Ok(())
 }
