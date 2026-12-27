@@ -48,7 +48,7 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
         y += 52.0 + 10.0;
     }
     if tab(st).is_some() {
-        y += 36.0 + 10.0 + LIST + 10.0;
+        y += 36.0 + 10.0 + if h.lists { LIST + 10.0 } else { 0.0 };
     }
     if h.calendar {
         y += 34.0 + 22.0 + weeks(st) as f32 * 40.0 + 8.0 + agenda_height(st) + 8.0 + 40.0 + PAD - 4.0;
@@ -95,11 +95,21 @@ pub fn draw(ui: &mut Ui) {
                     Tab::Todo => (tr("To do"), st.todos.iter().filter(|t| !t.done).count()),
                     Tab::Notes => (tr("Notifications"), st.unread()),
                 };
-                (if n > 0 { format!("{name}  {n}") } else { name.to_string() }, t == on, Act::Tab(t))
+                (if n > 0 { format!("{name}  {n}") } else { name.to_string() }, t == on && h.lists, Act::Tab(t))
             })
             .collect();
-        ui.segments(a.cut_top(36.0), &items);
+        let mut row = a.cut_top(36.0);
+        let (glyph, label) = if h.lists { (g::UP, "Minimize") } else { (g::DOWN, "Show") };
+        let b = row.cut_right(34.0).center(34.0, 34.0);
+        ui.p.icon(glyph, b, 11.0, c.dim);
+        let s = ui.spot(b, label, 11.0, Act::Lists);
+        s.role = Role::Toggle(h.lists);
+        s.tip = Some(label.into());
+        row.cut_right(6.0);
+        ui.segments(row, &items);
         a.cut_top(10.0);
+    }
+    if let Some(on) = tab(st).filter(|_| h.lists) {
         let mut list = a.cut_top(LIST);
         a.cut_top(10.0);
         if on == Tab::Todo {

@@ -1,7 +1,8 @@
-//! Fetching documents, and new versions of the program.
+//! Fetching the weather and the calendars of the user. This build talks to the two addresses of Open-Meteo and to
+//! whoever has a calendar that the user added. GitHub is asked for a new version only when the user wants to know.
 use std::ffi::c_void;
 use windows::core::*;
-use windows::Win32::Foundation::E_INVALIDARG;
+use windows::Win32::Foundation::{E_ACCESSDENIED, E_INVALIDARG};
 use windows::Win32::Networking::WinHttp::*;
 
 struct Handle(*mut c_void);
@@ -24,8 +25,27 @@ impl Drop for Handle {
 
 const LIMIT: usize = 8 << 20;
 
+/// The only computers this program asks for anything by itself.
+const HOSTS: [&str; 2] = ["api.open-meteo.com", "geocoding-api.open-meteo.com"];
+fn allowed(host: &str, port: u16) -> bool {
+    port == 443 && HOSTS.iter().any(|h| h.eq_ignore_ascii_case(host))
+}
+
 pub fn get(url: &str) -> Result<String> {
-    fetch(url, LIMIT, |_| {}).map(|b| String::from_utf8_lossy(&b).into_owned())
+    fetch(url, LIMIT, false).map(|b| String::from_utf8_lossy(&b).into_owned())
+}
+/// A calendar from an address the user has typed in. It may be anywhere, but only over https, and Apple sometimes
+/// answers with the address of another of its computers.
+pub fn calendar(url: &str) -> Result<String> {
+    fetch(url, LIMIT, true).map(|b| String::from_utf8_lossy(&b).into_owned())
+}
+/// The answer of GitHub about the project this program was built from, and the files of its releases. Only asked when
+/// the user wants to know. What comes back is checked against its sum by whoever asks.
+pub fn github(url: &str, limit: usize, so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
+    if !["https://api.github.com/", "https://github.com/"].iter().any(|h| url.starts_with(h)) {
+        return Err(E_ACCESSDENIED.into());
+    }
+    fetch_telling(url, limit, true, so_far)
 }
 /// The server has answered that there is no such thing.
 pub fn missing(e: &Error) -> bool {
@@ -35,8 +55,12 @@ fn status(code: u32) -> HRESULT {
     HRESULT(0x8019_0000u32 as i32 | code as i32)
 }
 
-/// Not more than about `limit` bytes. `so_far` hears how many there are.
-pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
+/// Not more than about `limit` bytes. `chosen`: the user has chosen this address.
+fn fetch(url: &str, limit: usize, chosen: bool) -> Result<Vec<u8>> {
+    fetch_telling(url, limit, chosen, |_| {})
+}
+/// `so_far` hears how many bytes there are.
+fn fetch_telling(url: &str, limit: usize, chosen: bool, mut so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
     unsafe {
         let wide: Vec<u16> = url.encode_utf16().collect();
         // A length of 0 tells WinHTTP to look for a terminating NUL, which wide does not have.
@@ -50,6 +74,9 @@ pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<V
             return Err(E_INVALIDARG.into());
         }
         let host = HSTRING::from_wide(std::slice::from_raw_parts(u.lpszHostName.0, u.dwHostNameLength as usize));
+        if !chosen && !allowed(&host.to_string_lossy(), u.nPort) {
+            return Err(E_ACCESSDENIED.into());
+        }
         // SAFETY: the host pointer lies inside wide, which outlives this block.
         let after = u.lpszHostName.0.offset_from(wide.as_ptr()) as usize + u.dwHostNameLength as usize;
         let path = HSTRING::from_wide(&request_path(&wide[after..]));
@@ -59,6 +86,9 @@ pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<V
         // No compression: with it, reading fails on some machines, and the documents are small.
         let c = Handle::new(WinHttpConnect(s.0, &host, u.nPort, 0))?;
         let r = Handle::new(WinHttpOpenRequest(c.0, w!("GET"), &path, None, None, std::ptr::null(), WINHTTP_FLAG_SECURE))?;
+        // An answer that points somewhere else is not followed, or for a calendar only to another https address.
+        let policy = if chosen { WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP } else { WINHTTP_OPTION_REDIRECT_POLICY_NEVER };
+        WinHttpSetOption(Some(r.0 as _), WINHTTP_OPTION_REDIRECT_POLICY, Some(&policy.to_ne_bytes()))?;
         WinHttpSendRequest(r.0, None, None, 0, 0, 0)?;
         WinHttpReceiveResponse(r.0, std::ptr::null_mut())?;
         let (mut code, mut n) = (0u32, 4u32);
@@ -116,8 +146,23 @@ mod tests {
         assert_eq!(path(":443/cal.ics#top"), "/cal.ics");
     }
     #[test]
+    fn nobody_but_the_weather_is_asked() {
+        assert!(allowed("api.open-meteo.com", 443) && allowed("Geocoding-API.open-meteo.com", 443));
+        for h in ["api.github.com", "github.com", "open-meteo.com", "api.open-meteo.com.example.com", "evil-api.open-meteo.com", ""] {
+            assert!(!allowed(h, 443), "{h}");
+        }
+        assert!(!allowed("api.open-meteo.com", 8443));
+        for u in ["https://github.com.example.com/a", "http://github.com/a", "https://example.com/https://github.com/", "https://api.github.com"] {
+            assert_eq!(github(u, 10, |_| {}).unwrap_err().code(), E_ACCESSDENIED, "{u}");
+        }
+        for u in ["https://github.com/", "https://api.open-meteo.com@example.com/", "https://example.com/?api.open-meteo.com"] {
+            assert_eq!(get(u).unwrap_err().code(), E_ACCESSDENIED, "{u}");
+        }
+    }
+    #[test]
     fn only_https_is_fetched() {
-        assert!(fetch("http://example.com/a", 10, |_| {}).is_err());
-        assert!(fetch("", 10, |_| {}).is_err());
+        assert!(fetch("http://example.com/a", 10, false).is_err());
+        assert!(fetch("", 10, false).is_err());
+        assert!(calendar("http://example.com/a.ics").is_err());
     }
 }

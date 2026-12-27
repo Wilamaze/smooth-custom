@@ -6,16 +6,46 @@ use crate::ui::*;
 use smooth_core::config::*;
 use smooth_core::date::minutes;
 use smooth_core::i18n::{plural, tr};
-use smooth_core::release::Version;
 use smooth_core::usage::seats;
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
 
 pub const W: f32 = 880.0;
 pub const H: f32 = 620.0;
+/// Smaller than this and the rows would not look right.
+const LEAST: (f32, f32) = (700.0, 480.0);
 const NAV: f32 = 216.0;
 const ROW_PAD: f32 = 16.0;
 const ROW_RADIUS: f32 = 14.0;
+
+/// How small and how large they can be on this screen.
+fn limits(ctx: Ctx) -> ((f32, f32), (f32, f32)) {
+    let most = ((ctx.w - 24.0).max(1.0), (ctx.h - 90.0).max(1.0));
+    ((LEAST.0.min(most.0), LEAST.1.min(most.1)), most)
+}
+pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
+    let (least, most) = limits(ctx);
+    let (w, h) = st.sheet_size.unwrap_or((W, H));
+    (w.clamp(least.0, most.0), h.clamp(least.1, most.1))
+}
+/// Where they are after an edge was pulled that far.
+pub fn pulled(ctx: Ctx, was: Rect, edge: (i8, i8), by: (f32, f32)) -> Rect {
+    use crate::layout::MARGIN;
+    let (least, most) = limits(ctx);
+    let mut r = smooth_core::layout::pulled(was, edge, by, least, rect(MARGIN, MARGIN, ctx.w - 2.0 * MARGIN, ctx.h - 2.0 * MARGIN));
+    // The edge that is not pulled stays, also when there is no more to have.
+    if r.w > most.0 {
+        r = rect(if edge.0 < 0 { r.right() - most.0 } else { r.x }, r.y, most.0, r.h);
+    }
+    if r.h > most.1 {
+        r = rect(r.x, if edge.1 < 0 { r.bottom() - most.1 } else { r.y }, r.w, most.1);
+    }
+    r
+}
+/// The words somebody is looking for in the settings.
+pub fn query(st: &State) -> Vec<String> {
+    st.draft(Field::Settings).to_lowercase().split_whitespace().map(str::to_string).collect()
+}
 
 fn page(p: Page) -> (char, &'static str) {
     match p {
@@ -27,7 +57,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Alerts => (g::BELL, tr("Notifications")),
         Page::Keys => (g::KEYBOARD, tr("Shortcuts")),
         Page::Ai => (g::BOLT, tr("AI limits")),
-        Page::Feeds => (g::GLOBE, tr("Weather and accounts")),
+        Page::Feeds => (g::GLOBE, "Weather and calendar"),
         Page::Privacy => (g::SHIELD, tr("Privacy")),
         Page::About => (g::INFO, tr("About")),
     }
@@ -42,10 +72,14 @@ pub fn draw(ui: &mut Ui, p: Page) {
     mark(ui, top.cut_left(22.0).center(20.0, 20.0));
     top.cut_left(10.0);
     ui.text(smooth_core::APP, top, 15.0, 600, c.text);
-    nav.cut_top(6.0);
+    ui.field(nav.cut_top(36.0), Field::Settings, "Search settings", Some(g::SEARCH), 13.0);
+    nav.cut_top(10.0);
+    let find = query(ui.st);
+    // A low window has lower lines, so that all pages can be seen.
+    let line = (nav.h / Page::ALL.len() as f32).min(40.0);
     for x in Page::ALL {
-        let r = nav.cut_top(40.0).inset(0.0, 1.5);
-        let on = x == p;
+        let r = nav.cut_top(line).inset(0.0, 1.5);
+        let on = x == p && find.is_empty();
         let (gl, name) = page(x);
         if on {
             ui.out.ring = Some((r, 12.0));
@@ -63,58 +97,124 @@ pub fn draw(ui: &mut Ui, p: Page) {
     let mut a = a.inset(26.0, 16.0);
     let mut head = a.cut_top(42.0);
     ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), g::CLOSE, tr("Close"), Act::Close);
-    ui.text(page(p).1, head, 20.0, 600, c.text);
+    ui.text(if find.is_empty() { page(p).1 } else { "Search results" }, head, 20.0, 600, c.text);
     a.cut_top(8.0);
     // Measure the page by laying it out without painting.
     let h = {
-        let mut l = List { ui, a: rect(0.0, 0.0, a.w, 1e5), dry: true };
-        rows(&mut l, p);
+        let mut l = List::new(ui, rect(0.0, 0.0, a.w, 1e5), true);
+        l.all(p);
         1e5 - l.a.h
     };
+    if !find.is_empty() && h <= 0.0 {
+        return ui.empty(a, g::SEARCH, tr("Nothing found"), "Try another word, like \u{201c}theme\u{201d} or \u{201c}clock\u{201d}");
+    }
     ui.out.body = Some((a, h + 12.0));
 }
 
 pub fn body(ui: &mut Ui, p: Page) {
     let a = ui.p.area();
-    rows(&mut List { ui, a, dry: false }, p);
+    List::new(ui, a, false).all(p);
 }
 
 struct List<'u, 'a, 'p> {
     ui: &'u mut Ui<'a, 'p>,
     a: Rect,
     dry: bool,
+    /// The words that are looked for. Without any, all rows are shown.
+    find: Vec<String>,
+    /// The page and the section the next row is in, and whether that has been written down.
+    page: &'static str,
+    part: String,
+    told: bool,
 }
 
 type Pick<'x> = (&'x str, bool, Change);
 
-impl List<'_, '_, '_> {
+impl<'u, 'a, 'p> List<'u, 'a, 'p> {
+    fn new(ui: &'u mut Ui<'a, 'p>, a: Rect, dry: bool) -> Self {
+        let find = query(ui.st);
+        List { ui, a, dry, find, page: "", part: String::new(), told: false }
+    }
+    /// The rows of a page, or of every page those that somebody is looking for.
+    fn all(&mut self, p: Page) {
+        if self.find.is_empty() {
+            return rows(self, p);
+        }
+        for p in Page::ALL {
+            (self.page, self.part, self.told) = (page(p).1, String::new(), false);
+            rows(self, p);
+        }
+    }
     fn section(&mut self, s: &str) {
+        if self.find.is_empty() {
+            self.heading(s);
+        } else {
+            // Written down once there is a row to go with it.
+            (self.part, self.told) = (s.into(), false);
+        }
+    }
+    fn heading(&mut self, s: &str) {
         self.a.cut_top(8.0);
         let r = self.a.cut_top(28.0);
         if !self.dry {
             self.ui.text(s, r.inset(4.0, 0.0), 12.5, 600, self.ui.c.dim);
         }
     }
+    /// Whether a row is to be shown: every word is somewhere in it, or in where it is.
+    fn wanted(&mut self, title: &str, sub: &str, more: &str) -> bool {
+        if self.find.is_empty() {
+            return true;
+        }
+        let all = [self.page, &self.part, title, sub, more].join("\n").to_lowercase();
+        if !self.find.iter().all(|w| all.contains(w.as_str())) {
+            return false;
+        }
+        if !std::mem::replace(&mut self.told, true) {
+            let s = if self.part.is_empty() || self.part == self.page { self.page.to_string() } else { format!("{}  \u{203a}  {}", self.page, self.part) };
+            self.heading(&s);
+        }
+        true
+    }
     /// Inline controls use the padded content area. A switch uses the entire card.
     fn row(&mut self, title: &str, sub: &str, ctl: f32) -> Option<Rect> {
-        self.card(title, sub, ctl).map(|r| r.inset(ROW_PAD, 0.0))
+        self.place(title, sub, ctl, false, "").map(|r| r.inset(ROW_PAD, 0.0))
     }
     fn card(&mut self, title: &str, sub: &str, ctl: f32) -> Option<Rect> {
-        let r = self.a.cut_top(if sub.is_empty() { 50.0 } else { 62.0 }).inset(0.0, 3.0);
+        self.place(title, sub, ctl, false, "")
+    }
+    /// The card of a row, or the part of it for the control: below the words when there is no room beside them.
+    fn place(&mut self, title: &str, sub: &str, ctl: f32, below: bool, more: &str) -> Option<Rect> {
+        if !self.wanted(title, sub, more) {
+            return None;
+        }
+        let inner = self.a.w - 2.0 * ROW_PAD;
+        let below = below || ctl > 60.0 && inner - ctl - 14.0 < self.ui.p.measure(title, 13.5, 400).max(if sub.is_empty() { 0.0 } else { 120.0 });
+        // Words that do not fit go on in a second line. Before there is a third one, the control goes below them.
+        let more = |w: f32| if sub.is_empty() || self.ui.p.measure(sub, 12.0, 400) <= w { 0.0 } else { (self.ui.p.shared().measure(sub, 12.0, 400, Some(w)).1 - 16.0).clamp(0.0, 64.0).ceil() };
+        let beside = inner - ctl - 14.0;
+        let below = below || ctl > 60.0 && more(beside) > 20.0;
+        let w = if below { inner } else { beside };
+        let more = more(w);
+        let words = if sub.is_empty() { 50.0 } else { 62.0 + more };
+        let r = self.a.cut_top(words + if below { 40.0 } else { 0.0 }).inset(0.0, 3.0);
         if self.dry {
             return None;
         }
         let c = self.ui.c;
         self.ui.p.fill(r, ROW_RADIUS, c.card);
         let q = r.inset(ROW_PAD, 0.0);
-        let w = q.w - ctl - 14.0;
+        let top = words - 6.0;
         if sub.is_empty() {
-            self.ui.text(title, rect(q.x, q.y, w, q.h), 13.5, 400, c.text);
+            self.ui.text(title, rect(q.x, q.y, w, top), 13.5, 400, c.text);
         } else {
             self.ui.text(title, rect(q.x, q.y + 9.0, w, 20.0), 13.5, 400, c.text);
-            self.ui.text(sub, rect(q.x, q.y + 29.0, w, 18.0), 12.0, 400, c.faint);
+            if more > 0.0 {
+                self.ui.para(sub, rect(q.x, q.y + 30.0, w, 18.0 + more), 12.0, c.faint);
+            } else {
+                self.ui.text(sub, rect(q.x, q.y + 29.0, w, 18.0), 12.0, 400, c.faint);
+            }
         }
-        Some(r)
+        Some(if below { rect(r.x, r.y + top - 2.0, r.w, 36.0) } else { r })
     }
     fn toggle(&mut self, title: &str, sub: &str, on: bool, f: fn(&mut Config)) {
         self.switch(title, sub, on, Act::Set(Rc::new(f)));
@@ -129,8 +229,15 @@ impl List<'_, '_, '_> {
     }
     fn choose(&mut self, title: &str, sub: &str, items: &[(String, bool, Act)]) {
         let w = items.iter().map(|i| self.ui.p.measure(&i.0, 12.5, 600)).fold(0.0, f32::max) + 26.0;
-        let w = (w * items.len() as f32).min((self.a.w - 2.0 * ROW_PAD) * 0.62);
-        let Some(q) = self.row(title, sub, w) else { return };
+        let (n, inner) = (items.len() as f32, self.a.w - 2.0 * ROW_PAD);
+        // Closer together at first, then with less room for the words; when even that is too tight, below them.
+        let least = (w - 14.0) * n;
+        let room = inner - 14.0 - self.ui.p.measure(title, 13.5, 400).max(if sub.is_empty() { 0.0 } else { 150.0 });
+        let cap = if least <= inner * 0.62 { inner * 0.62 } else { room };
+        let below = least > cap;
+        let w = (w * n).min(if below { inner } else { cap });
+        let labels = items.iter().map(|i| i.0.as_str()).collect::<Vec<_>>().join(" ");
+        let Some(q) = self.place(title, sub, w, below, &labels).map(|r| r.inset(ROW_PAD, 0.0)) else { return };
         let r = rect(q.right() - w, q.cy() - 17.0, w, 34.0);
         let from = self.ui.out.spots.len();
         self.ui.segments(r, items);
@@ -162,6 +269,9 @@ impl List<'_, '_, '_> {
         }
     }
     fn note(&mut self, s: &str) {
+        if !self.find.is_empty() {
+            return;
+        }
         let w = self.a.w - 8.0;
         let h = self.ui.p.shared().measure(s, 12.5, 400, Some(w)).1;
         let r = self.a.cut_top(h + 12.0);
@@ -262,7 +372,7 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Islands"));
             l.note(tr("Drag islands along the bar to arrange them."));
             l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
-            for i in Island::ALL.iter().copied().filter(|i| !i.fixed() && *i != Island::Tray) {
+            for i in Island::ALL.iter().copied().filter(|i| !i.fixed() && *i != Island::Tray && *i != Island::Github) {
                 let on = cfg.bar.order.contains(&i);
                 l.switch(island_name(i), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));
             }
@@ -307,7 +417,7 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Find files"), tr("Uses the index Windows already keeps"), cfg.search.files, |c| c.search.files ^= true);
             l.section(tr("Start"));
             l.toggle(tr("Show recent files"), "", cfg.search.recent, |c| c.search.recent ^= true);
-            l.toggle(tr("Show all apps"), tr("Without them only the pinned ones; search still finds everything"), cfg.search.all_apps, |c| c.search.all_apps ^= true);
+            l.toggle(tr("Show all apps"), "By letter, under your folders; search still finds everything", cfg.search.all_apps, |c| c.search.all_apps ^= true);
             l.section(tr("Good to know"));
             l.note(tr("Type a sum to calculate it, “timer 10” to start a timer, “yt”, “gh”, “wiki” or “maps” and a few words to search there."));
         }
@@ -359,8 +469,8 @@ fn rows(l: &mut List, p: Page) {
                 ("Ctrl + ↵", tr("Open a result as administrator")),
                 ("Esc", tr("Close")),
             ] {
-                if let Some(q) = l.row(t, "", 190.0) {
-                    let w = l.ui.p.measure(k, 12.5, 600) + 20.0;
+                let w = l.ui.p.measure(k, 12.5, 600) + 20.0;
+                if let Some(q) = l.place(t, "", w, false, k).map(|r| r.inset(ROW_PAD, 0.0)) {
                     let r = rect(q.right() - w, q.cy() - 13.0, w, 26.0);
                     l.ui.p.fill(r, 8.0, l.ui.c.track);
                     l.ui.center(k, r, 12.5, 600, l.ui.c.dim);
@@ -399,7 +509,7 @@ fn rows(l: &mut List, p: Page) {
                 let gone = s.clone();
                 l.button(&name, &sub, tr("Remove"), Act::Set(Rc::new(move |c| c.ai.sources.retain(|x| *x != gone))));
             }
-            l.field(tr("Something else"), tr("A JSON file or an https:// address"), Field::Limits, "C:\\…\\limits.json");
+            l.field(tr("Something else"), "A JSON file on this PC", Field::Limits, "C:\\…\\limits.json");
             l.button(tr("Example of such a file"), tr("Any program or script can write one"), tr("Copy"), Act::Copy(EXAMPLE.into()));
             if !st.accounts.is_empty() {
                 l.section(tr("Accounts"));
@@ -442,9 +552,16 @@ fn rows(l: &mut List, p: Page) {
             l.pick(tr("Units"), "", picks!(cfg.weather.units, weather.units; "°C" => Units::Celsius, "°F" => Units::Fahrenheit));
             l.section(tr("Calendars"));
             for (i, u) in cfg.feeds.calendars.iter().enumerate() {
+                let f = st.calendars.get(u);
+                let name = f.and_then(|f| f.name.clone()).unwrap_or(short_url(u));
+                let sub = match f {
+                    None => "Loading\u{2026}".to_string(),
+                    Some(f) if f.ok => format!("{} coming up. Refreshes every half hour", if f.events == 1 { "1 event".into() } else { format!("{} events", f.events) }),
+                    Some(_) => "Could not be loaded. Check that Public Calendar is still on, then remove it and add the link again".to_string(),
+                };
                 l.button(
-                    &short_url(u),
-                    tr("Refreshes every half hour"),
+                    &name,
+                    &sub,
                     tr("Remove"),
                     Act::Set(Rc::new(move |c| {
                         if i < c.feeds.calendars.len() {
@@ -453,9 +570,8 @@ fn rows(l: &mut List, p: Page) {
                     })),
                 );
             }
-            l.field(tr("Add a calendar"), tr("Private .ics address from Google, Outlook or Apple"), Field::Calendar, "https://…");
-            l.section(tr("Accounts"));
-            l.field("GitHub", tr("Shows public contributions of this user"), Field::Github, tr("User name"));
+            l.field(tr("Add a calendar"), "Paste the shared link and press Enter", Field::Calendar, "webcal://\u{2026}");
+            l.note("For Apple: open Calendar on your iPhone, tap Calendars, then the info button next to the calendar. Turn on Public Calendar, tap Share Link and send the link to yourself. Anyone who has that link can see the calendar.");
         }
         Page::Privacy => {
             l.section(tr("What stays here"));
@@ -463,23 +579,24 @@ fn rows(l: &mut List, p: Page) {
             l.note(tr("Login codes are forgotten when Smooth closes, unless you pin one. Notifications are only read while the home panel, the pill or login codes need them."));
             l.toggle(tr("Remember what I copy"), tr("Passwords from password managers are always skipped"), cfg.feeds.clipboard, |c| c.feeds.clipboard ^= true);
             l.section(tr("What goes online"));
-            l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser."));
+            l.note("Weather, once you choose a town: the name you type and the place\u{2019}s coordinates go to Open-Meteo. Calendars, once you add a link: it is read from that address every half hour, and nothing is sent. GitHub is asked for a new version only when you click Check for updates. Nothing else goes online by itself. Web searches and links open in your browser.");
             l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
         }
         Page::About => {
             l.section(smooth_core::APP);
             let u = &st.update;
-            let title = format!("{} {}", tr("Version"), Version::own());
+            let title = format!("{} {}", tr("Version"), crate::update::BUILD);
             let last = || u.looked.map_or(String::new(), |t| tr("looked at {}").replace("{}", &st.clock(minutes(t))));
             match (&u.stage, u.newer()) {
+                _ if !crate::update::possible() => drop(l.row(&title, "This copy has nowhere to look for updates", 0.0)),
                 (Stage::Fetching(_) | Stage::Ready, _) => drop(l.row(&title, tr("Fetching the new version"), 0.0)),
-                (_, Some(r)) => l.button(&title, &tr("Smooth {} is here").replace("{}", &r.version.to_string()), tr("See what is new"), Act::Open(What::Update)),
+                (_, Some(r)) => l.button(&title, &tr("Smooth {} is here").replace("{}", &r.version.to_string()), "Update", Act::Open(What::Update)),
                 (Stage::Looking, _) => drop(l.row(&title, tr("Looking for a new version…"), 0.0)),
-                (Stage::Failed(e), _) => l.button(&title, e, tr("Look again"), Act::LookForUpdate),
-                (Stage::Rest, None) if u.looked.is_some() => l.button(&title, &format!("{} · {}", tr("This is the newest version"), last()), tr("Look again"), Act::LookForUpdate),
-                (Stage::Rest, None) => l.button(&title, "", tr("Look for a new one"), Act::LookForUpdate),
+                (Stage::Failed(e), _) => l.button(&title, e, "Try again", Act::LookForUpdate),
+                (Stage::Rest, None) if u.looked.is_some() => l.button(&title, &format!("{} \u{b7} {}", tr("This is the newest version"), last()), "Check for updates", Act::LookForUpdate),
+                (Stage::Rest, None) => l.button(&title, "Asks GitHub only when you click", "Check for updates", Act::LookForUpdate),
             }
-            l.toggle(tr("Look for new versions"), tr("Asks GitHub a few times a day; nothing is installed by itself"), cfg.general.updates, |c| c.general.updates ^= true);
+            l.note(&format!("A modified copy of Smooth {} by fursonek and contributors, changed by somebody else. Please do not report its problems to them.", smooth_core::release::BASE));
             l.note(tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."));
             l.button(tr("Quit"), tr("The Windows taskbar comes back at once"), tr("Quit"), Act::Quit);
         }

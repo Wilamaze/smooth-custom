@@ -78,6 +78,7 @@ pub enum Call {
 thread_local! {
     static QUEUE: RefCell<VecDeque<Ev>> = const { RefCell::new(VecDeque::new()) };
     static TEXT_CURSOR: Cell<bool> = const { Cell::new(false) };
+    static EDGE_CURSOR: Cell<Option<(i8, i8)>> = const { Cell::new(None) };
     static HIGH: Cell<u16> = const { Cell::new(0) };
     static CALLED: Cell<bool> = const { Cell::new(false) };
     static WATCHED: Cell<isize> = const { Cell::new(0) };
@@ -112,14 +113,32 @@ pub fn next() -> Option<Ev> {
     }
     e
 }
+/// What the pointer looks like now.
+fn set_cursor() {
+    let c = match (EDGE_CURSOR.get(), TEXT_CURSOR.get()) {
+        (Some((0, _)), _) => IDC_SIZENS,
+        (Some((_, 0)), _) => IDC_SIZEWE,
+        (Some((x, y)), _) if x == y => IDC_SIZENWSE,
+        (Some(_), _) => IDC_SIZENESW,
+        (None, true) => IDC_IBEAM,
+        (None, false) => IDC_ARROW,
+    };
+    unsafe {
+        if let Ok(c) = LoadCursorW(None, c) {
+            SetCursor(Some(c));
+        }
+    }
+}
 /// The pointer over text: a text cursor.
 pub fn text_cursor(on: bool) {
     if TEXT_CURSOR.replace(on) != on {
-        unsafe {
-            if let Ok(c) = LoadCursorW(None, if on { IDC_IBEAM } else { IDC_ARROW }) {
-                SetCursor(Some(c));
-            }
-        }
+        set_cursor();
+    }
+}
+/// The pointer over an edge that can be pulled.
+pub fn edge_cursor(e: Option<(i8, i8)>) {
+    if EDGE_CURSOR.replace(e) != e {
+        set_cursor();
     }
 }
 
@@ -180,9 +199,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 push(Ev::Wheel(me, (w.0 >> 16) as i16 as i32, x, y));
             }
             WM_SETCURSOR => {
-                if let Ok(c) = LoadCursorW(None, if TEXT_CURSOR.get() { IDC_IBEAM } else { IDC_ARROW }) {
-                    SetCursor(Some(c));
-                }
+                set_cursor();
                 return LRESULT(1);
             }
             WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),

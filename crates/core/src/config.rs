@@ -236,6 +236,8 @@ pub struct Home {
     pub todo: bool,
     pub notifications: bool,
     pub calendar: bool,
+    /// Whether the stash, the to-dos and the notifications are shown, or only their names.
+    pub lists: bool,
     pub focus_minutes: i64,
 }
 
@@ -252,8 +254,58 @@ pub struct SearchCfg {
     pub engine: Engine,
     pub files: bool,
     pub recent: bool,
-    /// Every app below the pins in Start; without it the search still finds them.
+    /// Every app below the folders in Start; without it the search still finds them.
     pub all_apps: bool,
+    /// Apps kept out of that list, under a heading of their own at its end.
+    pub hidden: Vec<String>,
+    pub folders: Vec<Folder>,
+}
+
+/// Apps kept together in Start.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Folder {
+    pub name: String,
+    pub apps: Vec<String>,
+}
+
+impl SearchCfg {
+    /// A new folder, with these apps in it. Returns which one it is.
+    pub fn new_folder(&mut self, name: &str, apps: Vec<String>) -> usize {
+        let taken = |n: &str| self.folders.iter().any(|f| f.name == n);
+        let name = (1..).map(|i| if i == 1 { name.to_string() } else { format!("{name} {i}") }).find(|n| !taken(n)).unwrap_or_default();
+        self.folders.push(Folder { name, apps });
+        self.folders.len() - 1
+    }
+    /// Put an app into a folder, or take it out.
+    pub fn put(&mut self, folder: usize, id: &str, on: bool) {
+        let Some(f) = self.folders.get_mut(folder) else { return };
+        if !on {
+            f.apps.retain(|a| a != id);
+        } else if !f.apps.iter().any(|a| a == id) {
+            f.apps.push(id.into());
+        }
+    }
+    /// Move an app within its folder to where another one is.
+    pub fn arrange(&mut self, folder: usize, id: &str, to: &str) {
+        let Some(f) = self.folders.get_mut(folder) else { return };
+        let at = |x: &str| f.apps.iter().position(|a| a == x);
+        if let (Some(a), Some(b)) = (at(id), at(to)) {
+            let x = f.apps.remove(a);
+            f.apps.insert(b, x);
+        }
+    }
+    pub fn hide(&mut self, id: &str, on: bool) {
+        self.hidden.retain(|a| a != id);
+        if on {
+            self.hidden.push(id.into());
+        }
+    }
+    /// An app is gone for good.
+    pub fn forget(&mut self, id: &str) {
+        self.hidden.retain(|a| a != id);
+        self.folders.iter_mut().for_each(|f| f.apps.retain(|a| a != id));
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -361,7 +413,7 @@ impl Default for Bar {
 }
 impl Default for Home {
     fn default() -> Self {
-        Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25 }
+        Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, lists: true, focus_minutes: 25 }
     }
 }
 impl Default for WeatherCfg {
@@ -371,7 +423,7 @@ impl Default for WeatherCfg {
 }
 impl Default for SearchCfg {
     fn default() -> Self {
-        Self { engine: Engine::Google, files: true, recent: true, all_apps: true }
+        Self { engine: Engine::Google, files: true, recent: true, all_apps: true, hidden: vec![], folders: vec![] }
     }
 }
 impl Default for Alerts {
@@ -480,6 +532,32 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn folders_and_hidden_apps_are_kept() {
+        let mut s = SearchCfg::default();
+        assert_eq!(s.new_folder("New folder", vec!["steam:1".into()]), 0);
+        assert_eq!(s.new_folder("New folder", vec![]), 1);
+        assert_eq!(s.folders[1].name, "New folder 2");
+        for id in ["steam:2", "a", "steam:2"] {
+            s.put(0, id, true);
+        }
+        s.arrange(0, "a", "steam:1");
+        assert_eq!(s.folders[0].apps, ["a", "steam:1", "steam:2"]);
+        s.put(0, "steam:1", false);
+        s.put(9, "x", true);
+        s.arrange(0, "gone", "a");
+        s.hide("a", true);
+        s.hide("a", true);
+        s.hide("b", true);
+        let c = Config { search: s, ..Default::default() };
+        let mut again = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert_eq!(again, c);
+        again.search.forget("a");
+        assert_eq!((again.search.hidden.len(), again.search.folders[0].apps.len()), (1, 1));
+        // The settings of an older version know nothing of all this.
+        let old = Config::parse("[search]\nrecent = false\n[home]\ntodo = false");
+        assert!(old.search.folders.is_empty() && old.home.lists && !old.home.todo && !old.search.recent);
+    }
     #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
         let mut c = Config::parse("[bar]\nmagnify = false");

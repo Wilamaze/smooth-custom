@@ -14,6 +14,14 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 use windows::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, DETACHED_PROCESS};
 
+/// The version of this program.
+pub const BUILD: &str = env!("CARGO_PKG_VERSION");
+
+/// Whether there is anybody to ask for a new version.
+pub fn possible() -> bool {
+    !REPO.is_empty()
+}
+
 /// What came of looking for a new version.
 pub enum Answer {
     Newest(Release),
@@ -46,23 +54,14 @@ pub fn clean_beside(exe: &Path) {
     }
 }
 
-/// GitHub shows a private repository only to those who have signed in, and `gh` has, if it is there.
-/// Smooth itself never sees a password or a token.
-fn gh(args: &[&str]) -> Option<Vec<u8>> {
-    let out = Command::new("gh").arg("api").args(args).stdin(Stdio::null()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0).output().ok()?;
-    out.status.success().then_some(out.stdout)
-}
-
 pub fn look(link: &Link) {
     let link = link.clone();
     thread("update", move || {
-        let path = format!("repos/{REPO}/releases/latest");
-        let text = match web::get(&format!("https://api.github.com/{path}")) {
-            Err(e) if web::missing(&e) => Ok(gh(&[&path]).map(|b| String::from_utf8_lossy(&b).into_owned())),
-            r => r.map(Some),
-        };
+        let text = web::github(&format!("https://api.github.com/repos/{REPO}/releases/latest"), 8 << 20, |_| {});
         link.send(Msg::Release(match text {
-            Ok(t) => t.and_then(|t| release::read(&t)).map_or(Answer::Nothing, Answer::Newest),
+            Ok(b) => release::read(&String::from_utf8_lossy(&b)).map_or(Answer::Nothing, Answer::Newest),
+            // Nothing has been published yet.
+            Err(e) if web::missing(&e) => Answer::Nothing,
             Err(_) => Answer::Silence,
         }));
     });
@@ -85,13 +84,7 @@ fn bytes(link: &Link, r: &Release) -> Result<Vec<u8>, String> {
             link.send(Msg::Fetched(p as f32 / 100.0));
         }
     };
-    let b = match web::fetch(&r.url, LARGEST as usize, part) {
-        Err(e) if web::missing(&e) => {
-            let path = r.api.strip_prefix("https://api.github.com/").unwrap_or(&r.api);
-            gh(&["-H", "Accept: application/octet-stream", path]).ok_or(e.message())?
-        }
-        b => b.map_err(|e| e.message())?,
-    };
+    let b = web::github(&r.url, LARGEST as usize, part).map_err(|e| e.message())?;
     if b.len() as u64 != r.size || sha256(&b) != r.sum {
         return Err(tr("What arrived is not what was published").into());
     }

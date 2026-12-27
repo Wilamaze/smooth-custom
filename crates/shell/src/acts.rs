@@ -79,14 +79,34 @@ impl App {
                 v.retain(|p| *p != id);
                 self.set(|c| c.bar.pins = Some(v));
             }
-            Act::StartPin(id, on) => {
-                let mut v = crate::views::start::pinned(&self.st);
-                v.retain(|p| *p != id);
-                if on {
-                    v.push(id);
-                }
-                self.set(|c| c.bar.start_pins = Some(v));
+            Act::Folder(i) => self.open_folder(i),
+            Act::FolderNew(id) => {
+                let mut i = 0;
+                self.set(|c| i = c.search.new_folder(crate::views::start::NEW_FOLDER, id.into_iter().collect()));
+                self.rename_folder(i);
             }
+            Act::FolderPut(i, id, on) => self.set(|c| c.search.put(i, &id, on)),
+            Act::FolderPick => {
+                self.set_field(Some(Field::Search));
+                self.st.picking ^= true;
+                self.st.letter = 0;
+                self.dirty |= topic::VIEW;
+            }
+            Act::FolderRename(i) => self.rename_folder(i),
+            Act::FolderDelete(i) => {
+                self.open_folder(None);
+                self.set(|c| {
+                    if i < c.search.folders.len() {
+                        c.search.folders.remove(i);
+                    }
+                });
+            }
+            Act::AppHidden(id, on) => self.set(|c| c.search.hide(&id, on)),
+            Act::HiddenOpen => {
+                self.st.hidden_open ^= true;
+                self.dirty |= topic::VIEW;
+            }
+            Act::Letter(i) => self.go_to_letter(i, at.monitor),
             Act::Uninstall(id) => {
                 self.expect();
                 self.close(false);
@@ -170,6 +190,9 @@ impl App {
             Act::Tab(t) => {
                 self.set_field(None);
                 self.st.tab = t;
+                if !self.st.cfg.home.lists {
+                    self.set(|c| c.home.lists = true);
+                }
                 self.dirty |= topic::VIEW;
             }
             Act::Paste(id) => self.paste(id),
@@ -243,6 +266,10 @@ impl App {
             Act::Month => {
                 self.st.month ^= true;
                 self.dirty |= topic::VIEW;
+            }
+            Act::Lists => {
+                self.set_field(None);
+                self.set(|c| c.home.lists ^= true);
             }
             Act::EventDelete(i) => {
                 if i < self.st.own.len() {
@@ -426,6 +453,49 @@ impl App {
         }
     }
 
+    /// Go into a folder of Start, or back out of it.
+    pub fn open_folder(&mut self, i: Option<usize>) {
+        // This is also when a new name is taken over.
+        self.set_field(Some(Field::Search));
+        let name = i.and_then(|i| self.st.cfg.search.folders.get(i)).map(|f| f.name.clone());
+        self.st.folder = i.filter(|_| name.is_some());
+        self.st.drafts.insert(Field::Folder, TextBox::new(&name.unwrap_or_default()));
+        (self.st.picking, self.st.letter) = (false, 0);
+        self.dirty |= topic::VIEW;
+    }
+    fn rename_folder(&mut self, i: usize) {
+        self.open_folder(Some(i));
+        self.set_field(Some(Field::Folder));
+        if let Some(t) = self.st.drafts.get_mut(&Field::Folder) {
+            t.select_all();
+        }
+    }
+    /// Scroll the apps to one of the letters beside them.
+    fn go_to_letter(&mut self, i: usize, monitor: isize) {
+        let Some((_, y)) = crate::views::start::letters(&self.st).get(i).copied() else { return };
+        let Some((n, slot)) = self.front().filter(|(n, _)| self.screens[*n].m.id == monitor) else { return };
+        let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.scroll_to(cx, &s.what.clone(), y - 4.0));
+        self.st.letter = i;
+        self.reletter(n, slot);
+    }
+    /// The list of apps has moved: mark the letter it has got to.
+    pub fn lettered(&mut self, n: usize, slot: Slot) {
+        if self.panel() != Some(&What::Start) {
+            return;
+        }
+        let Some((scroll, limit, view)) = self.screens[n].surface(slot).filter(|s| s.what == What::Start).and_then(|s| s.page.scrolled()) else { return };
+        let tops: Vec<f32> = crate::views::start::letters(&self.st).iter().map(|l| l.1).collect();
+        let now = smooth_core::layout::part_at(&tops, scroll, limit, view);
+        if now != self.st.letter {
+            self.st.letter = now;
+            self.reletter(n, slot);
+        }
+    }
+    /// Only what is around the list is painted again, so that scrolling stays light.
+    fn reletter(&mut self, n: usize, slot: Slot) {
+        let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.rechrome(cx, &s.what.clone()));
+    }
+
     fn windows_of(&self, id: &str, monitor: isize) -> Vec<isize> {
         self.st.windows_on(id, monitor).iter().map(|w| w.hwnd).collect()
     }
@@ -532,7 +602,7 @@ impl App {
             a.dirty |= topic::EDIT;
         };
         match f {
-            Field::Search | Field::Filter | Field::Clips => {}
+            Field::Search | Field::Filter | Field::Clips | Field::Settings => {}
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();
                 // On another day's page a day has to be named only to mean a different one.
@@ -577,10 +647,7 @@ impl App {
                 }
             }
             Field::Calendar => {
-                let url = text.replacen("webcal://", "https://", 1);
-                if url.starts_with("http://") {
-                    self.say(tr("Only addresses that start with https:// work"), "");
-                } else if url.starts_with("https://") {
+                if let Some(url) = smooth_core::ics::address(&text) {
                     clear(self);
                     self.set_field(None);
                     self.set(|c| {
@@ -588,6 +655,8 @@ impl App {
                             c.feeds.calendars.push(url)
                         }
                     });
+                } else if !text.is_empty() {
+                    self.say("That is not a calendar link", "It starts with webcal:// or https://");
                 }
             }
             Field::Limits => {
@@ -608,6 +677,7 @@ impl App {
                 }
             }
             Field::Name | Field::Font | Field::Github => self.set_field(None),
+            Field::Folder => self.set_field(Some(Field::Search)),
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -617,6 +687,17 @@ impl App {
         match f {
             Field::Name => self.set(|c| c.general.name = t),
             Field::Font => self.set(|c| c.look.font = t),
+            Field::Folder => {
+                let i = self.st.folder.unwrap_or(usize::MAX);
+                match self.st.cfg.search.folders.get(i).map(|f| f.name.clone()) {
+                    // A folder without a name could not be told from others.
+                    Some(name) if t.is_empty() => {
+                        self.st.drafts.insert(f, TextBox::new(&name));
+                    }
+                    Some(name) if t != name => self.set(|c| c.search.folders[i].name = t.chars().take(40).collect()),
+                    _ => {}
+                }
+            }
             Field::Github => {
                 // A pasted address of the profile is fine too.
                 let name = t.trim_end_matches('/').rsplit(['/', '@']).next().unwrap_or("").to_string();

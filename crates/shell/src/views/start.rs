@@ -12,21 +12,104 @@ const ROW: f32 = 50.0;
 /// The card next to the results: its picture, names and button, and a line for everything else that can be done.
 const CARD: f32 = 198.0;
 const LINE: f32 = 34.0;
+/// How much of the list is seen at once, and the strip with the letters beside it.
+const VIEW: f32 = 470.0;
+const RAIL: f32 = 24.0;
+pub const NEW_FOLDER: &str = "New folder";
 
-/// What is pinned in Start: the user's choice, or else the taskbar's pins.
-pub fn pinned(st: &State) -> Vec<String> {
-    match &st.cfg.bar.start_pins {
-        Some(p) => p.clone(),
-        None => st.pins().to_vec(),
+/// One line of the list, from the top down.
+enum Line<'a> {
+    Title(&'static str),
+    Letter(char),
+    /// Folders by number; the last place makes a new one.
+    Folders(Vec<Option<usize>>),
+    Recent(Vec<usize>),
+    Apps(Vec<&'a str>),
+    /// How many there are.
+    Hidden(usize),
+    Note(&'static str),
+}
+impl Line<'_> {
+    fn height(&self) -> f32 {
+        match self {
+            Line::Title(_) => 32.0,
+            Line::Letter(_) => 30.0,
+            Line::Folders(_) | Line::Apps(_) => TILE,
+            Line::Recent(_) => 48.0,
+            Line::Hidden(_) => 46.0,
+            Line::Note(_) => 56.0,
+        }
     }
 }
-/// The apps listed below the pins.
-fn listed(st: &State) -> &[smooth_platform::apps::App] {
-    if st.cfg.search.all_apps {
-        &st.apps
+
+/// The heading an app is found under. Everything without a letter shares one, before all others.
+fn letter_of(name: &str) -> char {
+    let c = name.chars().find(|c| c.is_alphanumeric()).map_or('#', smooth_core::search::fold);
+    if c.is_alphabetic() {
+        c.to_uppercase().next().unwrap_or(c)
     } else {
-        &[]
+        '#'
     }
+}
+/// Apps under their letters.
+fn by_letter<'a>(st: &'a State, out: &mut Vec<Line<'a>>) {
+    let mut v: Vec<(char, String, &str)> = st.apps.iter().filter(|a| !st.cfg.search.hidden.contains(&a.id)).map(|a| (letter_of(&a.name), a.name.to_lowercase(), a.id.as_str())).collect();
+    v.sort_by(|a, b| (a.0 != '#', a.0, &a.1).cmp(&(b.0 != '#', b.0, &b.1)));
+    for same in v.chunk_by(|a, b| a.0 == b.0) {
+        out.push(Line::Letter(same[0].0));
+        out.extend(same.chunks(COLS).map(|r| Line::Apps(r.iter().map(|a| a.2).collect())));
+    }
+}
+/// What is in a folder and still on this PC. The list of apps takes a moment after the start.
+pub fn inside(st: &State, i: usize) -> Vec<&str> {
+    let there = |id: &&str| st.apps.is_empty() || st.app(id).is_some();
+    st.cfg.search.folders.get(i).map(|f| f.apps.iter().map(|a| a.as_str()).filter(there).collect()).unwrap_or_default()
+}
+fn lines(st: &State) -> Vec<Line<'_>> {
+    let mut v = vec![];
+    if let Some(i) = st.folder {
+        if st.picking {
+            by_letter(st, &mut v);
+            return v;
+        }
+        let apps = inside(st, i);
+        if apps.is_empty() {
+            v.push(Line::Note("Nothing in here yet. Choose \u{201c}Add apps\u{201d} above."));
+        }
+        v.extend(apps.chunks(COLS).map(|r| Line::Apps(r.to_vec())));
+        return v;
+    }
+    v.push(Line::Title("Folders"));
+    let all: Vec<Option<usize>> = (0..st.cfg.search.folders.len()).map(Some).chain([None]).collect();
+    v.extend(all.chunks(COLS).map(|r| Line::Folders(r.to_vec())));
+    if recent(st) > 0 {
+        v.push(Line::Title(tr("Recent")));
+        v.extend((0..recent(st)).collect::<Vec<_>>().chunks(2).map(|r| Line::Recent(r.to_vec())));
+    }
+    if st.cfg.search.all_apps && !st.apps.is_empty() {
+        v.push(Line::Title(tr("All apps")));
+        by_letter(st, &mut v);
+    }
+    let hidden: Vec<&str> = st.cfg.search.hidden.iter().map(|a| a.as_str()).filter(|id| st.app(id).is_some()).collect();
+    if !hidden.is_empty() {
+        v.push(Line::Hidden(hidden.len()));
+        if st.hidden_open {
+            v.extend(hidden.chunks(COLS).map(|r| Line::Apps(r.to_vec())));
+        }
+    }
+    v
+}
+/// The letters in the list and where each begins.
+pub fn letters(st: &State) -> Vec<(char, f32)> {
+    let mut y = 0.0;
+    let mut v = vec![];
+    for l in lines(st) {
+        if let Line::Letter(c) = l {
+            v.push((c, y));
+        }
+        y += l.height();
+    }
+    v
 }
 fn searching(st: &State) -> bool {
     !st.draft(Field::Search).trim().is_empty()
@@ -39,12 +122,8 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
         let list = st.results.iter().take(ROWS).map(|h| CARD + h.more.len() as f32 * LINE).fold(list, f32::max);
         return (800.0f32.min(ctx.w - 24.0), PAD + 48.0 + 12.0 + list + 12.0 + 20.0 + PAD);
     }
-    let pins = pinned(st).len().div_ceil(COLS).clamp(1, 3) as f32;
-    let recent = if st.cfg.search.recent { st.recent.len().min(6).div_ceil(2) as f32 } else { 0.0 };
-    // Pins, recent files and the beginning of all apps, so that it is clear there is more below.
-    let apps = if listed(st).is_empty() { 0.0 } else { 34.0 + 2.4 * TILE };
-    let list = 30.0 + pins * TILE + if recent > 0.0 { 34.0 + recent * 48.0 } else { 0.0 } + apps;
-    (640.0, (PAD + 48.0 + 12.0 + list + 10.0 + 40.0 + PAD).min(ctx.h - 24.0))
+    // Always the same, so that going into a folder and back does not move anything.
+    (660.0f32.min(ctx.w - 24.0), (PAD + 48.0 + 12.0 + VIEW + 10.0 + 40.0 + PAD).min(ctx.h - 24.0))
 }
 
 pub fn draw(ui: &mut Ui) {
@@ -58,11 +137,15 @@ pub fn draw(ui: &mut Ui) {
     }
     let mut foot = a.cut_bottom(40.0);
     a.cut_bottom(10.0);
-    let list = 30.0
-        + pinned(st).len().div_ceil(COLS).max(1) as f32 * TILE
-        + if recent(st) > 0 { 34.0 + recent(st).div_ceil(2) as f32 * 48.0 } else { 0.0 }
-        + if listed(st).is_empty() { 0.0 } else { 34.0 + listed(st).len().div_ceil(COLS) as f32 * TILE };
-    ui.out.body = Some((a, list));
+    if let Some(i) = st.folder {
+        folder_head(ui, a.cut_top(40.0), i);
+        a.cut_top(6.0);
+    }
+    let all = letters(st);
+    if all.len() > 1 {
+        rail(ui, a.cut_right(RAIL), &all);
+    }
+    ui.out.body = Some((a, lines(st).iter().map(Line::height).sum()));
 
     let me = foot.cut_left(260.0);
     let pic = rect(me.x, me.cy() - 15.0, 30.0, 30.0);
@@ -81,6 +164,50 @@ pub fn draw(ui: &mut Ui) {
         let b = foot.cut_right(40.0);
         ui.icon_button(b.center(36.0, 36.0), gl, l, act).tip = Some(l.into());
     }
+    // An app on its way into a folder hangs on the pointer.
+    if let Some((id, x, y)) = &st.lift {
+        let key = st.cfg.bar.icons.get(id).map_or(id.as_str(), |s| s.as_str());
+        let draw = match st.icon(key) {
+            Some(b) => Drawn::Icon(b, 0.9),
+            None => Drawn::Letter(st.app_name(id)),
+        };
+        ui.out.sprites.push(Sprite { key: LIFT.into(), r: rect(x - 22.0, y - 22.0, 44.0, 44.0), draw, magnify: false });
+    }
+}
+pub const LIFT: &str = "lift";
+
+/// The letters beside the list. The frame shows which one the list has got to, and glides along with it.
+fn rail(ui: &mut Ui, r: Rect, all: &[(char, f32)]) {
+    let c = ui.c;
+    let line = (r.h / all.len() as f32).min(19.0);
+    let mut a = r.center(r.w, line * all.len() as f32);
+    for (i, (l, _)) in all.iter().enumerate() {
+        let on = i == ui.st.letter.min(all.len() - 1);
+        let q = a.cut_top(line);
+        let mark = q.center(20.0, line.min(18.0));
+        if on {
+            ui.out.ring = Some((mark, mark.h / 2.0));
+        }
+        ui.center(&l.to_string(), q, (line * 0.62).min(11.0), 600, if on { c.accent } else { c.faint });
+        ui.spot(q, &format!("Go to {l}"), mark.h / 2.0, Act::Letter(i)).role = Role::Radio(on);
+    }
+}
+fn folder_head(ui: &mut Ui, mut r: Rect, i: usize) {
+    let (st, c) = (ui.st, ui.c);
+    ui.icon_button(r.cut_left(36.0).center(34.0, 34.0), g::BACK, "Back to all apps", Act::Folder(None));
+    r.cut_left(8.0);
+    ui.icon_button(r.cut_right(36.0).center(34.0, 34.0), g::MORE, "More", Act::Open(What::Menu(Menu::Folder(i))));
+    r.cut_right(6.0);
+    let (glyph, label, kind) = if st.picking { (g::CHECK, "Done", Kind::Primary) } else { (g::ADD, "Add apps", Kind::Normal) };
+    ui.button(r.cut_right(116.0).center(116.0, 34.0), Some(glyph), label, kind, Act::FolderPick);
+    r.cut_right(10.0);
+    let q = r.center(r.w, 34.0);
+    if st.field == Some(Field::Folder) {
+        ui.p.fill(q, 12.0, c.raised);
+    }
+    let s = ui.spot(q, "Folder name", 12.0, Act::Field(Field::Folder));
+    s.role = Role::Field;
+    ui.edit(q.inset(10.0, 0.0), Field::Folder, "Folder name", 16.0);
 }
 fn recent(st: &State) -> usize {
     if st.cfg.search.recent {
@@ -90,48 +217,108 @@ fn recent(st: &State) -> usize {
     }
 }
 
-fn tile(ui: &mut Ui, r: Rect, id: &str) {
-    let name = ui.st.app_name(id);
-    let q = r.inset(4.0, 3.0);
-    ui.spot(q, &name, 16.0, Act::Launch(id.into())).alt = Act::Open(What::Menu(Menu::StartApp(id.into())));
+fn picture(ui: &Ui, id: &str, r: Rect) {
     let key = ui.st.cfg.bar.icons.get(id).map_or(id, |s| s.as_str());
-    ui.picture(&IconRef::App(key.into()), rect(q.cx() - 20.0, q.y + 12.0, 40.0, 40.0));
-    ui.center(&name, rect(q.x + 5.0, q.bottom() - 28.0, q.w - 10.0, 20.0), 12.0, 400, ui.c.text);
+    ui.picture(&IconRef::App(key.into()), r);
+}
+fn name_below(ui: &Ui, q: Rect, name: &str) {
+    ui.center(name, rect(q.x + 5.0, q.bottom() - 28.0, q.w - 10.0, 20.0), 12.0, 400, ui.c.text);
+}
+fn tile(ui: &mut Ui, r: Rect, id: &str) {
+    let (st, c) = (ui.st, ui.c);
+    let name = st.app_name(id);
+    let q = r.inset(4.0, 3.0);
+    let pic = rect(q.cx() - 20.0, q.y + 12.0, 40.0, 40.0);
+    if let (true, Some(i)) = (st.picking, st.folder) {
+        let on = st.cfg.search.folders.get(i).is_some_and(|f| f.apps.iter().any(|a| a == id));
+        if on {
+            ui.p.fill(q, 16.0, c.accent.alpha(0.16));
+        }
+        ui.spot(q, &name, 16.0, Act::FolderPut(i, id.into(), !on)).role = Role::Toggle(on);
+        picture(ui, id, pic);
+        let b = rect(q.right() - 25.0, q.y + 7.0, 18.0, 18.0);
+        if on {
+            ui.p.fill(b, 9.0, c.accent);
+            ui.p.icon(g::CHECK, b, 10.0, c.on_accent);
+        } else {
+            ui.p.stroke(b, 9.0, 1.4, c.faint);
+        }
+    } else {
+        let s = ui.spot(q, &name, 16.0, Act::Launch(id.into()));
+        s.alt = Act::Open(What::Menu(Menu::StartApp(id.into())));
+        s.tile = Some(id.into());
+        picture(ui, id, pic);
+    }
+    name_below(ui, q, &name);
+}
+/// A folder shows the first of what is in it.
+fn folder(ui: &mut Ui, r: Rect, i: Option<usize>) {
+    let (st, c) = (ui.st, ui.c);
+    let q = r.inset(4.0, 3.0);
+    let pic = rect(q.cx() - 22.0, q.y + 9.0, 44.0, 44.0);
+    let Some(f) = i.and_then(|i| st.cfg.search.folders.get(i)) else {
+        ui.spot(q, NEW_FOLDER, 16.0, Act::FolderNew(None));
+        ui.p.stroke(pic, 13.0, 1.4, c.faint);
+        ui.p.icon(g::ADD, pic, 15.0, c.dim);
+        ui.center(NEW_FOLDER, rect(q.x + 5.0, q.bottom() - 28.0, q.w - 10.0, 20.0), 12.0, 400, c.dim);
+        return;
+    };
+    let s = ui.spot(q, &f.name, 16.0, Act::Folder(i));
+    s.alt = Act::Open(What::Menu(Menu::Folder(i.unwrap())));
+    ui.p.fill(pic, 13.0, c.track);
+    for (k, id) in inside(st, i.unwrap()).into_iter().take(4).enumerate() {
+        picture(ui, id, rect(pic.x + 5.0 + (k % 2) as f32 * 18.0, pic.y + 5.0 + (k / 2) as f32 * 18.0, 16.0, 16.0));
+    }
+    name_below(ui, q, &f.name);
 }
 
 pub fn body(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area();
-    ui.text(tr("Pinned"), a.cut_top(30.0).inset(6.0, 0.0), 13.0, 600, c.dim);
-    let pins = pinned(st);
-    if pins.is_empty() {
-        ui.text(tr("Right-click an app to pin it here"), a.cut_top(TILE).inset(6.0, 0.0), 13.0, 400, c.faint);
-    }
-    for row in pins.chunks(COLS) {
-        for (id, r) in row.iter().zip(a.cut_top(TILE).columns(COLS, 0.0)) {
-            tile(ui, r, id);
-        }
-    }
-    if recent(st) > 0 {
-        ui.text(tr("Recent"), a.cut_top(34.0).inset(6.0, 0.0), 13.0, 600, c.dim);
-        for row in st.recent[..recent(st)].chunks(2) {
-            for ((name, path), mut r) in row.iter().zip(a.cut_top(48.0).columns(2, 6.0)) {
-                r = r.inset(2.0, 2.0);
-                ui.spot(r, name, 12.0, Act::Url(path.clone())).alt = Act::Open(What::Menu(Menu::File(path.clone())));
-                r.cut_left(8.0);
-                ui.picture(&IconRef::File(path.clone()), r.cut_left(28.0).center(26.0, 26.0));
-                r.cut_left(10.0);
-                ui.text(name, r, 12.5, 400, c.text);
+    // Room for the mark that shows how far it has been scrolled.
+    a.cut_right(6.0);
+    for l in lines(st) {
+        let mut r = a.cut_top(l.height());
+        match l {
+            Line::Title(t) => ui.text(t, r.inset(6.0, 0.0), 13.0, 600, c.dim),
+            Line::Letter(x) => {
+                let w = ui.p.measure(&x.to_string(), 13.0, 600);
+                ui.text(&x.to_string(), r.inset(8.0, 0.0), 13.0, 600, c.text);
+                ui.p.fill(rect(r.x + 8.0 + w + 10.0, r.cy(), r.w - w - 26.0, 1.0), 0.0, c.line);
             }
-        }
-    }
-    // The list takes a moment after the start.
-    if !listed(st).is_empty() {
-        ui.text(tr("All apps"), a.cut_top(34.0).inset(6.0, 0.0), 13.0, 600, c.dim);
-    }
-    for row in listed(st).chunks(COLS) {
-        for (app, r) in row.iter().zip(a.cut_top(TILE).columns(COLS, 0.0)) {
-            tile(ui, r, &app.id);
+            Line::Folders(v) => {
+                for (i, r) in v.into_iter().zip(r.columns(COLS, 0.0)) {
+                    folder(ui, r, i);
+                }
+            }
+            Line::Apps(v) => {
+                for (id, r) in v.into_iter().zip(r.columns(COLS, 0.0)) {
+                    tile(ui, r, id);
+                }
+            }
+            Line::Recent(v) => {
+                for (i, r) in v.into_iter().zip(r.columns(2, 6.0)) {
+                    let Some((name, path)) = st.recent.get(i) else { continue };
+                    let mut r = r.inset(2.0, 2.0);
+                    ui.spot(r, name, 12.0, Act::Url(path.clone())).alt = Act::Open(What::Menu(Menu::File(path.clone())));
+                    r.cut_left(8.0);
+                    ui.picture(&IconRef::File(path.clone()), r.cut_left(28.0).center(26.0, 26.0));
+                    r.cut_left(10.0);
+                    ui.text(name, r, 12.5, 400, c.text);
+                }
+            }
+            Line::Hidden(n) => {
+                r = r.inset(2.0, 5.0);
+                ui.p.fill(r, 12.0, c.card);
+                ui.spot(r, "Hidden apps", 12.0, Act::HiddenOpen).role = Role::Toggle(st.hidden_open);
+                let mut q = r.inset(12.0, 0.0);
+                ui.p.icon(g::HIDE, q.cut_left(16.0), 14.0, c.dim);
+                q.cut_left(10.0);
+                ui.p.icon(if st.hidden_open { g::UP } else { g::DOWN }, q.cut_right(16.0), 11.0, c.dim);
+                ui.right(&n.to_string(), q.cut_right(40.0).inset(8.0, 0.0), 12.0, 600, c.faint);
+                ui.text("Hidden apps", q, 13.0, 600, c.dim);
+            }
+            Line::Note(t) => ui.center(t, r, 13.0, 400, c.faint),
         }
     }
 }
@@ -207,5 +394,45 @@ fn results(ui: &mut Ui, mut a: Rect) {
         ui.p.icon(*gl, r.cut_left(18.0), 14.0, if bad { c.bad } else { c.dim });
         r.cut_left(10.0);
         ui.text(l, r, 13.0, 400, if bad { c.bad } else { c.text });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn state() -> State {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let names = ["7-Zip", "aimlabs", "Apple Music", "Bodycam", "\u{c9}clair", "Epic Games", "Zoom", "\u{417}\u{43c}\u{456}\u{44f}"];
+        st.apps = names.iter().map(|n| smooth_platform::apps::App { id: n.to_lowercase(), name: n.to_string(), ..Default::default() }).collect();
+        st
+    }
+    fn heads(st: &State) -> String {
+        letters(st).iter().map(|l| l.0).collect()
+    }
+    #[test]
+    fn apps_stand_under_their_letters() {
+        let mut st = state();
+        assert_eq!(heads(&st), "#ABEZ\u{417}");
+        let v = letters(&st);
+        assert!(v.windows(2).all(|w| w[1].1 - w[0].1 == 30.0 + TILE));
+        st.cfg.search.hide("zoom", true);
+        assert_eq!(heads(&st), "#ABE\u{417}");
+        // Hidden ones are under a heading of their own, and only once it is opened.
+        let shown = |st: &State| lines(st).iter().filter(|l| matches!(l, Line::Apps(v) if v.contains(&"zoom"))).count();
+        assert_eq!(shown(&st), 0);
+        st.hidden_open = true;
+        assert_eq!(shown(&st), 1);
+        st.cfg.search.all_apps = false;
+        assert_eq!(heads(&st), "");
+    }
+    #[test]
+    fn a_folder_forgets_what_is_gone_only_once_the_apps_are_known() {
+        let mut st = state();
+        let i = st.cfg.search.new_folder("Games", vec!["bodycam".into(), "steam:9".into()]);
+        assert_eq!(inside(&st, i), ["bodycam"]);
+        st.apps.clear();
+        assert_eq!(inside(&st, i).len(), 2);
+        assert!(inside(&st, 7).is_empty());
     }
 }

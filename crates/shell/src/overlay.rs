@@ -117,6 +117,10 @@ pub struct Shown {
     /// An island under the pointer while it is being dragged, and the pointer's place.
     pub held: Option<(Island, f32)>,
     pub cargo: Option<Cargo>,
+    /// Where the user has put the settings: the screen, and the upper left corner.
+    pub sheet_at: Option<(isize, f32, f32)>,
+    /// They are being pulled larger or smaller, and follow the pointer without a spring.
+    pub sizing: bool,
 }
 
 /// The layers of a screen, from the top.
@@ -410,6 +414,10 @@ impl Overlay {
         let rect_of = |p: &Panel| {
             let s = views::size(st, &sh, cx.ctx, &p.what);
             match &p.what {
+                What::Settings(_) => match shown.sheet_at.filter(|a| a.0 == p.monitor) {
+                    Some((_, x, y)) => layout::on_screen(cx.ctx, x, y, s),
+                    None => layout::middle(cx.ctx, s),
+                },
                 w if in_the_middle(w) => layout::middle(cx.ctx, s),
                 What::Menu(_) => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
                 // Magnified apps reach above the bar.
@@ -426,7 +434,7 @@ impl Overlay {
                     let jump = matches!(p.what, What::Menu(_)) && s.what != p.what;
                     // From one app to the next the pointer is waiting for the pictures.
                     let quick = s.what == p.what || matches!((&s.what, &p.what), (What::Windows(_), What::Windows(_)));
-                    s.update(&cx, &p.what, r, dirty, if jump { None } else { motion.follow().filter(|_| quick).or(motion.panel()) })?;
+                    s.update(&cx, &p.what, r, dirty, if jump || shown.sizing && matches!(p.what, What::Settings(_)) { None } else { motion.follow().filter(|_| quick).or(motion.panel()) })?;
                 }
                 (None, Some(p)) => {
                     let r = rect_of(&p);
@@ -585,6 +593,18 @@ impl Overlay {
     fn wanted_pictures(&self) -> Vec<(isize, Rect)> {
         let k = self.scale;
         [&self.sheet, &self.pop, &self.cargo].into_iter().flatten().flat_map(|s| s.page.out.thumbs.iter().map(move |(h, r)| (*h, px(r.offset(s.rect.x, s.rect.y), k)))).collect()
+    }
+
+    /// Put the settings with their upper left corner there, or as near as the screen allows. Nothing is painted again.
+    pub fn move_sheet(&mut self, st: &State, motion: Motion, x: f32, y: f32) -> Result<Option<Rect>> {
+        let ctx = self.ctx;
+        let moved = self.with(st, motion, Slot::Sheet, |cx, s| {
+            let r = layout::on_screen(ctx, x, y, (s.rect.w, s.rect.h));
+            let what = s.what.clone();
+            s.update(cx, &what, r, 0, None).map(|_| r)
+        });
+        self.mask(st);
+        moved.transpose()
     }
 
     /// Take clicks exactly where there is glass.

@@ -536,6 +536,14 @@ impl Page {
         Ok(())
     }
 
+    /// Put a sprite with its middle under the pointer, wherever that is on the page.
+    pub fn carry_to(&self, key: &str, x: f32, y: f32, k: f32) -> Result<()> {
+        if let Some((l, s)) = self.sprites.get(key).and_then(|l| Some((l.pic.as_ref()?, &l.sprite))) {
+            glide(&l.0, ((x - s.r.w / 2.0) * k).round(), ((y - s.r.h / 2.0) * k).round(), None)?;
+        }
+        Ok(())
+    }
+
     /// The side of a picture that is towards the edge of the screen.
     fn ground(&self, cx: &Cx, h: f32) -> f32 {
         if cx.st.cfg.bar.edge == Edge::Bottom {
@@ -755,6 +763,36 @@ impl Page {
             Some(b) => b.go(cx, w, b.scroll + by, spring).map(|_| true),
             None => Ok(false),
         }
+    }
+
+    /// How far the list is scrolled, how far it can be, and how much of it is seen.
+    pub fn scrolled(&self) -> Option<(f32, f32, f32)> {
+        self.body.as_ref().map(|b| (b.scroll, b.limit(), b.area.h))
+    }
+    pub fn scroll_to(&mut self, cx: &Cx, w: &What, y: f32) -> Result<()> {
+        let spring = cx.motion.follow().map(|s| Spring::new(s.omega, 1.0));
+        let Some(b) = self.body.as_mut() else { return Ok(()) };
+        let to = y.clamp(0.0, b.limit());
+        // What lies in between is not painted. From far away it only glides in the last bit.
+        let near = b.area.h * 0.5;
+        if (to - b.scroll).abs() > near {
+            let from = if to > b.scroll { to - near } else { to + near };
+            b.go(cx, w, from, None)?;
+        }
+        b.go(cx, w, to, spring)
+    }
+    /// Paint only what is around the list again.
+    pub fn rechrome(&mut self, cx: &Cx, w: &What) -> Result<()> {
+        let k = cx.scale;
+        let mut out = Out::default();
+        self.chrome.paint(self.size.w / k, self.size.h / k, k, |p| {
+            let mut ui = Ui::new(p, cx.st, cx.ctx);
+            views::draw(&mut ui, w);
+            out = ui.out;
+        })?;
+        self.out = out;
+        self.parts(cx)?;
+        self.sprites(cx)
     }
 
     fn leave(&self, time: Duration) -> Result<()> {

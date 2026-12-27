@@ -3,6 +3,25 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 1.3.0
+
+The first version built on GitHub. Versions from 1.0 on are a modified copy; 0.6.0 and everything before it is the original Smooth.
+
+### New
+
+- Settings → About has a button that checks for updates and installs them. Smooth only looks when you click it.
+- Folders in Start. Make one with "New folder", or drag an app onto a folder or onto another app.
+- All apps are listed by letter, and the letters on the right follow along as you scroll.
+- Apps you do not want to see can be hidden. They are at the end of the list, under "Hidden apps".
+- The stash, to-dos and notifications in the home panel can be minimized with the arrow next to them.
+- Calendars can be added by link, also from Apple, under Settings → Weather and calendar.
+- The settings have a search, and can be moved and resized.
+
+### Better
+
+- Pins are only on the bar now, no longer in Start as well.
+- Smooth no longer looks for updates by itself.
+
 ## 0.6.0
 
 ### New

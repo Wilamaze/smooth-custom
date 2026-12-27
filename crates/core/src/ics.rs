@@ -21,6 +21,20 @@ pub struct Event {
     pub all_day: bool,
 }
 
+/// The address of a calendar as people copy it: Apple hands out `webcal://`, which is `https://` for calendars.
+pub fn address(s: &str) -> Option<String> {
+    let s = s.trim().trim_matches(['<', '>', '"']).trim();
+    let (scheme, rest) = s.split_once("://")?;
+    let ok = ["webcal", "webcals", "https"].iter().any(|k| scheme.eq_ignore_ascii_case(k));
+    (ok && !rest.is_empty() && !rest.contains(char::is_whitespace)).then(|| format!("https://{rest}"))
+}
+/// What a calendar calls itself.
+pub fn name(text: &str) -> Option<String> {
+    let line = text.lines().take_while(|l| !l.starts_with("BEGIN:VEVENT")).find(|l| l.starts_with("X-WR-CALNAME"))?;
+    let name: String = unescape(line.split_once(':')?.1).chars().take(80).collect();
+    (!name.is_empty()).then_some(name)
+}
+
 #[derive(Default, Clone)]
 struct Raw<'a> {
     title: String,
@@ -397,6 +411,24 @@ mod tests {
     fn list(body: &str, from: Date, days: i64) -> Vec<(String, String)> {
         let t = format!("BEGIN:VCALENDAR\r\n{}\r\nEND:VCALENDAR", body.replace('\n', "\r\n"));
         events(&t, from, from.add(days), &|u| u + 3600).into_iter().map(|e| (e.title, format!("{} {}", Date::of(e.start).key(), crate::date::clock(crate::date::minutes(e.start), true)))).collect()
+    }
+    #[test]
+    fn a_shared_apple_calendar_is_read() {
+        let link = "webcal://p67-caldav.icloud.com/published/2/MTIzNDU2Nzg5MDEyMzQ1Ng";
+        assert_eq!(address(&format!(" {link}\n")).unwrap(), link.replace("webcal", "https"));
+        assert_eq!(address("WEBCAL://a.b/c").unwrap(), "https://a.b/c");
+        for bad in ["http://a.b/c", "file:///c:/x", "a.b/c", "https://", "webcal://a b", ""] {
+            assert_eq!(address(bad), None, "{bad}");
+        }
+        // As iCloud writes it, with lines that are folded and end in CR LF.
+        let t = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Apple Inc.//iCloud 2517B53//EN\r\nCALSCALE:GREGORIAN\r\nX-WR-CALNAME:Home\\, sweet\r\nX-APPLE-CALENDAR-COLOR:#1BADF8\r\nBEGIN:VTIMEZONE\r\nTZID:America/New_York\r\nX-LIC-LOCATION:America/New_York\r\nBEGIN:STANDARD\r\nDTSTART:20071104T020000\r\nRRULE:FREQ=YEARLY;BYDAY=1SU;BYMONTH=11\r\nTZNAME:EST\r\nTZOFFSETFROM:-0400\r\nTZOFFSETTO:-0500\r\nEND:STANDARD\r\nBEGIN:DAYLIGHT\r\nDTSTART:20070311T020000\r\nRRULE:FREQ=YEARLY;BYDAY=2SU;BYMONTH=3\r\nTZNAME:EDT\r\nTZOFFSETFROM:-0500\r\nTZOFFSETTO:-0400\r\nEND:DAYLIGHT\r\nEND:VTIMEZONE\r\nBEGIN:VEVENT\r\nCREATED:20261201T000000Z\r\nDTEND;TZID=America/New_York:20261228T100000\r\nDTSTAMP:20261201T000000Z\r\nDTSTART;TZID=America/New_York:20261228T090000\r\nRRULE:FREQ=WEEKLY;COUNT=2\r\nSEQUENCE:1\r\nSUMMARY:Dent\r\n ist\r\nUID:A1\r\nX-APPLE-STRUCTURED-LOCATION;VALUE=URI;X-TITLE=\"Clinic: 1\":geo:38.6\r\n ,-76.9\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:Reminder\r\nTRIGGER:-PT15M\r\nEND:VALARM\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nDTSTART;VALUE=DATE:20261231\r\nDTEND;VALUE=DATE:20270101\r\nSUMMARY:New Year\u{2019}s Eve\r\nUID:A2\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        assert_eq!(name(t).unwrap(), "Home, sweet");
+        assert_eq!(name("BEGIN:VCALENDAR\nBEGIN:VEVENT\nX-WR-CALNAME:no"), None);
+        let mut v = events(t, Date::new(2026, 12, 1), Date::new(2027, 2, 1), &|utc| utc - 5 * 3600);
+        v.sort_by_key(|e| e.start);
+        let seen: Vec<_> = v.iter().map(|e| (e.title.as_str(), e.start, e.all_day)).collect();
+        let nine = |d: Date| d.days() * DAY + 9 * 3600;
+        assert_eq!(seen, [("Dentist", nine(Date::new(2026, 12, 28)), false), ("New Year\u{2019}s Eve", Date::new(2026, 12, 31).days() * DAY, true), ("Dentist", nine(Date::new(2027, 1, 4)), false)]);
     }
     #[test]
     fn a_calendar_that_never_ends() {

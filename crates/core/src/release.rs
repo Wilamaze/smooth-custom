@@ -3,8 +3,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fmt;
 
-/// Where releases come from.
-pub const REPO: &str = "fursonek/smooth";
+/// The project on GitHub that releases come from: the one that built this program. Empty when it was built elsewhere;
+/// then there is nobody to ask for a new version.
+pub const REPO: &str = match option_env!("SMOOTH_REPO") {
+    Some(r) => r,
+    None => "",
+};
+/// The version of the original Smooth this one is based on.
+pub const BASE: &str = "0.6.0";
 /// The file of a release that is the program.
 const FILE: &str = "smooth.exe";
 /// Nothing this program has a reason to be bigger than.
@@ -52,6 +58,12 @@ pub struct Release {
 
 /// The answer of `/repos/…/releases/latest`. A release that lacks anything needed to check the file is none.
 pub fn read(json: &str) -> Option<Release> {
+    read_from(json, REPO)
+}
+pub fn read_from(json: &str, repo: &str) -> Option<Release> {
+    if repo.is_empty() {
+        return None;
+    }
     let v: Value = serde_json::from_str(json).ok()?;
     let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     if ["draft", "prerelease"].iter().any(|k| v.get(k).and_then(Value::as_bool).unwrap_or(false)) {
@@ -68,9 +80,9 @@ pub fn read(json: &str) -> Option<Release> {
         sum: digest.strip_prefix("sha256:")?.into(),
         page: text(&v, "html_url"),
     };
-    let ours = r.url.starts_with(&format!("https://github.com/{REPO}/releases/download/"))
-        && r.api.starts_with(&format!("https://api.github.com/repos/{REPO}/releases/assets/"))
-        && r.page.starts_with(&format!("https://github.com/{REPO}/releases/"));
+    let ours = r.url.starts_with(&format!("https://github.com/{repo}/releases/download/"))
+        && r.api.starts_with(&format!("https://api.github.com/repos/{repo}/releases/assets/"))
+        && r.page.starts_with(&format!("https://github.com/{repo}/releases/"));
     let whole = r.sum.len() == 64 && r.sum.bytes().all(|b| b.is_ascii_hexdigit()) && (1..=LARGEST).contains(&r.size);
     (ours && whole).then_some(r)
 }
@@ -164,7 +176,7 @@ mod tests {
             }],
         });
         change(&mut v);
-        read(&v.to_string())
+        read_from(&v.to_string(), "fursonek/smooth")
     }
 
     #[test]
@@ -194,7 +206,11 @@ mod tests {
         assert_eq!(answer(|v| v["assets"][0]["size"] = (1u64 << 40).into()), None);
         assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = "https://github.com/fursonek/smooth-shell/releases/download/v0.3.0/smooth.exe".into()), None);
         assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = "http://github.com/fursonek/smooth/releases/download/v0.3.0/smooth.exe".into()), None);
-        assert_eq!(read(r#"{"message": "Not Found"}"#), None);
+        assert_eq!(read_from(r#"{"message": "Not Found"}"#, "a/b"), None);
+        // Another project, or none at all.
+        for repo in ["someone/smooth", ""] {
+            assert_eq!(read_from(&serde_json::json!({"tag_name": "v9.9.9", "assets": []}).to_string(), repo), None);
+        }
     }
     #[test]
     fn told_once() {

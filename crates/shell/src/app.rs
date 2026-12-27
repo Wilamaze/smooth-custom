@@ -2,10 +2,10 @@
 //! what the change touched. Between events it sleeps.
 use crate::icons::FACE;
 use crate::jobs::{self, Link, Loader, Msg, StatsAsk};
+use crate::update::Answer;
 use crate::overlay::{in_the_middle, Overlay, Panel, Scene, Shown, Side, Slot};
 use crate::state::*;
 use crate::surface::{Place, Poke, LEAP};
-use crate::update::Answer;
 use crate::views::topic;
 use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
@@ -96,8 +96,6 @@ struct TrayMenu {
 const GIVE_BACK: u32 = 3;
 /// How long a login code is offered.
 const CODE: Duration = Duration::from_secs(45);
-/// How often to look for a new version, in milliseconds.
-const LOOK: u64 = 6 * 60 * 60_000;
 
 /// What must be written to disk.
 #[derive(Default)]
@@ -260,6 +258,7 @@ impl App {
         st.own = store::load(&file("events.json"));
         st.stash = store::load(&file("stash.json"));
         st.screen = store::load(&file("screen.json"));
+        st.sheet_size = store::load(&file("settings-window.json"));
         st.battery = power::battery();
         st.claude_ready = crate::install::claude_ready();
         st.autostart = crate::install::autostart();
@@ -688,12 +687,7 @@ impl App {
                 (self.agents_at, self.st.agents) = (None, None);
                 self.dirty |= topic::APPS | topic::PILL;
             }
-            Tick::Update => {
-                if self.st.cfg.general.updates && !self.st.update.busy() {
-                    crate::update::look(&self.link);
-                    self.after(Tick::Update, LOOK);
-                }
-            }
+            Tick::Update => {}
             Tick::Clean if self.st.update.busy() => {}
             Tick::Clean => crate::update::clean(),
             Tick::Save => self.save(),
@@ -1052,6 +1046,11 @@ impl App {
             Msg::Uninstalled(id, name, Ok(())) => {
                 st.apps.retain(|a| a.id != id);
                 st.icons.borrow_mut().remove(&id);
+                let kept = st.cfg.search.hidden.contains(&id) || st.cfg.search.folders.iter().any(|f| f.apps.contains(&id));
+                if kept {
+                    self.set(|c| c.search.forget(&id));
+                }
+                let st = &mut self.st;
                 let start = st.cfg.bar.start_pins.clone().filter(|v| v.contains(&id));
                 let bar = Some(st.pins().to_vec()).filter(|v| v.contains(&id));
                 if start.is_some() || bar.is_some() {
@@ -1103,9 +1102,10 @@ impl App {
                 st.towns = v;
                 self.dirty |= topic::VIEW;
             }
-            Msg::Events(v) => {
+            Msg::Events(v, found) => {
                 st.events = v;
-                self.dirty |= topic::AGENDA;
+                st.calendars = found;
+                self.dirty |= topic::AGENDA | topic::VIEW;
             }
             Msg::Github(v) => {
                 st.github = v;
@@ -1657,6 +1657,8 @@ impl App {
         self.st.monitor = monitor;
         self.focus = None;
         self.set_field(None);
+        // Choosing a page ends the search in all of them.
+        self.st.drafts.remove(&Field::Settings);
         if fresh {
             self.switch_cursor = matches!(what, What::Switcher).then(|| self.pointer());
         }
@@ -1698,7 +1700,8 @@ impl App {
             What::Start => {
                 self.st.drafts.insert(Field::Search, TextBox::default());
                 (self.st.results, self.st.selected) = (vec![], 0);
-                self.set_field(Some(Field::Search));
+                self.open_folder(None);
+                (self.st.hidden_open, self.st.lift) = (false, None);
                 self.refresh_apps();
                 if self.st.cfg.search.recent {
                     jobs::recent(&self.link);
@@ -1723,7 +1726,6 @@ impl App {
                     _ => {}
                 }
             }
-            What::Update if self.st.update.release.is_none() => self.look_for_update(),
             What::Widget(Island::Wallpaper) => jobs::wallpapers(&self.link),
             What::Widget(Island::Ai) => self.after(Tick::Limits, 0),
             What::Widget(Island::ScreenTime) => {
@@ -2028,8 +2030,6 @@ impl App {
             crate::install::refresh();
             let _ = store::save(&crate::update::memory_file(), &self.memory);
         }
-        // Whoever has just updated may ask at once what is new. Otherwise there is no hurry, and maybe no network yet.
-        self.after(Tick::Update, if news == Some(News::Updated) { 1000 } else { 40_000 });
         // By then the old copy has seen that this one is well.
         self.after(Tick::Clean, 40_000);
         let own = own.to_string();
@@ -2048,7 +2048,7 @@ impl App {
         }
     }
     pub fn look_for_update(&mut self) {
-        if !self.st.update.busy() {
+        if crate::update::possible() && !self.st.update.busy() {
             self.st.update.stage = Stage::Looking;
             self.dirty |= topic::UPDATE;
             crate::update::look(&self.link);
@@ -2068,19 +2068,13 @@ impl App {
                 if asked {
                     u.stage = Stage::Failed(tr("GitHub does not answer").into());
                 }
-                self.later(Tick::Update, 30 * 60_000);
             }
         }
         self.dirty |= topic::UPDATE;
-        // Told once for each version, and not while somebody wants quiet. A later look tells it then.
-        let Some(v) = self.st.update.newer().map(|r| r.version) else { return };
-        let looking = asked || matches!(self.panel(), Some(What::Update));
-        if (looking || !self.quiet() && !self.game) && self.memory.tell(v) {
-            let _ = store::save(&crate::update::memory_file(), &self.memory);
-            if looking {
-                return;
+        if let Some(v) = self.st.update.newer().map(|r| r.version) {
+            if self.memory.tell(v) {
+                let _ = store::save(&crate::update::memory_file(), &self.memory);
             }
-            self.say_update(&tr("Smooth {} is here").replace("{}", &v.to_string()), tr("Click to see what is new"));
         }
     }
     /// A timer goes on in the next copy.
@@ -2150,6 +2144,7 @@ impl App {
         }
         if was.feeds.calendars != now.feeds.calendars {
             self.st.events.clear();
+            self.st.calendars.retain(|u, _| now.feeds.calendars.contains(u));
             self.later(Tick::Calendars, 0);
         }
         if now.reads_notifications() != self.to.notes.is_some() {
@@ -2162,9 +2157,6 @@ impl App {
         }
         if was.ai != now.ai {
             self.after(Tick::Limits, 0);
-        }
-        if now.general.updates && !was.general.updates {
-            self.look_for_update();
         }
         if was.feeds.github != now.feeds.github {
             self.st.github.clear();

@@ -53,14 +53,14 @@ pub enum Msg {
     Files(String, Vec<os::files::Hit>),
     Weather(Option<Weather>),
     Towns(Vec<Town>),
-    Events(Vec<Event>),
-    Github(Vec<(Date, u8, u32)>),
-    Limits(Vec<Plan>, Found),
+    Events(Vec<Event>, std::collections::HashMap<String, Fetched>),
     Release(crate::update::Answer),
     /// How much of the new version is here, 0–1.
     Fetched(f32),
     /// It is in place, or what went wrong.
     Updated(Result<(), String>),
+    Github(Vec<(Date, u8, u32)>),
+    Limits(Vec<Plan>, Found),
     /// The threads of T3 Code, if they could be read.
     Agents(Option<Vec<Agent>>),
     /// A small picture of the desktop, its colour, and blurred ones for glass, by screen.
@@ -339,20 +339,35 @@ pub fn calendars(link: &Link, urls: Vec<String>) {
         let dir = data_dir().join("calendars");
         let _ = std::fs::create_dir_all(&dir);
         let mut all = vec![];
+        let mut found = std::collections::HashMap::new();
         for u in &urls {
             let copy = dir.join(format!("{:016x}.ics", hash(u)));
-            let text = match os::web::get(u) {
-                Ok(t) if t.contains("BEGIN:VCALENDAR") => {
+            let fresh = os::web::calendar(u).ok().filter(|t| t.contains("BEGIN:VCALENDAR"));
+            let ok = fresh.is_some();
+            let text = match fresh {
+                Some(t) => {
                     let _ = smooth_core::store::write_atomic(&copy, t.as_bytes());
                     t
                 }
-                _ => std::fs::read_to_string(&copy).unwrap_or_default(),
+                None => std::fs::read_to_string(&copy).unwrap_or_default(),
             };
-            all.extend(ics::events(&text, today.add(-60), today.add(370), &to_local));
+            let v = ics::events(&text, today.add(-60), today.add(370), &to_local);
+            let events = v.iter().filter(|e| e.end.max(e.start) >= os::util::local_now()).count();
+            found.insert(u.clone(), Fetched { name: ics::name(&text), events, ok });
+            all.extend(v);
         }
         all.sort_by_key(|e| e.start);
-        link.send(Msg::Events(all));
+        link.send(Msg::Events(all, found));
     });
+}
+/// What became of a calendar.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Fetched {
+    pub name: Option<String>,
+    /// How many of its events are still to come.
+    pub events: usize,
+    /// Whether the last attempt worked; if not, what is shown comes from an earlier one.
+    pub ok: bool,
 }
 fn hash(s: &str) -> u64 {
     s.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3))

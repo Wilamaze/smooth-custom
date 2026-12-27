@@ -61,6 +61,9 @@ pub enum Quick {
 pub enum Menu {
     App(String),
     StartApp(String),
+    /// The folders an app can go to.
+    AddTo(String),
+    Folder(usize),
     /// Asks first: many uninstallers do not.
     Uninstall(String),
     File(String),
@@ -116,6 +119,10 @@ pub enum Field {
     Filter,
     /// The search in what was copied.
     Clips,
+    /// The search in the settings.
+    Settings,
+    /// The name of the open folder.
+    Folder,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -162,7 +169,19 @@ pub enum Act {
     NewWindow(String),
     Pin(String),
     Unpin(String),
-    StartPin(String, bool),
+    /// Open a folder in Start, or go back to all of them.
+    Folder(Option<usize>),
+    /// A new folder, perhaps with an app in it.
+    FolderNew(Option<String>),
+    FolderPut(usize, String, bool),
+    FolderPick,
+    FolderRename(usize),
+    FolderDelete(usize),
+    /// Keep an app out of the list of all apps.
+    AppHidden(String, bool),
+    HiddenOpen,
+    /// Scroll to the apps with this letter.
+    Letter(usize),
     Uninstall(String),
     HideApp(String),
     ChooseIcon(String),
@@ -198,6 +217,8 @@ pub enum Act {
     CopyCode,
     Day(Date),
     Month,
+    /// Show the lists in the home panel, or only their names.
+    Lists,
     EventDelete(usize),
     Field(Field),
     Submit(Field),
@@ -419,6 +440,18 @@ pub struct State {
     pub day: Date,
     pub month: bool,
     pub drafts: BTreeMap<Field, TextBox>,
+    /// How large the user has made the settings.
+    pub sheet_size: Option<(f32, f32)>,
+    /// The open folder in Start, and whether apps are being chosen for it.
+    pub folder: Option<usize>,
+    pub picking: bool,
+    pub hidden_open: bool,
+    /// Which letter the list of apps has got to.
+    pub letter: usize,
+    /// An app on the pointer, and where on the page that is.
+    pub lift: Option<(String, f32, f32)>,
+    /// What became of the calendars, by address.
+    pub calendars: HashMap<String, crate::jobs::Fetched>,
     pub field: Option<Field>,
     pub results: Vec<Hit>,
     /// What the list of copied things shows, and which part of them.
@@ -502,6 +535,13 @@ impl State {
             day: Date::of(now),
             month: false,
             drafts: Default::default(),
+            sheet_size: None,
+            folder: None,
+            picking: false,
+            hidden_open: false,
+            letter: 0,
+            lift: None,
+            calendars: Default::default(),
             field: None,
             results: vec![],
             clips: vec![],

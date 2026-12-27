@@ -120,6 +120,8 @@ pub struct Spot {
     pub drag: Option<String>,
     /// Something of the stash that can be dragged into other programs.
     pub take: Option<u64>,
+    /// An app that can be dragged into a folder.
+    pub tile: Option<String>,
     /// The sprite that gives way when this is pressed.
     pub pic: Option<String>,
 }
@@ -236,6 +238,7 @@ impl<'a, 'p> Ui<'a, 'p> {
             tip: None,
             drag: None,
             take: None,
+            tile: None,
             pic: None,
         });
         self.out.spots.last_mut().unwrap()

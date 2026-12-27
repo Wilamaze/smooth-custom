@@ -91,6 +91,40 @@ pub fn land(size: (f32, f32), at: (f32, f32), work: Rect) -> Rect {
     rect(within(at.0 - w / 2.0, work.x, work.right() - w), within(at.1 - h / 2.0, work.y, work.bottom() - h), w, h)
 }
 
+/// Which edges of `r` a point is about to pull: -1 for left or top, 1 for right or bottom. Near a corner it is both.
+pub fn edges(r: Rect, x: f32, y: f32, band: f32, corner: f32) -> Option<(i8, i8)> {
+    if !r.contains(x, y) {
+        return None;
+    }
+    let side = |a: f32, b: f32, near: f32| if a < near { -1 } else if b < near { 1 } else { 0 };
+    let at = |near: f32| (side(x - r.x, r.right() - x, near), side(y - r.y, r.bottom() - y, near));
+    let (c, e) = (at(corner), at(band));
+    match (c.0 != 0 && c.1 != 0, e) {
+        (true, _) => Some(c),
+        (_, (0, 0)) => None,
+        _ => Some(e),
+    }
+}
+/// `r` with some of its edges pulled by `(dx, dy)`. The other edges stay where they are, all of it stays inside `room`,
+/// and it gets no smaller than `least` unless there is no room for that.
+pub fn pulled(r: Rect, edge: (i8, i8), by: (f32, f32), least: (f32, f32), room: Rect) -> Rect {
+    let axis = |a: f32, b: f32, e: i8, d: f32, least: f32, lo: f32, hi: f32| match e {
+        -1 => ((a + d).round().min(b - least).max(lo), b),
+        1 => (a, (b + d).round().max(a + least).min(hi)),
+        _ => (a, b),
+    };
+    let (l, rr) = axis(r.x, r.right(), edge.0, by.0, least.0, room.x, room.right());
+    let (t, b) = axis(r.y, r.bottom(), edge.1, by.1, least.1, room.y, room.bottom());
+    rect(l, t, rr - l, b - t)
+}
+
+/// Which of the parts of a list, that begin at `tops`, is the one being looked at. Close to the end the last ones
+/// cannot get to the top any more, so they take their turn on the way down the view.
+pub fn part_at(tops: &[f32], scroll: f32, limit: f32, view: f32) -> usize {
+    let end = if view > 0.0 { ((scroll - (limit - view).max(0.0)) / view.min(limit.max(1.0))).clamp(0.0, 1.0) } else { 0.0 };
+    let line = scroll + 40.0 + end * (view - 40.0).max(0.0);
+    tops.iter().rposition(|t| *t <= line).unwrap_or(0)
+}
 /// Tight bounding box `(x, y, w, h)` covering `boxes`, clamped to `0..w` and `0..h`.
 /// Empty input yields `(0, 0, 1, 1)` so an input window stays tiny and never spans the screen.
 pub fn input_bounds(boxes: &[(i32, i32, i32, i32, i32)], w: i32, h: i32) -> (i32, i32, i32, i32) {
@@ -115,6 +149,46 @@ pub fn input_bounds(boxes: &[(i32, i32, i32, i32, i32)], w: i32, h: i32) -> (i32
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn every_letter_gets_its_turn() {
+        for (n, h, view) in [(26, 118.0, 420.0), (26, 26.0, 420.0), (4, 300.0, 400.0), (2, 210.0, 400.0)] {
+            let tops: Vec<f32> = (0..n).map(|i| 150.0 + i as f32 * h).collect();
+            let limit = (150.0 + n as f32 * h - view).max(0.0);
+            let seen: Vec<usize> = (0..=(limit as i32)).map(|s| part_at(&tops, s as f32, limit, view)).collect();
+            assert!(seen.windows(2).all(|w| w[0] <= w[1] && w[1] - w[0] <= 1), "{n} {h}: in order, none left out");
+            assert_eq!((seen[0], *seen.last().unwrap()), (0, n - 1));
+        }
+        assert_eq!(part_at(&[], 0.0, 0.0, 0.0), 0);
+    }
+    #[test]
+    fn a_window_is_pulled_by_the_nearest_edge() {
+        let r = rect(100.0, 100.0, 800.0, 600.0);
+        let at = |x, y| edges(r, x, y, 8.0, 26.0);
+        assert_eq!(at(103.0, 400.0), Some((-1, 0)));
+        assert_eq!(at(897.0, 400.0), Some((1, 0)));
+        assert_eq!(at(500.0, 697.0), Some((0, 1)));
+        assert_eq!(at(880.0, 680.0), Some((1, 1)));
+        assert_eq!(at(110.0, 110.0), Some((-1, -1)));
+        assert_eq!((at(500.0, 400.0), at(880.0, 400.0), at(99.0, 400.0)), (None, None, None));
+    }
+    #[test]
+    fn pulling_keeps_the_far_edge_and_the_limits() {
+        let (r, least, room) = (rect(100.0, 100.0, 800.0, 600.0), (680.0, 460.0), rect(8.0, 8.0, 1904.0, 1000.0));
+        let edge = [-1i8, 0, 1];
+        for (ex, ey) in edge.iter().flat_map(|x| edge.iter().map(move |y| (*x, *y))) {
+            for dx in [-5000.0, -300.0, -7.4, 0.0, 12.6, 300.0, 5000.0] {
+                for dy in [-5000.0, -50.0, 0.0, 50.0, 5000.0] {
+                    let n = pulled(r, (ex, ey), (dx, dy), least, room);
+                    assert!(n.w >= least.0 && n.h >= least.1, "{n:?}");
+                    assert!(n.x >= room.x && n.y >= room.y && n.right() <= room.right() && n.bottom() <= room.bottom(), "{n:?}");
+                    if ex != -1 { assert_eq!(n.x, r.x); }
+                    if ex != 1 { assert_eq!(n.right(), r.right()); }
+                    if ey != -1 { assert_eq!(n.y, r.y); }
+                    if ey != 1 { assert_eq!(n.bottom(), r.bottom()); }
+                }
+            }
+        }
+    }
     #[test]
     fn a_dropped_window_stays_on_its_screen() {
         let work = rect(-1920.0, 360.0, 1920.0, 1040.0);

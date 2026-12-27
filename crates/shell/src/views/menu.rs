@@ -72,12 +72,40 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             v.extend(run.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
             v.push(None);
             v.extend(pins.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
+            v.push(i(g::FOLDER, "Add to a folder\u{2026}", Act::Open(What::Menu(Menu::AddTo(id.clone())))));
+            if let Some(f) = st.folder.filter(|f| st.cfg.search.folders.get(*f).is_some_and(|f| f.apps.contains(id))) {
+                v.push(i(g::CLOSE, "Remove from this folder", Act::FolderPut(f, id.clone(), false)));
+            }
+            let hidden = st.cfg.search.hidden.contains(id);
+            v.push(i(if hidden { g::APPS } else { g::HIDE }, if hidden { "Show in all apps" } else { "Hide from all apps" }, Act::AppHidden(id.clone(), !hidden)));
             if !gone.is_empty() {
                 v.push(None);
                 v.extend(gone.into_iter().map(|(glyph, label, act)| bad(glyph, label, act)));
             }
             v
         }
+        Menu::AddTo(id) => {
+            let folders = &st.cfg.search.folders;
+            let mut v: Vec<_> = folders
+                .iter()
+                .enumerate()
+                .map(|(k, f)| {
+                    let on = f.apps.contains(id);
+                    i(if on { g::CHECK } else { g::FOLDER }, &f.name, Act::FolderPut(k, id.clone(), !on))
+                })
+                .collect();
+            if !v.is_empty() {
+                v.push(None);
+            }
+            v.push(i(g::ADD, super::start::NEW_FOLDER, Act::FolderNew(Some(id.clone()))));
+            v
+        }
+        Menu::Folder(k) => vec![
+            i(g::EDIT, "Rename", Act::FolderRename(*k)),
+            None,
+            // The apps themselves stay where they are.
+            bad(g::DELETE, "Delete folder", Act::FolderDelete(*k)),
+        ],
         Menu::Uninstall(id) => {
             // The question comes first, right under the pointer, so a second click hits nothing.
             let first = Item { glyph: QUESTION, label: question(st, id), act: Act::None, bad: false };
