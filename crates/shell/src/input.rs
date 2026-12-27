@@ -99,7 +99,7 @@ impl App {
     fn at_the_edge(&mut self, n: usize) {
         // What is full screen has the edge to itself: a video has buttons there, and in a game the
         // pointer goes anywhere without being seen.
-        if self.screens[n].side == Side::Here || self.waiting(Tick::Reveal) || self.covered.contains(&self.screens[n].m.id) {
+        if self.screens[n].guest || self.screens[n].side == Side::Here || self.waiting(Tick::Reveal) || self.covered.contains(&self.screens[n].m.id) {
             return;
         }
         // While the bar is away, a panel in the middle of the screen hears the pointer too.
@@ -229,11 +229,40 @@ impl App {
             }
             Grab::Sheet(gx, gy) => {
                 let (gx, gy) = (*gx, *gy);
-                match self.screens[n].move_sheet(&self.st, self.motion, x - gx, y - gy) {
-                    Ok(Some(r)) => self.shown.sheet_at = Some((self.screens[n].m.id, r.x, r.y)),
-                    Ok(None) => {}
-                    Err(_) => self.dirty |= topic::VIEW,
-                }
+                self.drag_sheet(n, (gx, gy), pos);
+            }
+        }
+    }
+    /// The settings follow the pointer, also to another screen. `n` is where they were taken: that one goes on hearing the
+    /// pointer until the button is released.
+    fn drag_sheet(&mut self, n: usize, grip: (f32, f32), at: (i32, i32)) {
+        let Some(was) = self.shown.panel.as_ref().map(|p| p.monitor) else { return };
+        let on = |m: &util::Monitor| (m.x..m.x + m.w).contains(&at.0) && (m.y..m.y + m.h).contains(&at.1);
+        let to = match self.screens.iter().find(|s| on(&s.m)) {
+            Some(s) => s.m.id,
+            None => match util::monitors().into_iter().find(on) {
+                Some(m) if self.invite(&m) => m.id,
+                // Between two of them, or beyond all.
+                _ => was,
+            },
+        };
+        let Some(k) = self.screens.iter().position(|s| s.m.id == to) else { return };
+        let (x, y) = self.screens[k].desktop_point(at.0, at.1);
+        let (x, y) = (x - grip.0, y - grip.1);
+        if to != was {
+            self.point(n, None);
+            let old = self.screens.iter().find(|s| s.m.id == was);
+            self.brought = old.and_then(|s| s.surface(Slot::Sheet)?.page.scrolled()).map(|s| (to, s.0));
+            if let Some(p) = &mut self.shown.panel {
+                p.monitor = to;
+            }
+        }
+        match self.screens[k].move_sheet(&self.st, self.motion, x, y) {
+            Ok(Some(r)) if to == was => self.shown.sheet_at = Some((to, r.x, r.y)),
+            // It is not there yet.
+            _ => {
+                self.shown.sheet_at = Some((to, x, y));
+                self.dirty |= topic::VIEW;
             }
         }
     }
@@ -615,6 +644,17 @@ impl App {
             }
             Grab::Window => self.drop_window(),
             Grab::Edge(..) => self.sized(),
+            Grab::Sheet(..) => {
+                // On another screen now: that one gets the keyboard and the pointer.
+                let there = self.shown.panel.as_ref().map(|p| p.monitor);
+                if let Some(k) = self.screens.iter().position(|s| Some(s.m.id) == there).filter(|k| *k != n) {
+                    if !self.run.hands_off {
+                        win::focus(self.screens[k].input);
+                    }
+                    let (x, y) = self.screens[k].desktop_point(sx, sy);
+                    return self.point(k, Some((x, y)));
+                }
+            }
             Grab::Letters(slot) => self.letters_done(n, slot),
             _ => {}
         }

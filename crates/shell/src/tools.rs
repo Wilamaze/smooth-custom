@@ -525,7 +525,7 @@ impl App {
         match (exe, &self.st.call) {
             (Some(exe), None) => {
                 self.voice = Some(smooth_platform::discord::start(exe.clone(), self.link.post(crate::jobs::Msg::Voice)));
-                self.st.call = Some(Call { exe, since: Instant::now(), quiet: false, voice: None, deaf: false, muted: false });
+                self.st.call = Some(Call { exe, since: Instant::now(), quiet: false, voice: None, deaf: false, muted: false, leaving: false });
                 self.dirty |= topic::CALL;
             }
             (Some(_), Some(_)) => self.cancel(Tick::CallOver),
@@ -540,12 +540,23 @@ impl App {
     pub fn call_over(&mut self) {
         // Discord may let go of the microphone while it is muted. Then its own button to hang up says whether there is a call.
         let connected = self.st.call.as_ref().and_then(|c| c.voice).is_some_and(|v| v.connected);
+        if let Some(c) = self.st.call.as_mut().filter(|c| c.leaving) {
+            c.leaving = false;
+            self.dirty |= topic::CALL;
+        }
+        if self.st.cfg.bar.calls && self.st.in_use.microphone.iter().any(|p| smooth_core::tasks::discord(p)) {
+            return;
+        }
         let on = connected || self.st.call_sound().is_some_and(|s| s.playing);
         if self.st.cfg.bar.calls && on {
             // The others can still be heard.
             self.hear();
             return self.later(Tick::CallOver, 3_500);
         }
+        self.hung_up();
+    }
+    pub fn hung_up(&mut self) {
+        self.cancel(Tick::CallOver);
         self.hang_up();
         self.dirty |= topic::CALL;
         if self.panel() == Some(&What::Widget(Island::Call)) {
@@ -598,6 +609,17 @@ impl App {
         }
         let _ = self.to.audio.send(audio::Cmd::SessionMute(exe, on));
         self.dirty |= topic::CALL | topic::SOUND;
+    }
+    /// Hang up, with the button that Discord has for it.
+    pub fn call_leave(&mut self) {
+        let Some(c) = &mut self.st.call else { return };
+        if let (Some(_), Some(to)) = (c.voice, &self.voice) {
+            let _ = to.send(smooth_platform::discord::Cmd::Leave);
+            c.leaving = true;
+            // It does not want to? Then the button is there again.
+            self.later(Tick::CallOver, 9_000);
+            self.dirty |= topic::CALL;
+        }
     }
     /// Win+Alt with that key.
     pub fn tool_key(&mut self, k: char) {

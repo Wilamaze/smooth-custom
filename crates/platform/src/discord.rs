@@ -22,6 +22,8 @@ pub struct Voice {
 pub enum Cmd {
     Mute,
     Deafen,
+    /// Hang up.
+    Leave,
 }
 
 impl Voice {
@@ -33,6 +35,7 @@ impl Voice {
             (Cmd::Mute, false) => Voice { muted: !self.muted, ..self },
             (Cmd::Deafen, false) => Voice { muted: true, deaf: true, ..self },
             (Cmd::Deafen, true) => Voice { muted: silent, deaf: false, ..self },
+            (Cmd::Leave, _) => self,
         }
     }
 }
@@ -279,6 +282,8 @@ pub fn start(exe: String, post: Post<Option<Voice>>) -> Sender<Cmd> {
         let start = Instant::now();
         let (mut looked, mut tries) = (None::<Instant>, 0u32);
         let mut clicks: Vec<Cmd> = vec![];
+        // Somebody wants to hang up: when that was pressed last, and how often.
+        let mut leaving: Option<(Option<Instant>, u8)> = None;
         loop {
             // It takes a moment until the page describes itself; later on there is no need to hurry.
             let pause = Duration::from_millis(if tries < 8 { 900 } else { 8_000 });
@@ -298,13 +303,13 @@ pub fn start(exe: String, post: Post<Option<Voice>>) -> Sender<Cmd> {
             match now {
                 None => {
                     clicks.clear();
-                    hand = None;
+                    (hand, leaving) = (None, None);
                 }
                 Some(v) => {
                     let seen = buttons.as_ref().is_some_and(shown);
                     let mut v = v;
                     let mut fresh = false;
-                    if !seen && (!clicks.is_empty() || hand.as_ref().is_some_and(Hand::busy)) {
+                    if !seen && (!clicks.is_empty() || leaving.is_some() || hand.as_ref().is_some_and(Hand::busy)) {
                         // The pill does not wait for that.
                         if let Some(h) = &mut hand {
                             clicks.drain(..).for_each(|c| h.click(c));
@@ -335,6 +340,17 @@ pub fn start(exe: String, post: Post<Option<Voice>>) -> Sender<Cmd> {
                         told = Some(Some(hand.want.v));
                         post(Some(hand.want.v));
                     }
+                    if let Some((last, times)) = leaving {
+                        if !v.connected || times == 3 {
+                            leaving = None;
+                        } else if last.is_none_or(|t| t.elapsed() >= Duration::from_millis(LOST[!seen as usize])) {
+                            // It has just been read under its name, so this is still the button to hang up.
+                            if buttons.as_ref().and_then(|b| b.leave.as_ref()).is_some_and(|e| press(e).is_err()) {
+                                buttons = None;
+                            }
+                            leaving = Some((Some(Instant::now()), times + 1));
+                        }
+                    }
                     if let Some(c) = hand.due(seen, time(Instant::now())) {
                         if let Some(b) = &buttons {
                             if press(if c == Cmd::Mute { &b.mute } else { &b.deafen }).is_ok() {
@@ -350,13 +366,17 @@ pub fn start(exe: String, post: Post<Option<Voice>>) -> Sender<Cmd> {
                 told = Some(None);
                 post(None);
             }
-            let busy = hand.as_ref().is_some_and(Hand::busy);
+            let busy = leaving.is_some() || hand.as_ref().is_some_and(Hand::busy);
             match rx.recv_timeout(Duration::from_millis(if busy { 200 } else { 1000 })) {
                 Ok(c) => clicks.push(c),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(_) => return,
             }
             clicks.extend(rx.try_iter());
+            if clicks.contains(&Cmd::Leave) {
+                clicks.retain(|c| *c != Cmd::Leave);
+                leaving = leaving.or(Some((None, 0)));
+            }
         }
     });
     tx
@@ -518,13 +538,14 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("smooth-page-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let page = dir.join("page.html");
-        std::fs::write(&page, r#"<!doctype html><title>Page</title><p>Mute</p><button aria-label="Mute">x</button><p>some</p><button aria-label="Disconnect" onclick="this.remove()">z</button>
+        std::fs::write(&page, r#"<!doctype html><title>Page</title><p>Mute</p><button aria-label="Mute">x</button><p>some</p><button aria-label="Disconnect" onclick="this.remove(); left = ' left'; say()">z</button>
             <div><button role="switch" aria-label="Mute" aria-checked="false" onclick="t(this)">m</button>
             <button role="switch" aria-label="Deafen" aria-checked="false" onclick="t(this)">d</button></div>
             <script>
             // Like Discord it puts a new button in the place of the old one, and its title says how it really is.
             function t(b){let n = b.cloneNode(true); n.setAttribute('aria-checked', b.getAttribute('aria-checked') != 'true'); b.replaceWith(n); say()}
-            function say(){document.title = 'Page ' + [...document.querySelectorAll('[role=switch]')].map(b => b.getAttribute('aria-checked') == 'true' ? 1 : 0).join('')}
+            var left = '';
+            function say(){document.title = 'Page ' + [...document.querySelectorAll('[role=switch]')].map(b => b.getAttribute('aria-checked') == 'true' ? 1 : 0).join('') + left}
             say()</script>"#).unwrap();
         let edge = [r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe", r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"].into_iter().find(|p| std::path::Path::new(p).exists()).expect("no Edge");
         let run = std::process::Command::new(edge)
@@ -608,6 +629,14 @@ mod tests {
         }
         println!("{}", said.join(" "));
         assert!(good, "{}", said.join(" "));
+        // Hanging up works from behind as well, and the other two stay as they are.
+        unsafe {
+            let _ = ShowWindow(window, SW_SHOWMINNOACTIVE);
+        }
+        std::thread::sleep(Duration::from_millis(1500));
+        to.send(Cmd::Leave).unwrap();
+        expect(Voice { connected: false, ..told });
+        assert!(title(window).contains("left"), "{}", title(window));
         drop(to);
     }
 }

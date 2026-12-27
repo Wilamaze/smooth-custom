@@ -54,7 +54,7 @@ pub fn grows_from(st: &State, p: &Panel) -> Option<Island> {
 /// The island a panel belongs to when nobody has pressed one, as with a key.
 pub fn panel_owner(w: &What) -> Option<Island> {
     match w {
-        What::Home | What::Code | What::Clips | What::Shot | What::Update | What::Calc | What::Notes | What::Spaces => Some(Island::Pill),
+        What::Home | What::Player | What::Code | What::Clips | What::Shot | What::Update | What::Calc | What::Notes | What::Spaces => Some(Island::Pill),
         What::Start => Some(Island::Apps),
         What::Quick(_) | What::Weather | What::Map => Some(Island::Status),
         // The apps that did not fit float above the ones that did.
@@ -137,6 +137,8 @@ pub enum Slot {
 
 pub struct Overlay {
     pub m: Monitor,
+    /// It has no bar and is only there because the settings were pulled over to it.
+    pub guest: bool,
     pub scale: f32,
     pub ctx: Ctx,
     pub show: isize,
@@ -218,6 +220,7 @@ impl Overlay {
         let o = Overlay {
             ctx: Ctx { apps: 0, monitor: m.id, w: m.w as f32 / scale, h: m.h as f32 / scale },
             m: m.clone(),
+            guest: false,
             scale,
             show,
             input,
@@ -1073,7 +1076,7 @@ mod tests {
         for floating in [false, true, false] {
             st.cfg.bar.floating_panels = floating;
             let grows = |what: What| grows_from(&st, &Panel { owner: panel_owner(&what), what, monitor: 0, from: Rect::default() });
-            for what in [What::Home, What::Clips, What::Code, What::Shot, What::Update] {
+            for what in [What::Home, What::Player, What::Clips, What::Code, What::Shot, What::Update] {
                 assert_eq!(grows(what), (!floating).then_some(Island::Pill));
             }
             assert_eq!(grows(What::Start), (!floating).then_some(Island::Apps));

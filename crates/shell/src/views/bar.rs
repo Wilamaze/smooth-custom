@@ -623,6 +623,13 @@ fn call(f: &mut Flow, st: &State) {
             (s.role, s.tip) = (Role::Toggle(off), Some(name.into()));
         });
     }
+    if st.can_leave() {
+        f.add(32.0, |ui, r| {
+            let b = r.center(30.0, 30.0);
+            ui.p.icon(g::HANG_UP, b, 15.0, c.bad);
+            ui.spot(b, "Leave the call", 15.0, Act::CallLeave).tip = Some("Leave the call".into());
+        });
+    }
     f.add(26.0, |ui, r| {
         let b = r.center(24.0, 30.0);
         ui.p.icon(if st.cfg.bar.edge == Edge::Bottom { g::UP } else { g::DOWN }, b, 10.0, c.dim);

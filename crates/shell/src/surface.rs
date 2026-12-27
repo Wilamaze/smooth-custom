@@ -799,6 +799,10 @@ impl Page {
         }
     }
 
+    /// Begin where the same page had got to on another screen.
+    pub fn resume(&mut self, cx: &Cx, w: &What, at: f32) -> Result<()> {
+        self.body.as_mut().map_or(Ok(()), |b| b.resume(cx, w, at))
+    }
     /// How far the list is scrolled, how far it can be, and how much of it is seen.
     pub fn scrolled(&self) -> Option<(f32, f32, f32)> {
         self.body.as_ref().map(|b| (b.scroll, b.limit(), b.area.h))

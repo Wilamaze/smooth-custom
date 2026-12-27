@@ -171,7 +171,7 @@ mod tests {
         let has = |v: &[(Island, Rect)], i| v.iter().any(|x| x.0 == i);
         let v = islands(&st, &sh, &mut ctx, None);
         assert!(!has(&v, Island::Call) && !has(&v, Island::Downloads));
-        st.call = Some(crate::state::Call { exe: "discord.exe".into(), since: std::time::Instant::now(), quiet: false, voice: None, deaf: false, muted: false });
+        st.call = Some(crate::state::Call { exe: "discord.exe".into(), since: std::time::Instant::now(), quiet: false, voice: None, deaf: false, muted: false, leaving: false });
         st.downloads = vec![smooth_core::downloads::Download { name: "a".into(), have: 1, total: Some(2), speed: 1.0, done: false, place: String::new() }];
         let v = islands(&st, &sh, &mut ctx, None);
         assert!(has(&v, Island::Call) && has(&v, Island::Downloads));

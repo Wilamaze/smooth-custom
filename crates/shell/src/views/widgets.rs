@@ -35,7 +35,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
-            Island::Call => (330.0, (PAD * 2.0 + 30.0 + 44.0 + 12.0 + 34.0).min(max)),
+            Island::Call => (330.0, (PAD * 2.0 + 30.0 + 44.0 + 12.0 + 34.0 + if st.can_leave() { 48.0 } else { 0.0 }).min(max)),
             Island::Downloads => (340.0, PAD * 2.0 + 30.0 + st.downloads.len().clamp(1, 5) as f32 * 68.0 + 6.0 + 34.0),
             Island::Apps => {
                 let n = st.tasks_on(ctx.monitor).len().saturating_sub(ctx.apps).max(1);
@@ -212,6 +212,18 @@ fn call(ui: &mut Ui, mut a: Rect) {
     match st.call_sound() {
         Some(s) => ui.slider(r, if s.muted { 0.0 } else { s.volume }, Some(if s.muted { g::MUTE } else { g::VOLUME[2] }), "Volume of Discord", Slide::App(s.exe.clone())),
         None => ui.text("Its volume can be set once somebody speaks", r.inset(4.0, 0.0), 12.5, 400, c.faint),
+    }
+    if st.can_leave() {
+        a.cut_top(8.0);
+        let r = a.cut_top(34.0);
+        let q = ui.small_round(r.h);
+        ui.p.fill(r, q, c.bad.alpha(0.2));
+        let w = 24.0 + ui.p.measure("Leave the call", 12.5, 600);
+        let mut b = r.center(w, r.h);
+        ui.p.icon(g::HANG_UP, b.cut_left(18.0), 14.0, c.bad);
+        b.cut_left(6.0);
+        ui.text("Leave the call", b, 12.5, 600, c.text);
+        ui.spot(r, "Leave the call", q, Act::CallLeave);
     }
 }
 

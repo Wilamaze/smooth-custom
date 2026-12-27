@@ -747,7 +747,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
 fn busy(st: &mut State) {
     st.cfg.bar.settle();
     let ago = Instant::now().checked_sub(Duration::from_secs(754)).unwrap_or_else(Instant::now);
-    st.call = Some(Call { exe: "Notes".into(), since: ago, quiet: false, voice: None, deaf: false, muted: false });
+    st.call = Some(Call { exe: "Notes".into(), since: ago, quiet: false, voice: None, deaf: false, muted: false, leaving: false });
     st.sound.mic_muted = true;
     st.sound.sessions.push(os::audio::Session { exe: "Notes".into(), volume: 0.55, muted: false, playing: true });
     let one = |name: &str, have, total, speed, done| smooth_core::downloads::Download { name: name.into(), have, total, speed, done, place: "C:\\".into() };

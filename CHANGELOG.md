@@ -3,6 +3,17 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 2.4.4
+
+### New
+
+- Leave a call from the bar: a red button next to the microphone and the headphones, and a larger one in the panel of the call. It presses the button of Discord itself, also while that is minimized. Discord has to be in English for it.
+- The settings can be pulled to another screen, also to one without a bar.
+
+### Better
+
+- Pointing at the song opens the pill itself into the player instead of a window above it. A click on the song makes it the whole home panel. With Floating panels switched on it floats like the others.
+
 ## 2.4.3
 
 ### Fixed

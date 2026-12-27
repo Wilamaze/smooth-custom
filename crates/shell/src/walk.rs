@@ -173,11 +173,14 @@ fn walks_through_everything() {
     w.a.set(|c| c.bar.floating_panels = false);
 
     w.at("a call and downloads");
-    w.a.st.call = Some(Call { exe: "discord.exe".into(), since: Instant::now(), quiet: false, voice: Some(Default::default()), deaf: false, muted: false });
+    w.a.st.call = Some(Call { exe: "discord.exe".into(), since: Instant::now(), quiet: false, voice: Some(smooth_platform::discord::Voice { connected: true, ..Default::default() }), deaf: false, muted: false, leaving: false });
     w.a.st.downloads = vec![Download { name: "a.zip".into(), have: 5_000_000, total: Some(9_000_000), speed: 1e6, done: false, place: String::new() }];
     w.a.dirty |= topic::ALL;
     w.wait(500);
+    w.find(Slot::Bar(Island::Call), |a| matches!(a, Act::CallLeave));
     w.press(Slot::Bar(Island::Call), |a| matches!(a, Act::Toggle(What::Widget(Island::Call))));
+    w.find(Slot::Bar(Island::Call), |a| matches!(a, Act::CallLeave));
+    w.fits(Slot::Bar(Island::Call));
     same!(w, w.a.screens[0].grown, Some(Island::Call));
     w.press(Slot::Bar(Island::Call), |a| matches!(a, Act::CallMic));
     w.a.st.call = None;
@@ -400,26 +403,49 @@ fn walks_through_everything() {
     w.a.st.track = Some(song);
     w.a.dirty |= topic::ALL;
     w.wait(700);
-    let r = w.rect(pill);
-    w.move_to((r.cx(), r.cy()));
-    w.wait(900);
-    same!(w, w.a.panel(), Some(&What::Player));
-    if w.a.panel() == Some(&What::Player) {
-        w.fits(Slot::Pop);
-        // On the way there it stays, and all its buttons are there.
-        let at = w.find(Slot::Pop, |a| matches!(a, Act::Media(smooth_platform::media::Cmd::Next)));
-        w.find(Slot::Pop, |a| matches!(a, Act::Media(smooth_platform::media::Cmd::Preview(5, _))));
-        w.move_to(at);
-        w.wait(600);
-        same!(w, w.a.panel(), Some(&What::Player), "it left before one could press");
-        w.press(Slot::Pop, |a| matches!(a, Act::BigMusic));
-        same!(w, (w.a.panel(), w.a.st.big_music), (Some(&What::Home), true), "larger does nothing");
-        w.a.st.big_music = false;
-        w.close();
+    // It is the pill itself that opens, unless panels are to float.
+    for floating in [false, true] {
+        w.a.set(|c| c.bar.floating_panels = floating);
+        w.wait(300);
+        let slot = if floating { Slot::Pop } else { pill };
+        let r = w.rect(pill);
+        w.move_to((r.cx(), r.cy()));
+        w.wait(900);
+        same!(w, (w.a.panel(), w.a.screens[0].grown), (Some(&What::Player), (!floating).then_some(Island::Pill)));
+        if w.a.panel() == Some(&What::Player) {
+            w.fits(slot);
+            // On the way there it stays, and all its buttons are there.
+            let at = w.find(slot, |a| matches!(a, Act::Media(smooth_platform::media::Cmd::Next)));
+            w.find(slot, |a| matches!(a, Act::Media(smooth_platform::media::Cmd::Preview(5, _))));
+            w.move_to(at);
+            w.wait(600);
+            same!(w, w.a.panel(), Some(&What::Player), "it left before one could press");
+            // A click on the song shows everything, and that stays.
+            w.press(slot, |a| matches!(a, Act::Open(What::Home)));
+            same!(w, w.a.panel(), Some(&What::Home), "the click did nothing");
+            w.move_to((300.0, 300.0));
+            w.wait(600);
+            same!(w, w.a.panel(), Some(&What::Home), "it left with the pointer");
+            w.close();
+            w.wait(300);
+            let r = w.rect(pill);
+            w.move_to((r.cx(), r.cy()));
+            w.wait(900);
+            w.press(slot, |a| matches!(a, Act::BigMusic));
+            same!(w, (w.a.panel(), w.a.st.big_music), (Some(&What::Home), true), "larger does nothing");
+            w.a.st.big_music = false;
+            w.close();
+        }
+        w.move_to((300.0, 300.0));
+        w.wait(300);
+        let r = w.rect(pill);
+        w.move_to((r.cx(), r.cy()));
+        w.wait(900);
+        w.move_to((300.0, 300.0));
+        w.wait(900);
+        same!(w, w.a.panel(), None);
     }
-    w.move_to((300.0, 300.0));
-    w.wait(900);
-    same!(w, w.a.panel(), None);
+    w.a.set(|c| c.bar.floating_panels = false);
     w.at("how loud an app is");
     w.a.st.turned = Some(("C:\\x\\Spotify.exe".into(), 0.4));
     w.a.st.volume_until = Some(Instant::now() + Duration::from_secs(2));
@@ -429,6 +455,48 @@ fn walks_through_everything() {
     (w.a.st.track, w.a.st.volume_until, w.a.st.turned) = (None, None, None);
     w.a.dirty |= topic::ALL;
     w.wait(300);
+
+    w.at("settings on another screen");
+    let m = w.a.screens[0].m.clone();
+    let next = smooth_platform::util::Monitor { id: 4242, name: "next".into(), x: m.x + m.w, primary: false, ..m.clone() };
+    for guest in [true, false] {
+        w.a.st.sheet_size = None;
+        w.a.open(What::Settings(Page::Bar), None, None);
+        w.wait(500);
+        ok!(w, w.a.invite(&next), "there is no second screen");
+        w.a.screens[1].guest = guest;
+        w.wait(300);
+        same!(w, w.a.screens[1].side == Side::Here, !guest, "a bar where there should be none");
+        let scroll = |w: &Walk, n: usize| w.a.screens[n].surface(Slot::Sheet).and_then(|s| s.page.scrolled()).map(|s| s.0);
+        let r = w.rect(Slot::Sheet);
+        w.a.input(Ev::Wheel(w.a.screens[0].input, -360, m.x + ((r.cx() + 60.0) * w.a.screens[0].scale) as i32, m.y + (r.cy() * w.a.screens[0].scale) as i32));
+        w.wait(500);
+        let far = scroll(&w, 0);
+        ok!(w, far.is_some_and(|y| y > 50.0), "not scrolled: {far:?}");
+        // Taken at the top, where nothing else is, and carried over the edge.
+        let from = (r.x + r.w * 0.6, r.y + 12.0);
+        w.move_to(from);
+        w.button(true, from);
+        for x in [from.0 + 30.0, m.w as f32 / w.a.screens[0].scale - 5.0, m.w as f32 / w.a.screens[0].scale + r.w * 0.8] {
+            w.move_to((x, from.1 + 20.0));
+            w.wait(120);
+        }
+        w.button(false, (m.w as f32 / w.a.screens[0].scale + r.w * 0.8, from.1 + 20.0));
+        w.wait(600);
+        ok!(w, w.a.screens[0].surface(Slot::Sheet).is_none(), "they are still on the first one");
+        same!(w, w.a.screens[1].surface(Slot::Sheet).map(|s| (s.rect.w, s.rect.h)), Some((r.w, r.h)));
+        same!(w, scroll(&w, 1), far, "they begin at the top again");
+        same!(w, w.a.shown.panel.as_ref().map(|p| p.monitor), Some(4242));
+        // What belongs to a bar opens where there is one, and a page of the settings stays.
+        w.a.open(What::Settings(Page::Look), None, None);
+        same!(w, w.a.shown.panel.as_ref().map(|p| p.monitor), Some(4242));
+        w.a.open(What::Quick(Quick::Main), Some(4242), None);
+        same!(w, w.a.shown.panel.as_ref().map(|p| p.monitor), Some(if guest { m.id } else { 4242 }));
+        w.close();
+        w.a.screens.truncate(1);
+        w.a.shown.sheet_at = None;
+        w.wait(300);
+    }
 
     w.at("names while pointing");
     for on in [true, false] {

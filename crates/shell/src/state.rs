@@ -312,6 +312,7 @@ pub enum Act {
     CallMic,
     /// Everything one hears from it, on or off.
     CallSound,
+    CallLeave,
     /// Another microphone.
     /// All the notifications in the home panel, or only the last ones.
     AllNotes,
@@ -437,6 +438,8 @@ pub struct Call {
     pub quiet: bool,
     /// How its own buttons stand, once they have been found.
     pub voice: Option<os::discord::Voice>,
+    /// Somebody has hung up here.
+    pub leaving: bool,
     /// We have muted what comes from Discord, or the microphone. Both are undone when the call is over.
     pub deaf: bool,
     pub muted: bool,
@@ -963,6 +966,10 @@ impl State {
             return v.muted;
         }
         if self.cfg.bar.call_keys.is_empty() { self.sound.mic_muted } else { self.call.as_ref().is_some_and(|c| c.quiet) }
+    }
+    /// Whether its own button to hang up is there to be pressed.
+    pub fn can_leave(&self) -> bool {
+        self.call.as_ref().is_some_and(|c| !c.leaving && c.voice.is_some_and(|v| v.connected))
     }
     /// Whether nothing is to be heard from it.
     pub fn call_deaf(&self) -> bool {

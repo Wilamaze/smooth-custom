@@ -131,7 +131,8 @@ pub fn draw(ui: &mut Ui) {
         if st.big_music {
             large(ui, r, below);
         } else {
-            media(ui, r);
+            let open = st.track.as_ref().and_then(|t| player_target(st, &t.app)).map(|_| Act::GoTo(0));
+            media(ui, r, open);
         }
         a.cut_top(10.0);
         for i in 0..others(st) {
@@ -333,32 +334,36 @@ fn other(ui: &mut Ui, r: Rect, i: usize) {
     }
 }
 
-/// The card that comes when somebody points at the song on the bar: its buttons, and all else that plays.
+/// What the pill opens into when somebody points at the song: its buttons, and all else that plays. As wide as the home
+/// panel, because a click makes it that.
 pub fn player_size(st: &State) -> (f32, f32) {
     let n = others(st) as f32;
-    (420.0, 2.0 * 12.0 + small_music(st) + if n > 0.0 { 8.0 + n * OTHER } else { 0.0 })
+    (W, 2.0 * PAD + small_music(st) + if n > 0.0 { 8.0 + n * OTHER } else { 0.0 })
 }
 pub fn player(ui: &mut Ui) {
     let st = ui.st;
-    let mut a = ui.p.area().inset(12.0, 12.0);
-    media(ui, a.cut_top(small_music(st)));
+    let all = ui.p.area();
+    // Below all the buttons: a click anywhere else shows the rest.
+    ui.spot(all, "Show everything", 0.0, Act::Open(What::Home)).glow = None;
+    let mut a = all.inset(PAD, PAD);
+    media(ui, a.cut_top(small_music(st)), Some(Act::Open(What::Home)));
     a.cut_top(8.0);
     for i in 0..others(st) {
         other(ui, a.cut_top(OTHER).inset(0.0, 1.5), i);
     }
 }
 
-fn media(ui: &mut Ui, r: Rect) {
+/// `open`: what a click on the song does.
+fn media(ui: &mut Ui, r: Rect, open: Option<Act>) {
     let (st, c) = (ui.st, ui.c);
     let Some(t) = &st.track else { return };
     let tint = music_color(st);
-    let open = player_target(st, &t.app).map(|_| Act::GoTo(0));
     let full = ui.d == Design::Poster;
     let c = if full { on_color(&c, tint) } else { c };
     let ink = if full { c.text } else { tint };
     under(ui, r, if ui.d == Design::Bubble { r.h / 2.0 } else { ui.round() }, tint, true);
     if ui.d == Design::Compact {
-        return strip(ui, r, tint);
+        return strip(ui, r, tint, open);
     }
     let (mut a, cover) = match ui.d {
         // The picture is a tile like all the others.
@@ -461,7 +466,7 @@ fn under(ui: &Ui, r: Rect, q: f32, tint: Color, across: bool) {
     }
 }
 /// The music in a single row.
-fn strip(ui: &mut Ui, r: Rect, tint: Color) {
+fn strip(ui: &mut Ui, r: Rect, tint: Color, open: Option<Act>) {
     use smooth_platform::media::Cmd;
     let (st, c) = (ui.st, ui.c);
     let Some(t) = &st.track else { return };
@@ -472,7 +477,7 @@ fn strip(ui: &mut Ui, r: Rect, tint: Color) {
         Some(k) => ui.p.image(&k.1, cover, ui.small_round(24.0), 1.0),
         None => ui.picture(&IconRef::App(t.app.clone()), cover.center(32.0, 32.0)),
     }
-    if let Some(act) = player_target(st, &t.app).map(|_| Act::GoTo(0)) {
+    if let Some(act) = open {
         ui.spot(cover, tr("Open"), 9.0, act).detail = t.title.clone();
     }
     a.cut_left(12.0);

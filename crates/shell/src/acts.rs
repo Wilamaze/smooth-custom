@@ -392,6 +392,7 @@ impl App {
             }
             Act::CallMic => self.call_mic(),
             Act::CallSound => self.call_sound(),
+            Act::CallLeave => self.call_leave(),
             Act::Mixer => {
                 self.st.mixer ^= true;
                 let _ = self.to.audio.send(audio::Cmd::Watch(self.st.mixer));

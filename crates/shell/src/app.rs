@@ -190,6 +190,8 @@ pub struct App {
     pub lens_at: Option<(usize, f32)>,
     /// Where the picture of the account came from.
     face: Option<String>,
+    /// The screen the settings were pulled to, and how far they were scrolled.
+    pub brought: Option<(isize, f32)>,
     /// To the buttons of Discord, during a call.
     pub voice: Option<Sender<os::discord::Cmd>>,
     /// Whether somebody looks for downloads.
@@ -332,6 +334,7 @@ impl App {
             pressed: None,
             lens_at: None,
             face: None,
+            brought: None,
             unsaved: Unsaved::default(),
             lister: wins::Lister::default(),
             walls: HashMap::new(),
@@ -531,6 +534,15 @@ impl App {
                 let _ = s.refresh(&self.st, self.motion, &self.shown, topic::ALL);
             }
         }
+        // The settings have just come from another screen.
+        if let Some((m, y)) = self.brought.take() {
+            if let Some(n) = self.screens.iter().position(|s| s.m.id == m) {
+                let _ = self.screens[n].with(&self.st, self.motion, Slot::Sheet, |cx, s| {
+                    let what = s.what.clone();
+                    s.page.resume(cx, &what, y)
+                });
+            }
+        }
         let wanted: Vec<String> = self.st.wanted.borrow_mut().drain().collect();
         self.take_off();
         if std::mem::take(&mut self.reveal) {
@@ -693,7 +705,7 @@ impl App {
                 }
             }
             Tick::Reveal => {
-                if let Some(s) = self.screens.iter().find(|s| s.side != Side::Here && !self.covered.contains(&s.m.id) && self.at_edge(s)) {
+                if let Some(s) = self.screens.iter().find(|s| !s.guest && s.side != Side::Here && !self.covered.contains(&s.m.id) && self.at_edge(s)) {
                     self.revealed = Some(s.m.id);
                     self.look_around();
                 }
@@ -794,6 +806,7 @@ impl App {
             Tick::Display => self.rebuild(),
             Tick::Trim => {
                 if self.shown.panel.is_none() && self.shown.parked.is_none() {
+                    self.screens.retain(|s| !s.guest);
                     self.thin_out();
                     self.gfx.trim();
                     util::give_back();
@@ -1093,6 +1106,10 @@ impl App {
                 if let Some(c) = &mut st.call {
                     c.voice = v;
                     self.dirty |= topic::CALL;
+                    // Hung up here: nothing to wait for.
+                    if c.leaving && v.is_some_and(|v| !v.connected) {
+                        self.hung_up();
+                    }
                 }
             }
             Msg::Downloads(v) => {
@@ -1391,6 +1408,19 @@ impl App {
             bits => all.into_iter().enumerate().filter(|(n, _)| bits >> n & 1 == 1).map(|m| m.1).collect(),
         }
     }
+    /// Have something on that screen, too, for the settings to lie on. It gets no bar.
+    pub fn invite(&mut self, m: &util::Monitor) -> bool {
+        if self.screens.iter().any(|s| s.m.id == m.id) {
+            return true;
+        }
+        let Ok(mut s) = Overlay::new(&self.gfx, &self.st, m) else { return false };
+        (s.guest, s.side) = (true, Side::Panel);
+        let wall = self.walls.get(&m.id).filter(|_| self.wallpaper_glass());
+        let _ = s.restyle(&self.st, self.motion, self.solid(), wall);
+        self.screens.push(s);
+        self.wallpaper();
+        true
+    }
     fn build(&mut self) -> Result<()> {
         self.screens.clear();
         for m in self.monitors() {
@@ -1415,7 +1445,9 @@ impl App {
     fn rebuild(&mut self) {
         let same = {
             let now = self.monitors();
-            now.len() == self.screens.len() && now.iter().zip(&self.screens).all(|(a, b)| *a == b.m)
+            let (guests, own): (Vec<_>, Vec<_>) = self.screens.iter().partition(|s| s.guest);
+            let all = if guests.is_empty() { vec![] } else { util::monitors() };
+            now.len() == own.len() && now.iter().zip(own).all(|(a, b)| *a == b.m) && guests.iter().all(|g| all.contains(&g.m))
         };
         if same {
             if self.gfx.recover() {
@@ -1444,6 +1476,10 @@ impl App {
         self.gfx.recover();
         if self.build().is_ok() {
             let there = self.screens.first().map(|s| s.m.id);
+            // They stay where they are, also where there is no bar.
+            if let Some(m) = self.shown.panel.as_ref().and_then(|p| util::monitors().into_iter().find(|m| m.id == p.monitor)) {
+                self.invite(&m);
+            }
             if let Some(p) = self.shown.panel.as_mut().filter(|p| !self.screens.iter().any(|s| s.m.id == p.monitor)) {
                 p.monitor = there.unwrap_or(p.monitor);
             }
@@ -1519,7 +1555,7 @@ impl App {
         let c = &self.st.cfg;
         wins::FOLLOW.store(c.bar.hide == Hide::Covered, Relaxed);
         let on = c.bar.reserve_space && c.bar.hide == Hide::Never && c.general.replace_taskbar && !self.run.trial;
-        for s in &mut self.screens {
+        for s in self.screens.iter_mut().filter(|s| !s.guest) {
             s.reserve(&self.st, on);
         }
     }
@@ -1675,11 +1711,13 @@ impl App {
         for n in 0..self.screens.len() {
             let id = self.screens[n].m.id;
             let full = self.covered.contains(&id) || self.game && self.covered.is_empty();
-            self.screens[n].keep_off(&self.st, full);
+            // Without a bar there is nothing to call back.
+            let guest = self.screens[n].guest;
+            self.screens[n].keep_off(&self.st, full || guest);
             let s = &self.screens[n];
-            let away = full || self.st.cfg.bar.hide == Hide::Always || self.reached.contains(&id);
+            let away = full || guest || self.st.cfg.bar.hide == Hide::Always || self.reached.contains(&id);
             // It does not leave from under the pointer, except for something that is full screen.
-            if away && !full && s.side == Side::Here && self.revealed.is_none() && self.near(s) {
+            if away && !full && !guest && s.side == Side::Here && self.revealed.is_none() && self.near(s) {
                 self.revealed = Some(id);
                 self.after(Tick::Look, 400);
             }
@@ -1699,6 +1737,10 @@ impl App {
                 middle: panel == Some(true) || parked || cargo || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
                 news: pointed || shot || self.news(full),
             });
+            let side = match side {
+                Side::Here | Side::Pill if guest => if menu || panel.is_some() || parked { Side::Panel } else { Side::Gone },
+                s => s,
+            };
             if s.side != side {
                 let from = self.along(&self.screens[n]);
                 self.screens[n].step_aside(&self.st, self.motion, side, from);
@@ -1779,7 +1821,7 @@ impl App {
     pub fn here(&self) -> isize {
         let (x, y) = util::cursor();
         let m = util::monitor_at(x, y);
-        if self.screens.iter().any(|s| s.m.id == m) {
+        if self.screens.iter().any(|s| s.m.id == m && !s.guest) {
             m
         } else {
             self.st.monitor
@@ -1795,9 +1837,11 @@ impl App {
         self.close_menu();
         self.cancel(Tick::Unhover);
         // A screen that has just lost its bar cannot show anything.
-        let monitor = monitor.filter(|m| self.screen(*m).is_some()).unwrap_or_else(|| match &self.shown.panel {
-            Some(p) => p.monitor,
-            None => self.here(),
+        // Where there is no bar, there are only the settings.
+        let fits = |a: &App, m: isize| a.screen(m).is_some_and(|s| !s.guest || matches!(what, What::Settings(_)));
+        let monitor = monitor.filter(|m| fits(self, *m)).unwrap_or_else(|| match &self.shown.panel {
+            Some(p) if fits(self, p.monitor) => p.monitor,
+            _ => self.here(),
         });
         // It opens out of what was pressed.
         let owner = crate::overlay::panel_owner(&what).map(|o| self.pressed.unwrap_or(o));
@@ -1831,7 +1875,9 @@ impl App {
         self.shown.panel = Some(Panel { what: what.clone(), monitor, from: from.unwrap_or(rect(0.0, 0.0, 0.0, 0.0)), owner });
         self.passing = None;
         self.shown.tip = None;
-        self.st.monitor = monitor;
+        if self.screen(monitor).is_some_and(|s| !s.guest) {
+            self.st.monitor = monitor;
+        }
         self.focus = None;
         self.set_field(None);
         // Choosing a page ends the search in all of them.
