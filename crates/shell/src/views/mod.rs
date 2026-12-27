@@ -205,7 +205,7 @@ fn swatch(t: &str) -> Option<smooth_core::color::Color> {
 
 /// Corner radius of the glass.
 pub fn radius(st: &State, w: &What, h: f32) -> f32 {
-    let k = st.colors(w).round;
+    let k = st.colors(w).round * st.design(w).panel();
     let r = match w {
         What::Island(_) => (h / 2.0).min(24.0),
         What::Menu(_) => 18.0,

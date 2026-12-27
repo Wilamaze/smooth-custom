@@ -1,12 +1,21 @@
 //! Start and search are one panel: typing turns the first into the second.
 use crate::state::*;
 use crate::ui::*;
+use smooth_core::color::Color;
+use smooth_core::config::Design;
 use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
 
 const PAD: f32 = 18.0;
-const COLS: usize = 6;
-const TILE: f32 = 92.0;
+/// How many apps stand next to each other, and how high each of them is.
+fn grid(st: &State) -> (usize, f32) {
+    match st.design(&What::Start) {
+        Design::List => (3, 44.0),
+        Design::Compact => (8, 74.0),
+        Design::Mosaic => (6, 88.0),
+        _ => (6, 92.0),
+    }
+}
 pub const ROWS: usize = 7;
 const ROW: f32 = 50.0;
 /// The card next to the results: its picture, names and button, and a line for everything else that can be done.
@@ -30,11 +39,11 @@ enum Line<'a> {
     Note(&'static str),
 }
 impl Line<'_> {
-    fn height(&self) -> f32 {
+    fn height(&self, st: &State) -> f32 {
         match self {
             Line::Title(_) => 32.0,
             Line::Letter(_) => 30.0,
-            Line::Folders(_) | Line::Apps(_) => TILE,
+            Line::Folders(_) | Line::Apps(_) => grid(st).1,
             Line::Recent(_) => 48.0,
             Line::Hidden(_) => 46.0,
             Line::Note(_) => 56.0,
@@ -57,7 +66,7 @@ fn by_letter<'a>(st: &'a State, out: &mut Vec<Line<'a>>) {
     v.sort_by(|a, b| (a.0 != '#', a.0, &a.1).cmp(&(b.0 != '#', b.0, &b.1)));
     for same in v.chunk_by(|a, b| a.0 == b.0) {
         out.push(Line::Letter(same[0].0));
-        out.extend(same.chunks(COLS).map(|r| Line::Apps(r.iter().map(|a| a.2).collect())));
+        out.extend(same.chunks(grid(st).0).map(|r| Line::Apps(r.iter().map(|a| a.2).collect())));
     }
 }
 /// What is in a folder and still on this PC. The list of apps takes a moment after the start.
@@ -76,12 +85,12 @@ fn lines(st: &State) -> Vec<Line<'_>> {
         if apps.is_empty() {
             v.push(Line::Note("Nothing in here yet. Choose \u{201c}Add apps\u{201d} above."));
         }
-        v.extend(apps.chunks(COLS).map(|r| Line::Apps(r.to_vec())));
+        v.extend(apps.chunks(grid(st).0).map(|r| Line::Apps(r.to_vec())));
         return v;
     }
     v.push(Line::Title("Folders"));
     let all: Vec<Option<usize>> = (0..st.cfg.search.folders.len()).map(Some).chain([None]).collect();
-    v.extend(all.chunks(COLS).map(|r| Line::Folders(r.to_vec())));
+    v.extend(all.chunks(grid(st).0).map(|r| Line::Folders(r.to_vec())));
     if recent(st) > 0 {
         v.push(Line::Title(tr("Recent")));
         v.extend((0..recent(st)).collect::<Vec<_>>().chunks(2).map(|r| Line::Recent(r.to_vec())));
@@ -94,7 +103,7 @@ fn lines(st: &State) -> Vec<Line<'_>> {
     if !hidden.is_empty() {
         v.push(Line::Hidden(hidden.len()));
         if st.hidden_open {
-            v.extend(hidden.chunks(COLS).map(|r| Line::Apps(r.to_vec())));
+            v.extend(hidden.chunks(grid(st).0).map(|r| Line::Apps(r.to_vec())));
         }
     }
     v
@@ -107,7 +116,7 @@ pub fn letters(st: &State) -> Vec<(char, f32)> {
         if let Line::Letter(c) = l {
             v.push((c, y));
         }
-        y += l.height();
+        y += l.height(st);
     }
     v
 }
@@ -145,7 +154,7 @@ pub fn draw(ui: &mut Ui) {
     if all.len() > 1 {
         rail(ui, a.cut_right(RAIL), &all);
     }
-    ui.out.body = Some((a, lines(st).iter().map(Line::height).sum()));
+    ui.out.body = Some((a, lines(st).iter().map(|l| l.height(st)).sum()));
 
     let me = foot.cut_left(260.0);
     let pic = rect(me.x, me.cy() - 15.0, 30.0, 30.0);
@@ -226,22 +235,64 @@ fn picture(ui: &Ui, id: &str, r: Rect) {
     let key = ui.st.cfg.bar.icons.get(id).map_or(id, |s| s.as_str());
     ui.picture(&IconRef::App(key.into()), r);
 }
-fn name_below(ui: &Ui, q: Rect, name: &str) {
-    ui.center(name, rect(q.x + 5.0, q.bottom() - 28.0, q.w - 10.0, 20.0), 12.0, 400, ui.c.text);
+/// Where an app has its picture and its name, and what is behind them.
+struct Seat {
+    q: Rect,
+    pic: Rect,
+    name: Rect,
+    round: f32,
+    beside: bool,
+}
+fn seat(ui: &Ui, r: Rect) -> Seat {
+    let c = ui.c;
+    let round = ui.round().min(16.0);
+    match ui.d {
+        Design::List => {
+            let q = r.inset(2.0, 1.0);
+            Seat { q, pic: rect(q.x + 8.0, q.cy() - 13.0, 26.0, 26.0), name: rect(q.x + 44.0, q.y, q.w - 50.0, q.h), round, beside: true }
+        }
+        Design::Mosaic => {
+            let q = r.inset(2.0, 2.0);
+            ui.p.fill(q, round, c.track);
+            Seat { q, pic: rect(q.x + 10.0, q.y + 10.0, 32.0, 32.0), name: rect(q.x + 10.0, q.bottom() - 26.0, q.w - 14.0, 20.0), round, beside: true }
+        }
+        Design::Compact => {
+            let q = r.inset(2.0, 2.0);
+            Seat { q, pic: rect(q.cx() - 15.0, q.y + 9.0, 30.0, 30.0), name: rect(q.x + 2.0, q.bottom() - 24.0, q.w - 4.0, 18.0), round, beside: false }
+        }
+        Design::Bubble => {
+            let q = r.inset(4.0, 3.0);
+            ui.p.circle(q.cx(), q.y + 31.0, 28.0, c.card);
+            Seat { q, pic: rect(q.cx() - 15.0, q.y + 16.0, 30.0, 30.0), name: rect(q.x + 5.0, q.bottom() - 25.0, q.w - 10.0, 20.0), round, beside: false }
+        }
+        d => {
+            let q = r.inset(4.0, 3.0);
+            if d == Design::Equalizer {
+                ui.plate(q, round, c.card);
+            }
+            Seat { q, pic: rect(q.cx() - 20.0, q.y + 12.0, 40.0, 40.0), name: rect(q.x + 5.0, q.bottom() - 28.0, q.w - 10.0, 20.0), round, beside: false }
+        }
+    }
+}
+impl Seat {
+    fn call(&self, ui: &Ui, name: &str, col: Color) {
+        let size = if ui.d == Design::List { 13.0 } else if ui.d == Design::Compact { 11.0 } else { 12.0 };
+        if self.beside { ui.text(name, self.name, size, 400, col) } else { ui.center(name, self.name, size, 400, col) }
+    }
 }
 fn tile(ui: &mut Ui, r: Rect, id: &str) {
     let (st, c) = (ui.st, ui.c);
     let name = st.app_name(id);
-    let q = r.inset(4.0, 3.0);
-    let pic = rect(q.cx() - 20.0, q.y + 12.0, 40.0, 40.0);
+    let s = seat(ui, r);
+    let (q, round) = (s.q, s.round);
     if let (true, Some(i)) = (st.picking, st.folder) {
         let on = st.cfg.search.folders.get(i).is_some_and(|f| f.apps.iter().any(|a| a == id));
         if on {
-            ui.p.fill(q, 16.0, c.accent.alpha(0.16));
+            ui.p.fill(q, round, c.accent.alpha(0.16));
         }
-        ui.spot(q, &name, 16.0, Act::FolderPut(i, id.into(), !on)).role = Role::Toggle(on);
-        picture(ui, id, pic);
-        let b = rect(q.right() - 25.0, q.y + 7.0, 18.0, 18.0);
+        ui.spot(q, &name, round, Act::FolderPut(i, id.into(), !on)).role = Role::Toggle(on);
+        picture(ui, id, s.pic);
+        let b = rect(q.right() - 25.0, q.y + if ui.d == Design::List { 12.0 } else { 7.0 }, 18.0, 18.0);
         if on {
             ui.p.fill(b, 9.0, c.accent);
             ui.p.icon(g::CHECK, b, 10.0, c.on_accent);
@@ -249,32 +300,36 @@ fn tile(ui: &mut Ui, r: Rect, id: &str) {
             ui.p.stroke(b, 9.0, 1.4, c.faint);
         }
     } else {
-        let s = ui.spot(q, &name, 16.0, Act::Launch(id.into()));
-        s.alt = Act::Open(What::Menu(Menu::StartApp(id.into())));
-        s.tile = Some(id.into());
-        picture(ui, id, pic);
+        let t = ui.spot(q, &name, round, Act::Launch(id.into()));
+        t.alt = Act::Open(What::Menu(Menu::StartApp(id.into())));
+        t.tile = Some(id.into());
+        picture(ui, id, s.pic);
     }
-    name_below(ui, q, &name);
+    s.call(ui, &name, c.text);
 }
 /// A folder shows the first of what is in it.
 fn folder(ui: &mut Ui, r: Rect, i: Option<usize>) {
     let (st, c) = (ui.st, ui.c);
-    let q = r.inset(4.0, 3.0);
-    let pic = rect(q.cx() - 22.0, q.y + 9.0, 44.0, 44.0);
+    let s = seat(ui, r);
+    let (q, round) = (s.q, s.round);
+    let side = s.pic.w + if s.pic.w > 35.0 { 4.0 } else { 0.0 };
+    let pic = rect(s.pic.cx() - side / 2.0, s.pic.cy() - side / 2.0, side, side);
+    let corner = ui.small_round(side).min(13.0);
     let Some(f) = i.and_then(|i| st.cfg.search.folders.get(i)) else {
-        ui.spot(q, NEW_FOLDER, 16.0, Act::FolderNew(None));
-        ui.p.stroke(pic, 13.0, 1.4, c.faint);
+        ui.spot(q, NEW_FOLDER, round, Act::FolderNew(None));
+        ui.p.stroke(pic, corner, 1.4, c.faint);
         ui.p.icon(g::ADD, pic, 15.0, c.dim);
-        ui.center(NEW_FOLDER, rect(q.x + 5.0, q.bottom() - 28.0, q.w - 10.0, 20.0), 12.0, 400, c.dim);
-        return;
+        return s.call(ui, NEW_FOLDER, c.dim);
     };
-    let s = ui.spot(q, &f.name, 16.0, Act::Folder(i));
-    s.alt = Act::Open(What::Menu(Menu::Folder(i.unwrap())));
-    ui.p.fill(pic, 13.0, c.track);
+    let t = ui.spot(q, &f.name, round, Act::Folder(i));
+    t.alt = Act::Open(What::Menu(Menu::Folder(i.unwrap())));
+    ui.p.fill(pic, corner, c.track);
+    let (edge, small) = (side * 0.115, side * 0.36);
     for (k, id) in inside(st, i.unwrap()).into_iter().take(4).enumerate() {
-        picture(ui, id, rect(pic.x + 5.0 + (k % 2) as f32 * 18.0, pic.y + 5.0 + (k / 2) as f32 * 18.0, 16.0, 16.0));
+        let step = side - 2.0 * edge - small;
+        picture(ui, id, rect(pic.x + edge + (k % 2) as f32 * step, pic.y + edge + (k / 2) as f32 * step, small, small));
     }
-    name_below(ui, q, &f.name);
+    s.call(ui, &f.name, c.text);
 }
 
 pub fn body(ui: &mut Ui) {
@@ -283,21 +338,41 @@ pub fn body(ui: &mut Ui) {
     // Room for the mark that shows how far it has been scrolled.
     a.cut_right(6.0);
     for l in lines(st) {
-        let mut r = a.cut_top(l.height());
+        let mut r = a.cut_top(l.height(st));
         match l {
             Line::Title(t) => ui.text(t, r.inset(6.0, 0.0), 13.0, 600, c.dim),
             Line::Letter(x) => {
-                let w = ui.p.measure(&x.to_string(), 13.0, 600);
-                ui.text(&x.to_string(), r.inset(8.0, 0.0), 13.0, 600, c.text);
-                ui.p.fill(rect(r.x + 8.0 + w + 10.0, r.cy(), r.w - w - 26.0, 1.0), 0.0, c.line);
+                let x = x.to_string();
+                let w = ui.p.measure(&x, 13.0, 600);
+                match ui.d {
+                    Design::Poster => ui.text(&x, r.inset(8.0, 0.0), 24.0, 700, c.accent),
+                    Design::Bubble | Design::Gauges => {
+                        let b = rect(r.x + 6.0, r.cy() - 11.0, 22.0, 22.0);
+                        if ui.d == Design::Bubble {
+                            ui.p.circle(b.cx(), b.cy(), 11.0, c.accent);
+                        } else {
+                            ui.p.arc(b.cx(), b.cy(), 10.0, 2.4, 0.625, 1.375, c.accent);
+                        }
+                        ui.center(&x, b, 11.5, 600, if ui.d == Design::Bubble { c.on_accent } else { c.text });
+                    }
+                    Design::Mosaic => {
+                        let b = rect(r.x + 2.0, r.y + 3.0, r.w - 4.0, r.h - 6.0);
+                        ui.p.fill(b, 0.0, c.well);
+                        ui.text(&x, b.inset(10.0, 0.0), 13.0, 600, c.accent);
+                    }
+                    _ => {
+                        ui.text(&x, r.inset(8.0, 0.0), 13.0, 600, c.text);
+                        ui.p.fill(rect(r.x + 8.0 + w + 10.0, r.cy(), r.w - w - 26.0, 1.0), 0.0, c.line);
+                    }
+                }
             }
             Line::Folders(v) => {
-                for (i, r) in v.into_iter().zip(r.columns(COLS, 0.0)) {
+                for (i, r) in v.into_iter().zip(r.columns(grid(st).0, 0.0)) {
                     folder(ui, r, i);
                 }
             }
             Line::Apps(v) => {
-                for (id, r) in v.into_iter().zip(r.columns(COLS, 0.0)) {
+                for (id, r) in v.into_iter().zip(r.columns(grid(st).0, 0.0)) {
                     tile(ui, r, id);
                 }
             }
@@ -420,7 +495,7 @@ mod tests {
         let mut st = state();
         assert_eq!(heads(&st), "#ABEZ\u{417}");
         let v = letters(&st);
-        assert!(v.windows(2).all(|w| w[1].1 - w[0].1 == 30.0 + TILE));
+        assert!(v.windows(2).all(|w| w[1].1 - w[0].1 == 30.0 + 92.0));
         st.cfg.search.hide("zoom", true);
         assert_eq!(heads(&st), "#ABE\u{417}");
         // Hidden ones are under a heading of their own, and only once it is opened.

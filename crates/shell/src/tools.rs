@@ -524,7 +524,7 @@ impl App {
         match (exe, &self.st.call) {
             (Some(exe), None) => {
                 self.voice = Some(smooth_platform::discord::start(exe.clone(), self.link.post(crate::jobs::Msg::Voice)));
-                self.st.call = Some(Call { exe, since: Instant::now(), quiet: false, voice: None, deaf: false, muted: false });
+                self.st.call = Some(Call { exe, since: Instant::now(), quiet: false, voice: None, deaf: false, muted: false, asked: [None, None] });
                 self.dirty |= topic::CALL;
             }
             (Some(_), Some(_)) => self.cancel(Tick::CallOver),

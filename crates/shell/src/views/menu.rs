@@ -141,6 +141,13 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             v.extend(smooth_core::i18n::locales().iter().map(|l| line(l.code, l.name())));
             v
         }
+        Menu::Part => std::iter::once(None)
+            .chain(smooth_core::config::Part::ALL.iter().map(|p| Some(*p)))
+            .map(|p| {
+                let (glyph, name) = super::look::part(p);
+                i(if p == st.part { g::CHECK } else { glyph }, name, Act::Part(p))
+            })
+            .collect(),
         Menu::Power => vec![
             i(g::LOCK, tr("Lock"), Act::Session(Session::Lock)),
             i(g::MOON, tr("Sleep"), Act::Session(Session::Sleep)),

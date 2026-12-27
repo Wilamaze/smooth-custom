@@ -2,19 +2,17 @@
 use crate::render;
 use crate::state::*;
 use crate::ui::*;
-use smooth_compose::painter::Painter;
 use smooth_core::config::{Design, Island, Part};
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
 
-const CHIP: f32 = 50.0;
 const TILE: f32 = 70.0;
 const GAP: f32 = 8.0;
 const STAGE: f32 = 4.0 * TILE + 3.0 * GAP;
-pub const HEIGHT: f32 = 2.0 * CHIP + 6.0 + 10.0 + STAGE + 10.0 + 34.0;
+pub const HEIGHT: f32 = STAGE + 10.0 + 22.0;
 
 /// `None` is all of them together.
-fn part(p: Option<Part>) -> (char, &'static str) {
+pub fn part(p: Option<Part>) -> (char, &'static str) {
     let Some(p) = p else { return (g::BRUSH, "Everything") };
     match p {
         Part::Bar => (g::SCREEN, "Bar"),
@@ -62,28 +60,89 @@ fn preview(ui: &mut Ui, a: Rect, p: Option<Part>, d: Design) {
     st.trying.set(old);
 }
 
-/// What a design is like at a glance: its glass, a switch that is on and one that is off, and a slider.
-fn glance(p: &mut Painter, st: &State, ctx: Ctx, r: Rect, d: Design) {
-    const K: f32 = 0.5;
-    p.scaled(r.x, r.y, K, (r.w / K, r.h / K), |p| {
-        let a = p.area();
-        let mut ui = Ui::with(p, st, ctx, d, st.cfg.look.colors_of(st.part));
-        ui.p.fill_gradient(a, 20.0, &[(0.0, ui.c.tint.0), (1.0, ui.c.tint.1)], false);
-        ui.p.stroke(a, 20.0, 2.0, ui.c.rim);
-        let mut q = a.inset(10.0, 10.0);
-        let line = q.cut_bottom(28.0);
-        q.cut_bottom(9.0);
-        let (c, round) = (ui.c, ui.round() * 0.8);
-        for (i, r) in q.columns(2, 8.0).into_iter().enumerate() {
-            if i == 0 {
-                ui.p.fill(r, round, c.accent);
-            } else {
-                ui.plate(r, round, c.card);
+/// What a style is like at a glance: a drawing of how it lays things out.
+fn glance(ui: &Ui, r: Rect, d: Design) {
+    let (p, c) = (&*ui.p, ui.c);
+    p.fill_gradient(r, 9.0, &[(0.0, c.tint.0.alpha(1.0)), (1.0, c.tint.1.alpha(1.0))], false);
+    p.stroke(r.inset(0.5, 0.5), 9.0, 1.0, c.rim);
+    let mut a = r.inset(7.0, 7.0);
+    let soft = c.text.alpha(0.2);
+    let bar = |r: Rect, q: f32, v: f32, col| {
+        p.fill(r, q, soft);
+        p.fill(rect(r.x, r.y, r.w * v, r.h), q, col);
+    };
+    match d {
+        Design::Classic => {
+            let mut low = a.cut_bottom(20.0);
+            for (i, q) in a.cut_top(14.0).columns(2, 4.0).into_iter().enumerate() {
+                p.fill(q, 4.5, if i == 0 { c.accent } else { soft });
             }
-            ui.p.circle(r.x + 15.0, r.cy(), 6.0, if i == 0 { c.on_accent } else { c.dim });
+            bar(low.cut_top(8.0), 3.0, 0.7, c.text);
+            low.cut_top(4.0);
+            bar(low, 3.0, 0.5, c.text);
         }
-        ui.slider(line, 0.62, None, "", Slide::Tint);
-    });
+        Design::Bubble => {
+            for (i, q) in a.cut_top(17.0).columns(3, 3.0).into_iter().enumerate() {
+                p.circle(q.cx(), q.cy(), 8.0, if i < 2 { c.accent } else { soft });
+            }
+            a.cut_top(5.0);
+            bar(a.center(a.w, 12.0), 6.0, 0.66, c.accent);
+        }
+        Design::Equalizer => {
+            let mut right = a.cut_right(a.w * 0.5);
+            right.cut_left(5.0);
+            for (i, q) in right.columns(2, 4.0).into_iter().enumerate() {
+                for k in 0..6 {
+                    let y = q.bottom() - (k as f32 + 1.0) * q.h / 6.0;
+                    p.fill(rect(q.x, y + 1.0, q.w, q.h / 6.0 - 2.0), 1.0, if k < 5 - 2 * i { c.accent } else { soft });
+                }
+            }
+            for i in 0..3 {
+                p.fill(a.cut_top(a.h / (3 - i) as f32).inset(0.0, 1.5), 2.5, if i == 0 { c.accent } else { soft });
+            }
+        }
+        Design::Gauges => {
+            for (q, v) in a.columns(2, 4.0).into_iter().zip([0.8, 0.45]) {
+                let (x, y, k) = (q.cx(), q.cy() + 2.0, q.w.min(q.h) / 2.0 - 1.5);
+                p.arc(x, y, k, 3.6, 0.625, 1.375, soft);
+                p.arc(x, y, k, 3.6, 0.625, 0.625 + 0.75 * v, c.accent);
+            }
+        }
+        Design::Poster => {
+            p.fill(a, 6.0, c.accent.mix(c.solid.alpha(1.0), 0.45));
+            p.fill(rect(a.x, a.y, a.w * 0.72, a.h), 6.0, c.accent);
+            ui.text("72", rect(a.x + 6.0, a.y, a.w, a.h), 25.0, 700, c.on_accent);
+        }
+        Design::List => {
+            for i in 0..3 {
+                let q = a.cut_top(a.h / (3 - i) as f32);
+                p.fill(rect(q.x, q.cy() - 1.5, q.w * [0.5, 0.36, 0.44][i], 3.0), 1.5, c.text.alpha(0.6));
+                p.circle(q.right() - 4.0, q.cy(), 3.4, if i < 2 { c.accent } else { soft });
+                if i < 2 {
+                    p.fill(rect(q.x, q.bottom() - 0.5, q.w, 1.0), 0.0, soft);
+                }
+            }
+        }
+        Design::Mosaic => {
+            let k = (a.h - 2.0) / 2.0;
+            let w = (a.w - 4.0) / 3.0;
+            for (x, y, n, on) in [(0.0, 0.0, 2.0, true), (2.0, 0.0, 1.0, false), (0.0, 1.0, 1.0, false), (1.0, 1.0, 2.0, false)] {
+                p.fill(rect(a.x + x * (w + 2.0), a.y + y * (k + 2.0), n * w + (n - 1.0) * 2.0, k), 0.0, if on { c.accent } else { soft });
+            }
+        }
+        Design::Compact => {
+            let a = a.center(a.w, 28.0);
+            let mut a = a;
+            for (i, q) in a.cut_top(12.0).columns(4, 3.0).into_iter().enumerate() {
+                p.fill(q, 3.5, if i < 2 { c.accent } else { soft });
+            }
+            a.cut_top(6.0);
+            bar(a.cut_top(3.0), 1.5, 0.6, c.accent);
+            for q in a.cut_bottom(3.0).columns(6, 2.0) {
+                p.circle(q.cx(), q.cy(), 1.6, c.text.alpha(0.6));
+            }
+        }
+    }
 }
 
 pub fn page(ui: &mut Ui, mut a: Rect) {
@@ -91,77 +150,39 @@ pub fn page(ui: &mut Ui, mut a: Rect) {
     let look = &st.cfg.look;
     let at = st.part;
     let now = at.map_or(look.design, |p| look.of(p));
-    let give = |d: Design| {
-        Act::Set(Rc::new(move |c| match at {
-            Some(p) => c.look.give(p, d),
-            None => c.look.everywhere(d),
-        }))
-    };
-    let mut kinds = std::iter::once(None).chain(Part::ALL.iter().map(|p| Some(*p)));
-    for row in 0..2 {
-        for r in a.cut_top(CHIP).columns(5, 6.0) {
-            let Some(p) = kinds.next() else { break };
-            let (glyph, name) = part(p);
-            let on = p == at;
-            if on {
-                ui.p.fill(r, 12.0, c.raised);
-            }
-            ui.p.icon(glyph, rect(r.x, r.y + 6.0, r.w, 20.0), 14.0, if on { c.accent } else { c.dim });
-            ui.center(name, rect(r.x + 2.0, r.y + 28.0, r.w - 4.0, 16.0), 11.0, if on { 600 } else { 400 }, if on { c.text } else { c.dim });
-            ui.spot(r, name, 12.0, Act::Part(p)).role = Role::Radio(on);
-            // It has one of its own.
-            if p.is_some_and(|p| look.own(p)) {
-                ui.p.circle(r.right() - 9.0, r.y + 9.0, 2.5, c.accent);
-            }
-        }
-        a.cut_top(if row == 0 { 6.0 } else { 10.0 });
-    }
-
     let mut all = a.cut_top(STAGE);
     a.cut_top(10.0);
-    let stage = all.cut_left((all.w * 0.46).round());
-    all.cut_left(10.0);
-    ui.p.fill(stage, 16.0, c.track);
-    ui.p.clip(stage);
-    preview(ui, stage.inset(16.0, 16.0), at, now);
-    ui.p.unclip();
+    let round = ui.round().min(16.0);
+    // In a narrow window there is only room for the choice itself.
+    if all.w > 520.0 {
+        let stage = all.cut_left((all.w * 0.46).round());
+        all.cut_left(10.0);
+        ui.p.fill(stage, round, c.track);
+        ui.p.clip(stage);
+        preview(ui, stage.inset(16.0, 16.0), at, now);
+        ui.p.unclip();
+    }
     let mut designs = Design::ALL.iter();
     for _ in 0..4 {
         for r in all.cut_top(TILE).columns(2, GAP) {
             let Some(&d) = designs.next() else { break };
             let on = d == now;
-            ui.p.fill(r, 14.0, if on { c.raised } else { c.card });
+            ui.p.fill(r, round, if on { c.raised } else { c.well });
             if on {
-                ui.p.stroke(r.inset(1.0, 1.0), 13.0, 2.0, c.accent);
+                ui.p.stroke(r.inset(1.0, 1.0), round, 2.0, c.accent);
             }
-            let mut q = r.inset(9.0, 9.0);
-            let pic = q.cut_left((q.w * 0.48).min(72.0).round());
-            glance(ui.p, st, ui.ctx, pic, d);
-            q.cut_left(10.0);
+            let mut q = r.inset(8.0, 8.0);
+            glance(ui, q.cut_left((q.w * 0.5).min(78.0).round()), d);
+            q.cut_left(11.0);
             ui.text(d.name(), q, 13.0, if on { 600 } else { 400 }, c.text);
-            let s = ui.spot(r, d.name(), 14.0, give(d));
+            let act = Act::Set(Rc::new(move |c| match at {
+                Some(p) => c.look.give(p, d),
+                None => c.look.everywhere(d),
+            }));
+            let s = ui.spot(r, d.name(), round, act);
             (s.role, s.detail) = (Role::Radio(on), d.about().into());
         }
         all.cut_top(GAP);
     }
-
-    let mut r = a.cut_top(34.0);
-    let own = at.filter(|p| look.own(*p));
-    let count = Part::ALL.iter().filter(|p| look.own(**p)).count();
-    let button = match (own, at) {
-        (Some(p), _) => Some(("Same as the others", Act::Set(Rc::new(move |c: &mut smooth_core::config::Config| c.look.like_the_rest(Some(p)))) as Act)),
-        (None, None) if count > 0 => Some(("Same for everything", Act::Set(Rc::new(|c| c.look.like_the_rest(None))))),
-        _ => None,
-    };
-    if let Some((label, act)) = button {
-        let w = ui.p.measure(label, 13.0, 600) + 32.0;
-        ui.button(r.cut_right(w).center(w, 32.0), None, label, Kind::Normal, act);
-        r.cut_right(10.0);
-    }
-    let own = count;
-    let words = match at {
-        None if own > 0 => format!("{}. {own} of the panels {} a look of {} own", now.about(), if own == 1 { "has" } else { "have" }, if own == 1 { "its" } else { "their" }),
-        _ => now.about().to_string(),
-    };
-    ui.text(&words, r.inset(4.0, 0.0), 12.5, 400, c.dim);
+    ui.text(now.about(), a.cut_top(22.0).inset(4.0, 0.0), 12.5, 400, c.dim);
 }

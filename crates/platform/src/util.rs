@@ -290,6 +290,17 @@ pub fn thread(name: &str, f: impl FnOnce() + Send + 'static) {
     }
 }
 
+/// The screen stays on and the PC awake, as long as the program runs.
+pub fn keep_awake(on: bool) {
+    use windows::Win32::System::Power::*;
+    unsafe {
+        SetThreadExecutionState(if on { ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED } else { ES_CONTINUOUS });
+    }
+}
+pub fn downloads_dir() -> std::path::PathBuf {
+    crate::apps::known_dir(&windows::Win32::UI::Shell::FOLDERID_Downloads).map_or_else(std::env::temp_dir, Into::into)
+}
+
 pub fn process_path(pid: u32) -> Option<String> {
     unsafe {
         let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;

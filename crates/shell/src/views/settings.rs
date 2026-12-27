@@ -15,8 +15,8 @@ pub const H: f32 = 620.0;
 /// Smaller than this and the rows would not look right.
 const LEAST: (f32, f32) = (700.0, 480.0);
 const NAV: f32 = 216.0;
+const WIDEST: f32 = 860.0;
 const ROW_PAD: f32 = 16.0;
-const ROW_RADIUS: f32 = 14.0;
 
 /// How small and how large they can be on this screen.
 fn limits(ctx: Ctx) -> ((f32, f32), (f32, f32)) {
@@ -99,6 +99,8 @@ pub fn draw(ui: &mut Ui, p: Page) {
     ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), g::CLOSE, tr("Close"), Act::Close);
     ui.text(if find.is_empty() { page(p).1 } else { "Search results" }, head, 20.0, 600, c.text);
     a.cut_top(8.0);
+    // In a wide window the rows would be so long that one loses the line.
+    let a = rect(a.x + ((a.w - WIDEST) / 2.0).max(0.0).floor(), a.y, a.w.min(WIDEST), a.h);
     // Measure the page by laying it out without painting.
     let h = {
         let mut l = List::new(ui, rect(0.0, 0.0, a.w, 1e5), true);
@@ -209,7 +211,7 @@ impl<'u, 'a, 'p> List<'u, 'a, 'p> {
             return None;
         }
         let c = self.ui.c;
-        self.ui.p.fill(r, ROW_RADIUS, c.card);
+        self.ui.plate(r, self.ui.round() * 0.88, c.card);
         let q = r.inset(ROW_PAD, 0.0);
         let top = words - 6.0;
         if sub.is_empty() {
@@ -229,7 +231,13 @@ impl<'u, 'a, 'p> List<'u, 'a, 'p> {
     }
     fn switch(&mut self, title: &str, sub: &str, on: bool, act: Act) {
         if let Some(r) = self.card(title, sub, 44.0) {
-            self.ui.toggle(r, ROW_PAD, ROW_RADIUS, on, title, act);
+            let round = self.ui.round() * 0.88;
+            self.ui.toggle(r, ROW_PAD, round, on, title, act);
+        }
+    }
+    fn slide(&mut self, title: &str, sub: &str, v: f32, slide: Slide) {
+        if let Some(q) = self.row(title, sub, 230.0) {
+            self.ui.slider(rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0), v, None, title, slide);
         }
     }
     fn pick(&mut self, title: &str, sub: &str, items: &[Pick]) {
@@ -329,52 +337,98 @@ fn rows(l: &mut List, p: Page) {
             l.pick(tr("Size"), "", picks!(cfg.general.size, general.size; tr("Small") => Size::Small, tr("Normal") => Size::Normal, tr("Large") => Size::Large, tr("Larger") => Size::Larger));
             l.pick(tr("Clock"), "", picks!(cfg.general.clock, general.clock; tr("Automatic") => Clock::Auto, tr("24 h") => Clock::H24, tr("12 h") => Clock::H12));
             l.toggle(tr("Week starts on Monday"), "", cfg.general.week_starts_monday, |c| c.general.week_starts_monday ^= true);
+            l.toggle("Date next to the clock", "On the bar", cfg.general.date, |c| c.general.date ^= true);
             l.section("Windows");
             l.switch(tr("Start with Windows"), "", st.autostart, Act::Autostart(!st.autostart));
             l.toggle(tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), cfg.general.replace_taskbar, |c| c.general.replace_taskbar ^= true);
             l.toggle(tr("Step aside for games"), tr("Hides the bar in full-screen games. Win and Alt+Tab follow your shortcut settings"), cfg.games.step_aside, |c| c.games.step_aside ^= true);
+            l.toggle("Remember open windows", "Win+Alt+0 brings back what was open last time", cfg.tools.remember, |c| c.tools.remember ^= true);
+            l.switch("Keep the PC awake", "No sleep and no dark screen, until you switch it off or Smooth closes", st.awake, Act::Awake);
+            l.section("Volume");
+            l.pick("One step changes it by", "The volume keys and the wheel", picks!(cfg.general.step, general.step; "1%" => 1, "2%" => 2, "5%" => 5, "10%" => 10));
+            l.toggle("Wheel over the bar", "Over the clock for the whole PC, over the pill for the music", cfg.general.wheel, |c| c.general.wheel ^= true);
+            l.section("Your settings");
+            l.button("Save a copy", "A file in your Downloads. It holds your calendar links too, so keep it to yourself", "Save", Act::Export);
+            l.button("Use a saved copy", "Replaces what is set now", "Choose", Act::Import);
+            l.button("Back to the usual settings", if st.sure { "Your apps, folders, calendars and themes stay. Press again to do it" } else { "Your apps, folders, calendars and themes stay" }, if st.sure { "Really?" } else { "Reset" }, Act::Usual);
+            l.button("Quit Smooth", tr("The Windows taskbar comes back at once"), tr("Quit"), Act::Quit);
         }
         Page::Look => {
+            let (look, at) = (&cfg.look, st.part);
+            let now = look.colors_of(at);
+            let widest = Part::ALL.iter().map(|p| l.ui.p.measure(super::look::part(Some(*p)).1, 13.0, 600)).fold(0.0, f32::max);
+            let own = Part::ALL.iter().filter(|p| look.own(**p)).count();
+            let sub = if own > 0 && at.is_none() { format!("{own} of the panels {} a look of {} own", if own == 1 { "has" } else { "have" }, if own == 1 { "its" } else { "their" }) } else { String::new() };
+            l.select("Change the look of", &sub, super::look::part(at).1, widest, Menu::Part);
+            if at.map_or(own > 0, |p| look.own(p)) {
+                l.button(if at.is_some() { "This panel has a look of its own" } else { "Same look for everything" }, "", "Reset", Act::Set(Rc::new(move |c| c.look.like_the_rest(at))));
+            }
             l.section("Style");
-            if let Some(r) = l.block("Look design theme of the panels", super::look::HEIGHT) {
+            if let Some(r) = l.block("Style shape layout look design of the panels", super::look::HEIGHT) {
                 super::look::page(l.ui, r);
             }
-            l.section("Colours");
+            l.section("Colour");
             let high = super::colors::height(st, l.a.w);
-            if let Some(r) = l.block("Colours theme colour wheel picker background accent text cards edges corners", high) {
+            if let Some(r) = l.block("Colour theme dark light background add your own", high) {
                 super::colors::page(l.ui, r);
             }
-            l.pick(tr("Theme"), "", picks!(cfg.look.theme, look.theme; tr("Dark") => Theme::Dark, tr("Light") => Theme::Light, tr("Like Windows") => Theme::Auto));
-            if st.part.is_none() {
-                accent(l);
+            l.a.cut_top(4.0);
+            if let Some(m) = st.mix.filter(|m| matches!(m, Mix::Theme(i) if look.theme(at) == Some(*i))) {
+                if let Some(r) = l.block("Colour wheel", super::colors::mixer_height(m)) {
+                    super::colors::mixer(l.ui, r, m);
+                }
             }
+            let sub = match (look.accent_of(at).as_str(), at) {
+                ("", _) => "Follows your wallpaper",
+                ("windows", _) => "The one that Windows has",
+                _ => "Switches, sliders and whatever is chosen",
+            };
+            if let Some(q) = l.row(tr("Accent"), sub, super::colors::accents_width(st)) {
+                super::colors::accents(l.ui, q);
+            }
+            if st.mix == Some(Mix::Accent) {
+                if let Some(r) = l.block("Accent colour wheel", super::colors::mixer_height(Mix::Accent)) {
+                    super::colors::mixer(l.ui, r, Mix::Accent);
+                }
+            }
+            if at.is_none() {
+                let (on, dark) = (look.follows(), st.dark);
+                l.switch("Light and dark together with Windows", "Changes between Ink and Cloud", on, Act::Set(Rc::new(move |c| c.look.follow(!on, dark))));
+            }
+            l.section("Extras");
+            l.switch("See-through", "What is behind the panels shows through", now.clear, Act::Dress(|c| c.clear ^= true));
+            if now.clear {
+                l.slide("How solid", "", (look.tint - 0.3) / 0.65, Slide::Tint);
+            }
+            l.switch("Outlines", "A line around panels and cards", now.outline(), Act::Dress(|c| c.edges = if c.outline() { 1.0 } else { 2.0 }));
+            l.switch("Glow", "A breath of the accent at the top", now.glow, Act::Dress(|c| c.glow ^= true));
             if let Some(q) = l.row("Picture behind panels", "One of your own, softened", 250.0) {
-                if cfg.look.picture.is_empty() {
+                if look.picture.is_empty() {
                     let w = l.ui.p.measure(tr("Choose"), 13.0, 600) + 32.0;
                     l.ui.button(rect(q.right() - w, q.cy() - 16.0, w, 32.0), None, tr("Choose"), Kind::Normal, Act::Picture).detail = "Picture behind panels".into();
                 } else {
-                    l.ui.slider(rect(q.right() - 250.0, q.cy() - 14.0, 204.0, 28.0), cfg.look.picture_strength, None, "How much of the picture shows", Slide::Picture);
+                    l.ui.slider(rect(q.right() - 250.0, q.cy() - 14.0, 204.0, 28.0), look.picture_strength, None, "How much of the picture shows", Slide::Picture);
                     l.ui.icon_button(rect(q.right() - 36.0, q.cy() - 17.0, 34.0, 34.0), g::CLOSE, tr("Remove"), Act::Set(Rc::new(|c| c.look.picture.clear())));
                 }
             }
-            l.section(tr("Glass"));
-            l.pick(
-                tr("Background"),
-                tr("Live blurs what is behind; wallpaper costs less"),
-                picks!(cfg.look.glass, look.glass; tr("Live") => Glass::Live, tr("Wallpaper") => Glass::Wallpaper, tr("Solid") => Glass::Solid),
-            );
-            if let Some(q) = l.row(tr("Tint"), if cfg.look.design == Design::Frost { tr("How strongly the glass is coloured") } else { "Left of the middle, panels let the desktop through" }, 230.0) {
-                let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
-                l.ui.slider(r, (cfg.look.tint - 0.3) / 0.65, None, tr("Tint"), Slide::Tint);
+            // The search finds them in any case.
+            if l.find.is_empty() {
+                l.button("Fine-tuning", "Corners, cards, font and motion", if st.finer { "Hide" } else { "Show" }, Act::Finer);
             }
-            l.field(tr("Typeface"), tr("Name of an installed font; empty for the system one"), Field::Font, "Segoe UI");
-            l.section(tr("Motion"));
-            l.pick(tr("Character"), "", picks!(cfg.look.style, look.style; tr("Springy") => MotionStyle::Springy, tr("Calm") => MotionStyle::Calm));
-            l.pick(tr("Speed"), "", picks!(cfg.look.speed, look.speed; tr("Relaxed") => MotionSpeed::Relaxed, tr("Normal") => MotionSpeed::Normal, tr("Snappy") => MotionSpeed::Snappy));
-            l.toggle(tr("Scroll long titles"), "", cfg.look.marquee, |c| c.look.marquee ^= true);
-            l.toggle(tr("Colour from the album cover"), "", cfg.look.album_colour, |c| c.look.album_colour ^= true);
-            if !st.look.animations {
-                l.note(tr("Animation effects are switched off in Windows, so everything appears at once here too."));
+            if st.finer || !l.find.is_empty() {
+                l.slide("Corners", "From square to round", now.round / Colors::MOST, Slide::Round);
+                l.slide("Cards", "How much they stand out", now.cards / Colors::MOST, Slide::Cards);
+                if now.clear {
+                    l.pick("Behind the panels", tr("Live blurs what is behind; wallpaper costs less"), picks!(look.glass, look.glass; tr("Live") => Glass::Live, tr("Wallpaper") => Glass::Wallpaper));
+                }
+                l.field(tr("Typeface"), tr("Name of an installed font; empty for the system one"), Field::Font, "Segoe UI");
+                l.pick(tr("Motion"), "", picks!(look.style, look.style; tr("Springy") => MotionStyle::Springy, tr("Calm") => MotionStyle::Calm));
+                l.pick(tr("Speed"), "", picks!(look.speed, look.speed; tr("Relaxed") => MotionSpeed::Relaxed, tr("Normal") => MotionSpeed::Normal, tr("Snappy") => MotionSpeed::Snappy));
+                l.toggle(tr("Scroll long titles"), "", look.marquee, |c| c.look.marquee ^= true);
+                l.toggle(tr("Colour from the album cover"), "", look.album_colour, |c| c.look.album_colour ^= true);
+                if !st.look.animations {
+                    l.note(tr("Animation effects are switched off in Windows, so everything appears at once here too."));
+                }
             }
         }
         Page::Bar => {
@@ -439,15 +493,16 @@ fn rows(l: &mut List, p: Page) {
                 let color = l.ui.c.text;
                 l.ui.right(&format!("{} px", size as u32), rect(q.right() - 58.0, q.y, 58.0, q.h), 12.5, 400, color);
             }
-            if let Some(q) = l.row("Magnifying", "How large icons get under the pointer", 250.0) {
-                let v = if cfg.bar.magnify { cfg.bar.magnify_by / Bar::MAGNIFY_MAX } else { 0.0 };
-                l.ui.slider(rect(q.right() - 198.0, q.cy() - 14.0, 132.0, 28.0), v, None, "Magnifying", Slide::Magnify);
-                let color = l.ui.c.text;
-                let word = if !cfg.bar.magnify { tr("Off").to_string() } else { smooth_core::i18n::percent((100.0 + cfg.bar.magnify_by * 100.0).round()) };
-                l.ui.right(&word, rect(q.right() - 58.0, q.y, 58.0, q.h), 12.5, 400, color);
-            }
-            if cfg.bar.magnify {
-                l.toggle("Grow the bar with the icons", "The bar gets higher under the pointer, with a highlight behind the icon", cfg.bar.magnify_bar, |c| c.bar.magnify_bar ^= true);
+            let b = &cfg.bar;
+            let large = b.magnify && b.magnify_by > 0.25;
+            l.pick("Icons under the pointer", "", &[
+                ("Stay as they are", !b.magnify, Rc::new(|c: &mut Config| c.bar.magnify = false) as Change),
+                ("Grow a little", b.magnify && !large, Rc::new(|c: &mut Config| (c.bar.magnify, c.bar.magnify_by, c.bar.magnify_bar) = (true, Bar::GENTLE, false)) as Change),
+                ("Grow a lot", large, Rc::new(|c: &mut Config| (c.bar.magnify, c.bar.magnify_by) = (true, Bar::LARGE)) as Change),
+            ]);
+            if large {
+                l.slide("How much", "They come out of the bar", (b.magnify_by - 0.3) / 0.7, Slide::Magnify);
+                l.toggle("Grow the bar with the icons", "The bar gets higher under the pointer, with a highlight behind the icon", b.magnify_bar, |c| c.bar.magnify_bar ^= true);
             }
             l.toggle(tr("Show names while pointing"), "", cfg.bar.labels, |c| c.bar.labels ^= true);
             l.toggle("Show windows while pointing", "Small pictures of what an app has open", cfg.bar.previews, |c| c.bar.previews ^= true);
@@ -661,7 +716,7 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("What stays here"));
             l.note(tr("There is no account and no tracking. Notes, clipboard and screen time live in one folder on this PC and are never sent anywhere."));
             l.note(tr("Login codes are forgotten when Smooth closes, unless you pin one. Notifications are only read while the home panel, the pill or login codes need them."));
-            l.note("During a Discord call the buttons on the bar press Discord\u{2019}s own Mute and Deafen, the way a screen reader does. Smooth reads whether those are on and whether the call goes on, and nothing else there.");
+            l.note("During a Discord call the buttons on the bar press Discord\u{2019}s own Mute and Deafen, the way a screen reader does. Smooth reads whether those are on and whether the call goes on, and nothing else there. The microphone and speakers you choose for it are set in the volume mixer of Windows, for Discord alone.");
             l.toggle(tr("Remember what I copy"), tr("Passwords from password managers are always skipped"), cfg.feeds.clipboard, |c| c.feeds.clipboard ^= true);
             l.section(tr("What goes online"));
             l.note("Weather, once you choose a town: the name you type and the place\u{2019}s coordinates go to Open-Meteo, and when you open the map also those of points on it, wherever you move it. The map itself is part of Smooth. Calendars, once you add a link: it is read from that address every half hour, and nothing is sent. GitHub is asked for a new version only when you click Check for updates. Nothing else goes online by itself. Web searches and links open in your browser.");
@@ -690,41 +745,6 @@ fn rows(l: &mut List, p: Page) {
 
 /// Limits from anywhere, in the format of `usage::own`.
 const EXAMPLE: &str = r#"{"name": "Budget", "windows": [{"label": "Tokens", "used": 40, "of": 200, "resets_at": "2027-02-01", "minutes": 43200}]}"#;
-
-/// Automatic, as in Windows, and eight colours.
-pub const ACCENTS: [&str; 10] = ["", "windows", "#7aa2f7", "#a78bfa", "#f472b6", "#fb7185", "#fb923c", "#facc15", "#4ade80", "#2dd4bf"];
-pub fn swatch(ui: &mut Ui, r: Rect, hex: &'static str) {
-    let (st, c) = (ui.st, ui.c);
-    let on = st.cfg.look.accent == hex;
-    let letter = match hex {
-        "" => "A",
-        "windows" => "W",
-        _ => "",
-    };
-    let own = st.look.accent.filter(|_| hex == "windows").map(|c| smooth_core::color::readable(smooth_core::color::rgb(c)));
-    let col = own.or(smooth_core::color::Color::parse(hex)).unwrap_or(st.accent);
-    ui.p.circle(r.cx(), r.cy(), 10.0, col);
-    if !letter.is_empty() {
-        ui.center(letter, r, 11.0, 600, smooth_core::color::rgb(0x101014));
-    }
-    if on {
-        ui.p.ring(r.cx(), r.cy(), 12.6, 1.8, 1.0, c.text, c.text);
-    }
-    let name = match hex {
-        "" => tr("Automatic"),
-        "windows" => tr("As in Windows"),
-        _ => hex,
-    };
-    ui.spot(r, name, 13.0, Act::Set(Rc::new(move |c| c.look.accent = hex.into()))).role = Role::Radio(on);
-}
-fn accent(l: &mut List) {
-    let Some(q) = l.row(tr("Accent"), tr("Automatic follows the wallpaper"), 321.0) else { return };
-    let mut x = q.right();
-    for hex in ACCENTS.iter().rev() {
-        swatch(l.ui, rect(x - 28.0, q.cy() - 13.0, 26.0, 26.0), hex);
-        x -= 31.0;
-    }
-}
 
 fn short_url(u: &str) -> String {
     let host = u.split("//").nth(1).unwrap_or(u).split('/').next().unwrap_or(u);

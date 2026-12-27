@@ -352,10 +352,16 @@ impl App {
                 let _ = self.to.audio.send(audio::Cmd::Device(id));
                 self.dirty |= topic::SOUND;
             }
-            Act::Input(id) => {
-                self.st.sound.mic.clone_from(&id);
-                let _ = self.to.audio.send(audio::Cmd::Device(id));
-                self.dirty |= topic::SOUND;
+            Act::AllNotes => {
+                self.st.all_notes ^= true;
+                self.dirty |= topic::ALL;
+            }
+            Act::CallDevice(input, id) => {
+                if let Some(c) = &mut self.st.call {
+                    c.asked[!input as usize] = Some((Instant::now(), id.clone()));
+                    let _ = self.to.audio.send(audio::Cmd::Give(c.exe.clone(), input, id));
+                }
+                self.dirty |= topic::SOUND | topic::CALL;
             }
             Act::CallOpen => {
                 if let Some(id) = self.st.call_app() {
@@ -439,6 +445,7 @@ impl App {
             }
             Act::Part(p) => {
                 self.st.part = p;
+                self.st.mix = None;
                 self.show_ink();
                 self.dirty |= topic::VIEW;
             }
@@ -550,6 +557,88 @@ impl App {
                 self.set_field(None);
                 self.st.ink = i;
                 self.show_ink();
+            }
+            Act::Preset(i) => {
+                let at = self.st.part;
+                self.st.mix = None;
+                self.set(|c| c.look.wear_preset(at, i));
+                self.dirty |= topic::VIEW;
+            }
+            Act::Theme(i) => {
+                let at = self.st.part;
+                self.st.mix = None;
+                self.set(|c| c.look.wear_theme(at, i));
+                self.dirty |= topic::VIEW;
+            }
+            Act::ThemeDelete(i) => {
+                self.set_field(None);
+                self.st.mix = None;
+                self.set(|c| drop((i < c.look.themes.len()).then(|| c.look.themes.remove(i))));
+                self.dirty |= topic::VIEW;
+            }
+            Act::Mix(m) => self.mix(m),
+            Act::MixNew => {
+                let at = self.st.part;
+                // It begins with the colours there are, written out, so that it stays the same whatever Windows does.
+                let (top, low) = (self.st.ink_color(Ink::Back).0.hex(), self.st.ink_color(Ink::Fade).0.hex());
+                let accent = self.st.ink_color(Ink::Accent).0.hex();
+                self.set(|c| {
+                    let m = c.look.colors_mut(at);
+                    (m.back, m.fade) = (top, low);
+                    c.look.set_accent(at, accent);
+                    let name = (1..).map(|n| format!("My theme {n}")).find(|n| !c.look.themes.iter().any(|t| t.name == *n)).unwrap_or_default();
+                    let colors = c.look.as_theme(at);
+                    c.look.themes.push(smooth_core::config::SavedTheme { name, colors });
+                    // Of two that are alike the first one would be the chosen one.
+                    let last = c.look.themes.len() - 1;
+                    if c.look.theme(at) != Some(last) {
+                        c.look.themes.pop();
+                    }
+                });
+                let i = self.st.cfg.look.theme(at);
+                self.mix(i.map(Mix::Theme));
+            }
+            Act::Accent(hex) => {
+                self.set_field(None);
+                if self.st.mix == Some(Mix::Accent) {
+                    self.st.mix = None;
+                }
+                self.dress(|_, a| *a = hex.into());
+            }
+            Act::Dress(f) => {
+                self.dress(|c, _| f(c));
+                if self.st.cfg.look.colors_of(self.st.part).clear && self.st.cfg.look.glass == smooth_core::config::Glass::Solid {
+                    self.set(|c| c.look.glass = smooth_core::config::Glass::Live);
+                }
+            }
+            Act::Finer => {
+                self.st.finer ^= true;
+                self.dirty |= topic::VIEW;
+            }
+            Act::Export => {
+                let to = smooth_platform::util::downloads_dir().join("Smooth settings.toml");
+                match self.st.cfg.save(&to) {
+                    Ok(()) => {
+                        self.say("Saved in your Downloads", "Smooth settings.toml");
+                        util::thread("open", move || util::reveal(&to.to_string_lossy()));
+                    }
+                    Err(e) => self.say("That did not work", &e.to_string()),
+                }
+            }
+            Act::Import => jobs::choose_settings(&self.link),
+            Act::Usual => {
+                if std::mem::replace(&mut self.st.sure, false) {
+                    let c = self.st.cfg.usual();
+                    self.adopt(c);
+                } else {
+                    self.st.sure = true;
+                    self.dirty |= topic::VIEW;
+                }
+            }
+            Act::Awake => {
+                self.st.awake ^= true;
+                util::keep_awake(self.st.awake);
+                self.dirty |= topic::VIEW;
             }
             Act::InkClear => self.dye(None),
             Act::InkPick => {
@@ -825,7 +914,7 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Name | Field::Font | Field::Github | Field::CallKeys | Field::Hex => self.set_field(None),
+            Field::Name | Field::Font | Field::Github | Field::CallKeys | Field::Hex | Field::Theme => self.set_field(None),
             Field::Folder => self.set_field(Some(Field::Search)),
         }
     }
@@ -835,6 +924,15 @@ impl App {
         let t = self.st.draft(f).trim().to_string();
         match f {
             Field::Name => self.set(|c| c.general.name = t),
+            Field::Theme => {
+                if let (Some(Mix::Theme(i)), false) = (self.st.mix, t.is_empty()) {
+                    self.set(|c| {
+                        if let Some(x) = c.look.themes.get_mut(i) {
+                            x.name = t.chars().take(24).collect();
+                        }
+                    });
+                }
+            }
             Field::Font => self.set(|c| c.look.font = t),
             Field::Hex => {
                 let was = self.st.ink_color(self.st.ink).0.hex();
@@ -876,29 +974,64 @@ impl App {
 
     /// The colour under the pointer, and the click that takes it.
     /// Give what is being looked at that colour, or the one of its style again.
-    pub fn dye(&mut self, c: Option<smooth_core::color::Color>) {
-        let (at, ink) = (self.st.part, self.st.ink);
-        let top = self.st.ink_color(Ink::Back).0.hex();
-        let hex = c.map_or(String::new(), |c| c.hex());
-        self.set(move |c| {
-            if ink == Ink::Accent && at.is_none() {
-                return c.look.accent = hex;
+    /// Open the wheel for something, or put it away.
+    fn mix(&mut self, m: Option<Mix>) {
+        self.set_field(None);
+        self.st.mix = m;
+        if let Some(m) = m {
+            self.st.ink = if m == Mix::Accent { Ink::Accent } else { Ink::Back };
+        }
+        if let Some(Mix::Theme(i)) = m {
+            let name = self.st.cfg.look.themes.get(i).map_or("", |t| t.name.as_str());
+            self.st.drafts.insert(Field::Theme, TextBox::new(name));
+        }
+        self.show_ink();
+    }
+    /// Change the colours of what is being looked at, and the accent. A theme of one's own that is worn changes along.
+    pub fn dress(&mut self, f: impl FnOnce(&mut smooth_core::config::Colors, &mut String)) {
+        let at = self.st.part;
+        let worn = self.st.cfg.look.theme(at);
+        self.set(|c| {
+            let mut accent = c.look.accent_of(at);
+            let was = accent.clone();
+            f(c.look.colors_mut(at), &mut accent);
+            if accent != was {
+                c.look.set_accent(at, accent);
             }
-            let m = c.look.colors_mut(at);
-            match ink {
-                Ink::Back => m.back = hex,
-                Ink::Fade => {
-                    // One alone would have nothing to go on from.
-                    if m.back.is_empty() && !hex.is_empty() {
-                        m.back = top;
-                    }
-                    m.fade = hex;
-                }
-                Ink::Accent => m.accent = hex,
-                Ink::Text => m.text = hex,
+            let now = c.look.as_theme(at);
+            if let Some(t) = worn.and_then(|i| c.look.themes.get_mut(i)) {
+                t.colors = now;
             }
         });
         self.dirty |= topic::VIEW;
+    }
+    /// Settings from a file, or the usual ones.
+    pub fn adopt(&mut self, new: smooth_core::config::Config) {
+        self.st.mix = None;
+        self.set(|c| *c = new);
+        let c = &self.st.cfg;
+        for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::CallKeys, &c.bar.call_keys)] {
+            self.st.drafts.insert(f, TextBox::new(t));
+        }
+        self.dirty |= topic::ALL;
+        self.start_over();
+    }
+    pub fn dye(&mut self, c: Option<smooth_core::color::Color>) {
+        let ink = self.st.ink;
+        let top = self.st.ink_color(Ink::Back).0.hex();
+        let hex = c.map_or(String::new(), |c| c.hex());
+        self.dress(|m, accent| match ink {
+            Ink::Back => m.back = hex,
+            Ink::Fade => {
+                // One alone would have nothing to go on from.
+                if m.back.is_empty() && !hex.is_empty() {
+                    m.back = top;
+                }
+                m.fade = hex;
+            }
+            Ink::Accent => *accent = hex,
+            Ink::Text => m.text = hex,
+        });
     }
     /// The wheel and the numbers show the colour there is. The hue is kept where a colour has none, like black.
     pub fn show_ink(&mut self) {

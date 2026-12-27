@@ -1,31 +1,31 @@
-//! The looks of the panels. A design decides the colours of the glass and how the controls on it are drawn; the views
-//! ask it for both. Every kind of panel can have its own.
+//! The looks of the panels. A style decides the shapes: how tiles, sliders and lists are drawn and laid out. The colours
+//! are a matter of their own and go with any style. Every kind of panel can have its own of both.
 use crate::color::{rgb, Color, Palette};
-use crate::config::{Colors, Design};
+use crate::config::{Colors, Design, Look, Part, Theme};
 
 impl Design {
     pub fn name(self) -> &'static str {
         match self {
-            Design::Ink => "Black",
-            Design::Frost => "Glass",
-            Design::Steps => "Bars",
-            Design::Dials => "Dials",
-            Design::Blocks => "Bold",
-            Design::Wire => "Outline",
-            Design::Paper => "Warm",
-            Design::Aura => "Tinted",
+            Design::Classic => "Classic",
+            Design::Bubble => "Bubble",
+            Design::Equalizer => "Equalizer",
+            Design::Gauges => "Gauges",
+            Design::Poster => "Poster",
+            Design::List => "List",
+            Design::Mosaic => "Mosaic",
+            Design::Compact => "Compact",
         }
     }
     pub fn about(self) -> &'static str {
         match self {
-            Design::Ink => "Solid black and quiet cards",
-            Design::Frost => "See-through glass, like Windows",
-            Design::Steps => "Charcoal, with tall sliders in steps",
-            Design::Dials => "Round gauges to turn",
-            Design::Blocks => "Big numbers on big colours",
-            Design::Wire => "Thin lines and nothing else",
-            Design::Paper => "Warm, like a notebook",
-            Design::Aura => "Black with a glow of your colour",
+            Design::Classic => "Rounded cards and wide sliders",
+            Design::Bubble => "Circles and capsules, nothing with a corner",
+            Design::Equalizer => "Tall sliders that fill in steps",
+            Design::Gauges => "Round gauges to turn",
+            Design::Poster => "Huge numbers on blocks of colour",
+            Design::List => "Plain lines with switches, no cards",
+            Design::Mosaic => "Square tiles, edge to edge",
+            Design::Compact => "Small, with icons instead of words",
         }
     }
     /// Another one, further on or back.
@@ -37,104 +37,183 @@ impl Design {
     /// Corners of cards and tiles.
     pub fn round(self) -> f32 {
         match self {
-            Design::Steps => 10.0,
-            Design::Paper => 12.0,
-            Design::Blocks => 20.0,
-            Design::Wire => 14.0,
+            Design::Bubble => 31.0,
+            Design::Equalizer => 10.0,
+            Design::Poster => 20.0,
+            Design::List => 8.0,
+            Design::Mosaic => 0.0,
+            Design::Compact => 14.0,
             _ => 16.0,
         }
     }
-    /// The colours. `body`: how much of what is behind the panel is covered, 0.3–0.95, from the settings.
-    pub fn palette(self, dark: bool, accent: Color, body: f32) -> Palette {
-        let p = Palette::new(dark, accent, body);
-        if self == Design::Frost {
-            return p;
-        }
-        // The middle of the setting is already solid here; below it one can see through.
-        let a = (0.55 + (body.clamp(0.3, 0.95) - 0.3) / 0.3 * 0.45).min(1.0);
-        let accent = p.accent;
-        let glass = |top: u32, bottom: u32| (rgb(top).alpha(a), rgb(bottom).alpha(a));
-        let (w, k) = (Color::WHITE, Color::BLACK);
-        if dark {
-            let base = Palette { card: w.alpha(0.075), track: w.alpha(0.12), well: w.alpha(0.06), raised: w.alpha(0.18), line: w.alpha(0.08), rim: w.alpha(0.1), solid: rgb(0x0a0b0d), tint: glass(0x0c0d0f, 0x08090b), ..p };
-            match self {
-                Design::Steps => Palette { tint: glass(0x1d2024, 0x17191d), solid: rgb(0x1a1d21), card: k.alpha(0.24), well: k.alpha(0.28), track: w.alpha(0.1), rim: w.alpha(0.07), ..base },
-                Design::Dials => Palette { tint: glass(0x131417, 0x0b0c0e), solid: rgb(0x0f1013), track: w.alpha(0.14), ..base },
-                Design::Blocks => Palette { tint: glass(0x000000, 0x000000), solid: k, card: w.alpha(0.11), well: w.alpha(0.09), ..base },
-                Design::Wire => Palette { tint: glass(0x0b0b0d, 0x0b0b0d), solid: rgb(0x0b0b0d), card: w.alpha(0.0), line: w.alpha(0.17), rim: w.alpha(0.28), track: w.alpha(0.13), well: w.alpha(0.0), ..base },
-                Design::Paper => {
-                    let ink = rgb(0xf4ead9);
-                    Palette { tint: glass(0x2b251d, 0x241f18), solid: rgb(0x28221b), text: ink, dim: ink.alpha(0.7), faint: ink.alpha(0.46), card: ink.alpha(0.07), track: ink.alpha(0.13), well: ink.alpha(0.06), raised: ink.alpha(0.17), line: ink.alpha(0.12), rim: ink.alpha(0.14), glow: ink.alpha(0.06), ..base }
-                }
-                Design::Aura => {
-                    let deep = accent.mix(k, 0.72);
-                    Palette { tint: (deep.alpha(a), rgb(0x060608).alpha(a)), solid: accent.mix(k, 0.85), rim: accent.mix(w, 0.3).alpha(0.3), card: w.alpha(0.085), ..base }
-                }
-                _ => base,
-            }
-        } else {
-            let base = Palette { card: k.alpha(0.045), track: k.alpha(0.08), well: k.alpha(0.05), raised: w, line: k.alpha(0.08), rim: k.alpha(0.09), solid: rgb(0xfafafb), tint: glass(0xffffff, 0xf6f6f8), ..p };
-            match self {
-                Design::Steps => Palette { tint: glass(0xe9ebee, 0xe0e3e7), solid: rgb(0xe5e7ea), card: w.alpha(0.62), well: w.alpha(0.45), ..base },
-                Design::Dials => Palette { tint: glass(0xf6f6f8, 0xebecef), solid: rgb(0xf1f1f4), card: w.alpha(0.8), ..base },
-                Design::Blocks => Palette { card: k.alpha(0.065), ..base },
-                Design::Wire => Palette { card: w.alpha(0.0), line: k.alpha(0.2), rim: k.alpha(0.35), well: w.alpha(0.0), raised: k.alpha(0.08), ..base },
-                Design::Paper => {
-                    let ink = rgb(0x33291c);
-                    Palette { tint: glass(0xfbf5e9, 0xf5ecdb), solid: rgb(0xf8f1e2), text: ink, dim: ink.alpha(0.72), faint: ink.alpha(0.52), card: ink.alpha(0.055), track: ink.alpha(0.1), well: ink.alpha(0.05), raised: rgb(0xfffdf8), line: ink.alpha(0.12), rim: ink.alpha(0.14), glow: ink.alpha(0.05), ..base }
-                }
-                Design::Aura => Palette { tint: (accent.mix(w, 0.76).alpha(a), w.alpha(a)), solid: accent.mix(w, 0.88), card: w.alpha(0.6), ..base },
-                _ => base,
-            }
+    /// Corners of the panels themselves, as a part of what is usual.
+    pub fn panel(self) -> f32 {
+        match self {
+            Design::Bubble => 1.4,
+            Design::Equalizer | Design::List => 0.72,
+            Design::Mosaic => 0.0,
+            _ => 1.0,
         }
     }
 }
 
-/// Colours to begin with: a name, the background above and below, and the text. The first is what the style has itself.
-pub const THEMES: [(&str, &str, &str, &str); 12] = [
-    ("Original", "", "", ""),
-    ("Night", "#000000", "#000000", ""),
-    ("Charcoal", "#24262b", "#191a1e", ""),
-    ("Midnight", "#121a30", "#0a0f1e", ""),
-    ("Ocean", "#0c2a38", "#071821", ""),
-    ("Forest", "#142a1f", "#0b1811", ""),
-    ("Plum", "#281638", "#160c20", ""),
-    ("Wine", "#33121c", "#1c0a10", ""),
-    ("Coffee", "#2e241b", "#1d1711", "#f4ead9"),
-    ("Snow", "#ffffff", "#f1f2f6", ""),
-    ("Sand", "#f8f0e0", "#eee2cb", "#33291c"),
-    ("Sky", "#eaf3fd", "#d8e6f7", ""),
+/// Black or white, for everything that has no colours of its own. `body`: how much of what is behind a panel is covered
+/// when it lets something through, 0.3–0.95.
+fn plain(dark: bool, accent: Color, body: f32, c: &Colors) -> Palette {
+    let p = Palette::new(dark, accent, body);
+    let a = if c.clear { 0.5 + (body.clamp(0.3, 0.95) - 0.3) / 0.65 * 0.45 } else { 1.0 };
+    let (w, k) = (Color::WHITE, Color::BLACK);
+    if dark {
+        Palette { card: w.alpha(0.075), track: w.alpha(0.13), well: w.alpha(0.06), raised: w.alpha(0.18), line: w.alpha(0.09), rim: w.alpha(0.1), solid: rgb(0x0a0b0d), tint: (rgb(0x0c0d0f).alpha(a), rgb(0x08090b).alpha(a)), ..p }
+    } else {
+        Palette { card: k.alpha(0.045), track: k.alpha(0.09), well: k.alpha(0.05), raised: w, line: k.alpha(0.09), rim: k.alpha(0.1), solid: rgb(0xfafafb), tint: (rgb(0xffffff).alpha(a), rgb(0xf4f5f7).alpha(a)), ..p }
+    }
+}
+
+/// Colours to begin with.
+pub struct Preset {
+    pub name: &'static str,
+    /// The background above and below, and the accent; without one it follows the wallpaper.
+    pub back: &'static str,
+    pub fade: &'static str,
+    pub accent: &'static str,
+}
+const fn preset(name: &'static str, back: &'static str, fade: &'static str, accent: &'static str) -> Preset {
+    Preset { name, back, fade, accent }
+}
+/// The first two are the plain dark and the plain light one.
+pub const PRESETS: [Preset; 6] = [
+    preset("Ink", "#0c0d0f", "#08090b", ""),
+    preset("Cloud", "#ffffff", "#f4f5f7", ""),
+    preset("Dusk", "#2c1c55", "#5a2147", "#f0a0e0"),
+    preset("Tide", "#0a2447", "#0d5563", "#6fdcec"),
+    preset("Ember", "#3b1224", "#70331c", "#ffab70"),
+    preset("Fern", "#0f2a26", "#2b5429", "#a9e887"),
 ];
 
-impl Colors {
-    /// What a style looks like with these colours. Words can be read on it whatever somebody has chosen.
-    pub fn on(&self, d: Design, dark: bool, accent: Color, body: f32) -> Palette {
-        let accent = Color::parse(&self.accent).unwrap_or(accent);
-        let Some(top) = Color::parse(&self.back) else {
-            return self.finish(d.palette(dark, accent, body));
-        };
-        let low = Color::parse(&self.fade).unwrap_or_else(|| top.mix(Color::BLACK, if top.luminance() < 0.18 { 0.3 } else { 0.05 }));
-        let solid = top.mix(low, 0.5);
-        // The background says whether this is a dark one, not the setting for everything.
-        let dark = solid.contrast(Color::WHITE) >= solid.contrast(Color::BLACK);
-        let mut p = d.palette(dark, accent, body);
-        if d == Design::Paper {
-            // Its cards are tinted to go with its own paper.
-            let plain = Design::Ink.palette(dark, accent, body);
-            p = Palette { tint: p.tint, ..plain };
+impl Look {
+    /// Put on one of the colours to begin with. An accent that somebody has chosen stays.
+    pub fn wear_preset(&mut self, at: Option<Part>, i: usize) {
+        let Some(p) = PRESETS.get(i) else { return };
+        let own = self.accent_of(at);
+        let theirs = own.is_empty() || PRESETS.iter().any(|p| p.accent == own);
+        if at.is_none() && i < 2 {
+            self.theme = if i == 0 { Theme::Dark } else { Theme::Light };
         }
-        p.tint = (top.alpha(p.tint.0.a), low.alpha(p.tint.1.a));
-        p.solid = solid;
-        // An accent that is nearly the background could not be seen.
-        for _ in 0..12 {
-            if p.accent.contrast(solid) >= 2.0 {
-                break;
+        let c = self.colors_mut(at);
+        // Everywhere, the plain ones are what there is without any colours. So they can follow Windows.
+        let plain = at.is_none() && i < 2;
+        (c.back, c.fade, c.text) = if plain { Default::default() } else { (p.back.into(), p.fade.into(), String::new()) };
+        if theirs {
+            self.set_accent(at, p.accent.into());
+        }
+    }
+    /// Which of them it is now. `dark`: whether it is dark where nobody has chosen a background.
+    pub fn preset(&self, at: Option<Part>, dark: bool) -> Option<usize> {
+        let c = self.colors_of(at);
+        if c.back.is_empty() {
+            return c.text.is_empty().then_some(if dark { 0 } else { 1 });
+        }
+        PRESETS.iter().position(|p| (p.back, p.fade, "") == (&c.back, &c.fade, &c.text))
+    }
+    /// The accent somebody has chosen, for everything or for a panel with one of its own.
+    pub fn accent_of(&self, at: Option<Part>) -> String {
+        match at {
+            Some(_) if !self.colors_of(at).accent.is_empty() => self.colors_of(at).accent.clone(),
+            _ => self.accent.clone(),
+        }
+    }
+    pub fn set_accent(&mut self, at: Option<Part>, hex: String) {
+        match at {
+            Some(_) => self.colors_mut(at).accent = hex,
+            None => self.accent = hex,
+        }
+    }
+    /// All of it as one theme, to be kept.
+    pub fn as_theme(&self, at: Option<Part>) -> Colors {
+        let mut c = self.colors_of(at).clone();
+        c.accent = Some(self.accent_of(at)).filter(|a| Color::parse(a).is_some()).unwrap_or_default();
+        c
+    }
+    /// Put on one that somebody has made.
+    pub fn wear_theme(&mut self, at: Option<Part>, i: usize) {
+        let Some(t) = self.themes.get(i).map(|t| t.colors.clone()) else { return };
+        if !t.accent.is_empty() {
+            self.set_accent(at, t.accent.clone());
+        }
+        let accent = self.colors_of(at).accent.clone();
+        *self.colors_mut(at) = Colors { accent, ..t };
+    }
+    /// Which of those it is now.
+    pub fn theme(&self, at: Option<Part>) -> Option<usize> {
+        let now = self.as_theme(at);
+        self.themes.iter().position(|t| Colors { accent: String::new(), ..t.colors.clone() } == Colors { accent: String::new(), ..now.clone() } && (t.colors.accent.is_empty() || t.colors.accent == now.accent))
+    }
+    /// From dark to light and back again to the colours there were.
+    pub fn flip(&mut self, dark: bool) {
+        let c = &mut self.colors;
+        if dark {
+            self.night = (!c.back.is_empty()).then(|| c.clone());
+            (c.back, c.fade, c.text) = Default::default();
+            self.theme = Theme::Light;
+        } else {
+            self.theme = Theme::Dark;
+            match self.night.take() {
+                Some(n) => *c = n,
+                None => (c.back, c.fade, c.text) = Default::default(),
             }
-            p.accent = p.accent.mix(p.text, 0.12);
         }
-        let k = rgb(0x101014);
-        p.on_accent = if p.accent.contrast(k) >= p.accent.contrast(Color::WHITE) { k } else { Color::WHITE };
+    }
+    /// Light and dark together with Windows. That goes only without a background of one's own.
+    pub fn follow(&mut self, on: bool, dark: bool) {
+        if on {
+            let c = &mut self.colors;
+            (c.back, c.fade, c.text) = Default::default();
+            self.theme = Theme::Auto;
+        } else {
+            self.theme = if dark { Theme::Dark } else { Theme::Light };
+        }
+    }
+    pub fn follows(&self) -> bool {
+        self.theme == Theme::Auto && self.colors.back.is_empty()
+    }
+}
+
+impl Colors {
+    /// What everything is painted with. Words can be read on it whatever somebody has chosen.
+    pub fn on(&self, dark: bool, accent: Color, body: f32) -> Palette {
+        let accent = Color::parse(&self.accent).unwrap_or(accent);
+        let mut p = if let Some(top) = Color::parse(&self.back) {
+            let low = Color::parse(&self.fade).unwrap_or_else(|| top.mix(Color::BLACK, if top.luminance() < 0.18 { 0.3 } else { 0.05 }));
+            let solid = top.mix(low, 0.5);
+            // The background says whether this is a dark one, not the setting for everything.
+            let dark = solid.contrast(Color::WHITE) >= solid.contrast(Color::BLACK);
+            let mut p = plain(dark, accent, body, self);
+            p.tint = (top.alpha(p.tint.0.a), low.alpha(p.tint.1.a));
+            p.solid = solid;
+            // An accent that is nearly the background could not be seen.
+            for _ in 0..12 {
+                if p.accent.contrast(solid) >= 2.0 {
+                    break;
+                }
+                p.accent = p.accent.mix(p.text, 0.12);
+            }
+            let k = rgb(0x101014);
+            p.on_accent = if p.accent.contrast(k) >= p.accent.contrast(Color::WHITE) { k } else { Color::WHITE };
+            p
+        } else {
+            plain(dark, accent, body, self)
+        };
+        if self.glow {
+            let (top, a) = (p.tint.0.alpha(1.0), p.tint.0.a);
+            p.tint.0 = top.mix(p.accent, if p.dark { 0.2 } else { 0.16 }).alpha(a);
+            p.rim = p.accent.alpha(0.3);
+        }
         self.finish(p)
+    }
+    /// Lines around the panels and everything on them.
+    pub fn outline(&self) -> bool {
+        self.edges > 1.4
     }
     fn finish(&self, mut p: Palette) -> Palette {
         // On a colour in the middle neither light nor dark words can be read well; those that can be read better win.
@@ -153,8 +232,8 @@ impl Colors {
         }
         // What is chosen and what is empty must be seen, however flat somebody likes it.
         (p.track.a, p.raised.a) = (p.track.a.max(0.05), p.raised.a.max(0.08));
-        for c in [&mut p.rim, &mut p.line] {
-            c.a = (c.a * self.edges).min(1.0);
+        if self.outline() {
+            (p.rim.a, p.line) = (p.rim.a.max(0.3), p.text.alpha(0.24));
         }
         p
     }
@@ -163,20 +242,20 @@ impl Colors {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::SavedTheme;
     #[test]
-    fn every_design_can_be_read() {
-        for &d in Design::ALL {
-            for dark in [true, false] {
+    fn plain_ones_can_be_read() {
+        for dark in [true, false] {
+            for glow in [true, false] {
                 for h in (0..360).step_by(30) {
-                    let p = d.palette(dark, crate::color::vivid(Color::from_hsl(h as f32, 0.9, 0.5)), 0.62);
-                    assert!(p.text.contrast(p.solid) > 7.0, "{d:?} {dark}");
-                    if d != Design::Frost {
-                        assert!(p.text.contrast(p.tint.0) > 7.0 && p.text.contrast(p.tint.1) > 7.0, "{d:?} {dark} {h}");
-                        assert_eq!(p.tint.0.a, 1.0);
-                    }
+                    let p = Colors { glow, ..Default::default() }.on(dark, crate::color::vivid(Color::from_hsl(h as f32, 0.9, 0.5)), 0.62);
+                    assert!(p.text.contrast(p.solid) > 7.0);
+                    assert!(p.text.contrast(p.tint.0) > 7.0 && p.text.contrast(p.tint.1) > 7.0, "{dark} {glow} {h}");
+                    assert_eq!(p.tint.0.a, 1.0);
                 }
             }
         }
+        assert!(Colors { clear: true, ..Default::default() }.on(true, Color::WHITE, 0.3).tint.0.a < 0.6);
     }
     #[test]
     fn any_colours_can_be_read() {
@@ -187,41 +266,61 @@ mod tests {
         };
         for i in 0..4000 {
             let c = Colors { back: next(), fade: if i % 3 == 0 { String::new() } else { next() }, text: if i % 2 == 0 { next() } else { String::new() }, accent: next(), cards: (i % 5) as f32 * 0.5, ..Default::default() };
-            let p = c.on(Design::ALL[i % 8], i % 7 < 3, Color::WHITE, 0.62);
+            let p = c.on(i % 7 < 3, Color::WHITE, 0.62);
             assert!(p.text.contrast(p.solid) >= 3.9, "{c:?} {}", p.text.contrast(p.solid));
             assert!(p.accent.contrast(p.solid) >= 1.6, "{c:?} {}", p.accent.contrast(p.solid));
             assert!(p.on_accent.contrast(p.accent) >= 4.0, "{c:?}");
         }
-        // Nothing chosen changes nothing.
-        for &d in Design::ALL {
-            assert_eq!(Colors::default().on(d, true, Color::WHITE, 0.62), d.palette(true, Color::WHITE, 0.62));
-        }
-        for t in THEMES {
-            let c = Colors { back: t.1.into(), fade: t.2.into(), text: t.3.into(), ..Default::default() };
-            let p = c.on(Design::Ink, true, rgb(0x7aa2f7), 0.62);
-            assert!(p.text.contrast(p.tint.0) > 7.0 && p.text.contrast(p.tint.1) > 7.0, "{}", t.0);
-        }
     }
-    /// None of the styles brings a colour along, apart from the two that are about it.
     #[test]
-    fn styles_are_neutral() {
-        for &d in Design::ALL {
-            if !matches!(d, Design::Paper | Design::Aura | Design::Frost) {
-                for dark in [true, false] {
-                    let (_, s, _) = d.palette(dark, rgb(0xff0000), 0.62).solid.hsl();
-                    assert!(s < 0.16, "{d:?} {s}");
-                }
+    fn presets_are_good_to_look_at() {
+        for (i, t) in PRESETS.iter().enumerate() {
+            let c = Colors { back: t.back.into(), fade: t.fade.into(), ..Default::default() };
+            let p = c.on(true, Color::parse(t.accent).unwrap_or(rgb(0x7aa2f7)), 0.62);
+            assert!(p.text.contrast(p.tint.0) > 7.0 && p.text.contrast(p.tint.1) > 7.0, "{}", t.name);
+            assert!(p.accent.contrast(p.solid) > 4.0, "{} {}", t.name, p.accent.contrast(p.solid));
+            assert_eq!(p.dark, i != 1);
+            // Alike with and without colours of its own.
+            if i < 2 {
+                assert_eq!((p.tint, p.card), { let q = Colors::default().on(i == 0, rgb(0x7aa2f7), 0.62); (q.tint, q.card) });
             }
         }
     }
     #[test]
+    fn themes_come_and_go() {
+        let mut l = Look::default();
+        l.wear_preset(None, 3);
+        assert_eq!((l.preset(None, true), l.accent.as_str()), (Some(3), PRESETS[3].accent));
+        // One's own accent stays, that of a preset goes with it.
+        l.wear_preset(None, 0);
+        assert_eq!((l.preset(None, true), l.accent.as_str(), l.theme), (Some(0), "", Theme::Dark));
+        l.accent = "#afd033".into();
+        l.wear_preset(None, 2);
+        assert_eq!(l.accent, "#afd033");
+        l.themes.push(SavedTheme { name: "Mine".into(), colors: l.as_theme(None) });
+        assert_eq!(l.theme(None), Some(0));
+        // To light and back.
+        l.flip(true);
+        assert_eq!((l.preset(None, false), l.theme(None)), (Some(1), None));
+        l.flip(false);
+        assert_eq!((l.preset(None, true), l.theme(None)), (Some(2), Some(0)));
+        l.follow(true, true);
+        assert!(l.follows() && l.preset(None, true) == Some(0));
+        l.wear_theme(None, 0);
+        assert!(!l.follows() && l.preset(None, true) == Some(2));
+        // A single panel has its own, and the others do not notice.
+        l.wear_preset(Some(Part::Home), 1);
+        assert_eq!((l.preset(Some(Part::Home), true), l.preset(None, true)), (Some(1), Some(2)));
+        l.set_accent(Some(Part::Home), "#ff0000".into());
+        assert_eq!((l.accent_of(Some(Part::Home)).as_str(), l.accent_of(None).as_str(), l.accent_of(Some(Part::Bar)).as_str()), ("#ff0000", "#afd033", "#afd033"));
+    }
+    #[test]
     fn round_and_round() {
-        let mut d = Design::Ink;
+        let mut d = Design::Classic;
         for _ in 0..Design::ALL.len() {
             assert_eq!(d.step(1).step(-1), d);
             d = d.step(1);
         }
-        assert_eq!(d, Design::Ink);
-        assert!(Design::Ink.palette(true, Color::WHITE, 0.3).tint.0.a < 0.6);
+        assert_eq!(d, Design::Classic);
     }
 }

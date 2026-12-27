@@ -56,8 +56,8 @@ choice!(MotionSpeed { Normal, Relaxed, Snappy });
 choice!(Clock { Auto, H24, H12 });
 choice!(Units { Celsius, Fahrenheit });
 choice!(
-    /// How panels look. The first is what everybody starts with; `Frost` is the look from before 2.0.
-    Design { Ink, Frost, Steps, Dials, Blocks, Wire, Paper, Aura }
+    /// The shapes of the panels. The first is what everybody starts with. Colours are something else.
+    Design { Classic, Bubble, Equalizer, Gauges, Poster, List, Mosaic, Compact }
 );
 choice!(
     /// The kinds of panels that can look different.
@@ -208,6 +208,11 @@ pub struct General {
     pub welcomed: bool,
     /// Ask GitHub for new versions.
     pub updates: bool,
+    /// The day next to the clock on the bar.
+    pub date: bool,
+    /// How much one press of a volume key changes, and whether the wheel does it over the bar.
+    pub step: i32,
+    pub wheel: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -235,6 +240,8 @@ pub struct Look {
     pub part_colors: BTreeMap<String, Colors>,
     /// Colours somebody has put together and kept.
     pub themes: Vec<SavedTheme>,
+    /// The colours to go back to from the light ones.
+    pub night: Option<Colors>,
 }
 /// Colours on top of a style. A colour that is empty is that of the style.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -248,12 +255,17 @@ pub struct Colors {
     pub accent: String,
     /// How much cards and edges stand out and how round the corners are, as parts of what the style does.
     pub cards: f32,
+    /// More than 1.4: with lines around everything.
     pub edges: f32,
     pub round: f32,
+    /// What is behind the panels shows through.
+    pub clear: bool,
+    /// A breath of the accent at the top.
+    pub glow: bool,
 }
 impl Default for Colors {
     fn default() -> Self {
-        Colors { back: String::new(), fade: String::new(), text: String::new(), accent: String::new(), cards: 1.0, edges: 1.0, round: 1.0 }
+        Colors { back: String::new(), fade: String::new(), text: String::new(), accent: String::new(), cards: 1.0, edges: 1.0, round: 1.0, clear: false, glow: false }
     }
 }
 impl Colors {
@@ -409,6 +421,9 @@ impl Bar {
     pub const ICON_SIZE_MAX: f32 = 32.0;
     /// The largest an icon gets, as a multiple of its size.
     pub const MAGNIFY_MAX: f32 = 1.0;
+    /// What stays inside the bar, and where it begins to come out of it.
+    pub const GENTLE: f32 = 0.16;
+    pub const LARGE: f32 = 0.45;
 
     /// How much an icon under the pointer grows, in units of the interface.
     pub fn swell(&self) -> f32 {
@@ -603,6 +618,9 @@ impl Default for General {
             week_starts_monday: true,
             welcomed: false,
             updates: true,
+            date: true,
+            step: 2,
+            wheel: true,
         }
     }
 }
@@ -618,13 +636,14 @@ impl Default for Look {
             speed: MotionSpeed::Normal,
             marquee: true,
             album_colour: true,
-            design: Design::Ink,
+            design: Design::Classic,
             picture: String::new(),
             picture_strength: 0.35,
             parts: BTreeMap::new(),
             colors: Colors::default(),
             part_colors: BTreeMap::new(),
             themes: vec![],
+            night: None,
         }
     }
 }
@@ -641,7 +660,7 @@ impl Default for Bar {
             reserve_space: true,
             icon_size: 26.0,
             magnify: true,
-            magnify_by: 0.45,
+            magnify_by: Bar::GENTLE,
             magnify_bar: false,
             middle_click_closes: false,
             labels: true,
@@ -704,6 +723,80 @@ impl Ai {
         }
     }
 }
+/// Before 2.3 a style brought its colours along, and the icons under the pointer came out of the bar. What somebody had is
+/// taken over: the shapes by their new names, and the rest as colours and switches.
+fn older(mut t: toml::Table) -> toml::Table {
+    use toml::Value::{Boolean, Float, String as Text, Table};
+    const NAMES: [(&str, &str); 8] = [("ink", "classic"), ("frost", "classic"), ("steps", "equalizer"), ("dials", "gauges"), ("blocks", "poster"), ("wire", "list"), ("paper", "classic"), ("aura", "classic")];
+    let Some(Table(look)) = t.get_mut("look") else { return t };
+    let old = |d: &str| NAMES.iter().find(|n| n.0 == d).copied();
+    let now = look.get("design").and_then(|d| d.as_str()).unwrap_or("ink").to_string();
+    // Everything that is written down has all of its values, so one of the new ones tells which version it is from.
+    let was = look.get("colors").and_then(|c| c.as_table()).is_some_and(|c| c.contains_key("clear")) || NAMES.iter().all(|n| n.0 != now);
+    if was {
+        return t;
+    }
+    let thin = look.get("tint").and_then(|v| v.as_float()).is_some_and(|v| v < 0.58);
+    let dress = |c: &mut toml::Table, d: &str| {
+        c.insert("clear".into(), Boolean(d == "frost" || thin));
+        match d {
+            "wire" => drop(c.insert("edges".into(), Float(2.0))),
+            "aura" => drop(c.insert("glow".into(), Boolean(true))),
+            "paper" if c.get("back").and_then(|b| b.as_str()).is_none_or(str::is_empty) => {
+                for (k, v) in [("back", "#2b251d"), ("fade", "#241f18"), ("text", "#f4ead9")] {
+                    c.insert(k.into(), Text(v.into()));
+                }
+            }
+            _ => {}
+        }
+    };
+    let all = look.get("colors").and_then(|c| c.as_table()).cloned().unwrap_or_default();
+    let parts = look.get("parts").and_then(|c| c.as_table()).cloned().unwrap_or_default();
+    let mut own = look.get("part_colors").and_then(|c| c.as_table()).cloned().unwrap_or_default();
+    // Panels with a style that was about its colours keep those, too.
+    for (k, d) in &parts {
+        if let Some(d) = d.as_str().filter(|d| ["frost", "wire", "paper", "aura"].contains(d) || ["frost", "wire", "paper", "aura"].contains(&now.as_str())) {
+            let mut c = own.get(k).and_then(|c| c.as_table()).unwrap_or(&all).clone();
+            dress(&mut c, d);
+            own.insert(k.clone(), Table(c));
+        }
+    }
+    for (k, c) in own.iter_mut() {
+        if let (false, Table(c)) = (parts.contains_key(k), c) {
+            dress(c, &now);
+        }
+    }
+    let mut c = all;
+    dress(&mut c, &now);
+    // Colours that nobody kept would be hard to find again.
+    let text = |k: &str| c.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    if !text("back").is_empty() {
+        let mut mine = c.clone();
+        mine.insert("accent".into(), Text(look.get("accent").and_then(|a| a.as_str()).filter(|a| a.starts_with('#')).unwrap_or("").into()));
+        let mut one = toml::Table::new();
+        one.insert("name".into(), Text("My colours".into()));
+        one.insert("colors".into(), Table(mine));
+        let kept = look.entry("themes").or_insert(toml::Value::Array(vec![]));
+        if let Some(kept) = kept.as_array_mut().filter(|k| k.len() < THEMES_KEPT) {
+            let same = |t: &toml::Value| t.get("colors").is_some_and(|k| ["back", "fade", "text"].iter().all(|x| k.get(x).and_then(|v| v.as_str()).unwrap_or("") == text(x)));
+            if !kept.iter().any(same) {
+                kept.push(Table(one));
+            }
+        }
+    }
+    look.insert("colors".into(), Table(c));
+    look.insert("part_colors".into(), Table(own));
+    look.insert("design".into(), Text(old(&now).map_or("classic", |n| n.1).into()));
+    let parts = parts.into_iter().filter_map(|(k, d)| Some((k, Text(old(d.as_str()?)?.1.into())))).collect();
+    look.insert("parts".into(), Table(parts));
+    if let Some(Table(bar)) = t.get_mut("bar") {
+        // Who wanted the bar to grow with them keeps the large ones.
+        if bar.get("magnify_bar").and_then(|b| b.as_bool()) != Some(true) {
+            bar.insert("magnify_by".into(), Float(Bar::GENTLE as f64));
+        }
+    }
+    t
+}
 impl Config {
     /// One bad value must not throw away the whole file, so each section is read on its own.
     pub fn parse(text: &str) -> Config {
@@ -724,18 +817,19 @@ impl Config {
             }
             toml::Value::Table(good).try_into().unwrap_or_default()
         }
+        let t = &older(t);
         let mut c = Config {
-            general: section(&t, "general"),
-            look: section(&t, "look"),
-            bar: section(&t, "bar"),
-            home: section(&t, "home"),
-            weather: section(&t, "weather"),
-            search: section(&t, "search"),
-            alerts: section(&t, "alerts"),
-            games: section(&t, "games"),
-            feeds: section(&t, "feeds"),
-            ai: section(&t, "ai"),
-            tools: section(&t, "tools"),
+            general: section(t, "general"),
+            look: section(t, "look"),
+            bar: section(t, "bar"),
+            home: section(t, "home"),
+            weather: section(t, "weather"),
+            search: section(t, "search"),
+            alerts: section(t, "alerts"),
+            games: section(t, "games"),
+            feeds: section(t, "feeds"),
+            ai: section(t, "ai"),
+            tools: section(t, "tools"),
         };
         c.repair();
         c
@@ -757,8 +851,9 @@ impl Config {
             }
         }
         self.bar.settle();
+        self.general.step = self.general.step.clamp(1, 20);
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
-        self.bar.magnify_by = if self.bar.magnify_by.is_finite() { self.bar.magnify_by.clamp(0.1, Bar::MAGNIFY_MAX) } else { 0.45 };
+        self.bar.magnify_by = if self.bar.magnify_by.is_finite() { self.bar.magnify_by.clamp(0.1, Bar::MAGNIFY_MAX) } else { Bar::GENTLE };
         self.look.picture_strength = if self.look.picture_strength.is_finite() { self.look.picture_strength.clamp(0.05, 1.0) } else { 0.35 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
@@ -770,12 +865,28 @@ impl Config {
         self.look.part_colors.values_mut().for_each(Colors::repair);
         self.look.themes.truncate(THEMES_KEPT);
         self.look.themes.iter_mut().for_each(|t| t.colors.repair());
+        self.look.night.iter_mut().for_each(Colors::repair);
         self.tools.gap = if self.tools.gap.is_finite() { self.tools.gap.clamp(0.0, 40.0).round() } else { 10.0 };
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.weather.step = self.weather.step.clamp(1, 3);
         self.weather.days = self.weather.days.clamp(3, 7);
         self.weather.zoom = self.weather.zoom.min(crate::map::ZOOMS.len() - 1);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
+    }
+    /// Everything as it was at first, but for what somebody has put together: apps, folders, calendars, notes of the look.
+    pub fn usual(&self) -> Config {
+        let mut c = Config::default();
+        let (g, b) = (&self.general, &self.bar);
+        (c.general.name, c.general.language, c.general.welcomed) = (g.name.clone(), g.language.clone(), true);
+        (c.bar.pins, c.bar.start_pins, c.bar.icons, c.bar.hidden_apps, c.bar.tray_pins) = (b.pins.clone(), b.start_pins.clone(), b.icons.clone(), b.hidden_apps.clone(), b.tray_pins.clone());
+        if b.order.contains(&Island::Tray) {
+            c.bar.order.insert(0, Island::Tray);
+        }
+        (c.search.folders, c.search.hidden) = (self.search.folders.clone(), self.search.hidden.clone());
+        (c.weather, c.feeds, c.ai) = (self.weather.clone(), self.feeds.clone(), self.ai.clone());
+        (c.games.exes, c.alerts.muted, c.look.themes) = (self.games.exes.clone(), self.alerts.muted.clone(), self.look.themes.clone());
+        c.repair();
+        c
     }
     pub fn load(path: &Path) -> Config {
         let Some(t) = crate::store::read(path) else { return Config::default() };
@@ -840,9 +951,9 @@ mod tests {
         c.bar.floating_panels = true;
         assert!(!c.bar.order.contains(&Island::ShowDesktop));
         c.bar.order.push(Island::ShowDesktop);
-        c.look.give(Part::Home, Design::Dials);
+        c.look.give(Part::Home, Design::Gauges);
         c.look.give(Part::Bar, c.look.design);
-        assert_eq!((c.look.of(Part::Home), c.look.of(Part::Bar), c.look.parts.len()), (Design::Dials, Design::Ink, 1));
+        assert_eq!((c.look.of(Part::Home), c.look.of(Part::Bar), c.look.parts.len()), (Design::Gauges, Design::Classic, 1));
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }
 
@@ -911,5 +1022,26 @@ mod tests {
         let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
         assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+    #[test]
+    fn older_looks_are_taken_over() {
+        let c = Config::parse("[look]\ndesign = \"frost\"\naccent = \"#afd033\"\n[look.parts]\nhome = \"wire\"\nbar = \"dials\"\n[bar]\nmagnify_by = 0.45\n");
+        assert_eq!((c.look.design, c.look.colors.clear, c.look.of(Part::Home), c.look.of(Part::Bar)), (Design::Classic, true, Design::List, Design::Gauges));
+        assert!(c.look.colors_of(Some(Part::Home)).outline() && !c.look.colors.outline() && !c.look.colors_of(Some(Part::Bar)).clear);
+        assert_eq!((c.look.accent.as_str(), c.bar.magnify_by, c.look.themes.len()), ("#afd033", Bar::GENTLE, 0));
+        // What somebody has put together is there as a theme.
+        let c = Config::parse("[look]\ndesign = \"steps\"\ntint = 0.3\naccent = \"#afd033\"\n[look.colors]\nback = \"#281638\"\nfade = \"#160c20\"\nround = 1.5\n[bar]\nmagnify_bar = true\nmagnify_by = 0.5\n");
+        assert_eq!((c.look.design, c.look.colors.back.as_str(), c.look.colors.round, c.look.colors.clear, c.bar.magnify_by), (Design::Equalizer, "#281638", 1.5, true, 0.5));
+        assert_eq!((c.look.themes.len(), c.look.theme(None)), (1, Some(0)));
+        let c = Config::parse("[look]\ndesign = \"paper\"\n");
+        assert_eq!((c.look.design, c.look.colors.back.as_str(), c.look.theme(None)), (Design::Classic, "#2b251d", Some(0)));
+        // Only once, and never for what is new.
+        let again = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert_eq!(c, again);
+        let mut c = Config::default();
+        (c.look.design, c.bar.magnify_by) = (Design::Mosaic, 0.8);
+        assert_eq!(c, Config::parse(&toml::to_string_pretty(&c).unwrap()));
+        c.look.design = Design::Classic;
+        assert_eq!(c, Config::parse(&toml::to_string_pretty(&c).unwrap()));
     }
 }

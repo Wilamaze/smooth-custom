@@ -74,6 +74,8 @@ pub enum Msg {
     /// The picture behind the panels, and where it is from; and the choice of a new one.
     Picture(String, Option<Pixels>),
     ChosenPicture(String),
+    /// From a file; `None` when there were none in it.
+    Settings(Option<Box<smooth_core::config::Config>>),
     ChosenIcon(String, String),
     /// Colour under the pointer while picking; `true` when it was clicked.
     Picked(Option<(Color, i32, i32, bool)>),
@@ -345,8 +347,19 @@ pub fn picture(link: &Link, path: &str) {
 pub fn choose_picture(link: &Link) {
     let link = link.clone();
     thread("picture", move || {
-        if let Some(p) = crate::pick::file() {
+        if let Some(p) = crate::pick::file(smooth_core::i18n::tr("Picture"), crate::pick::PICTURES) {
             link.send(Msg::ChosenPicture(p));
+        }
+    });
+}
+/// Settings that somebody has saved.
+pub fn choose_settings(link: &Link) {
+    let link = link.clone();
+    thread("settings", move || {
+        if let Some(p) = crate::pick::file("Settings of Smooth", "*.toml") {
+            // Anything else would only bring back the usual ones.
+            let new = std::fs::read_to_string(p).ok().filter(|t| t.contains("[look]") && t.contains("[bar]")).map(|t| Box::new(smooth_core::config::Config::parse(&t)));
+            link.send(Msg::Settings(new));
         }
     });
 }
@@ -577,7 +590,7 @@ pub fn wallpaper(link: &Link, main: (i32, i32), screens: Vec<(isize, i32, i32, i
 pub fn choose_icon(link: &Link, id: String) {
     let link = link.clone();
     thread("icon", move || {
-        if let Some(p) = crate::pick::file() {
+        if let Some(p) = crate::pick::file(smooth_core::i18n::tr("Picture"), crate::pick::PICTURES) {
             link.send(Msg::ChosenIcon(id, p));
         }
     });

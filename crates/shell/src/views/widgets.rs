@@ -2,6 +2,7 @@
 use super::bar::*;
 use crate::state::*;
 use crate::ui::*;
+use smooth_core::config::Design;
 use smooth_core::config::{Count, Island, Seat};
 use smooth_core::date::{Date, DAY};
 use smooth_core::i18n::{capital, plural, span, tr, weekday, weekday_short};
@@ -34,7 +35,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
-            Island::Call => (330.0, (PAD * 2.0 + 30.0 + 44.0 + 12.0 + 40.0 + devices(st).map(|d| 34.0 + d.len().min(4) as f32 * 42.0).iter().sum::<f32>() + if in_use(st).iter().any(|u| u.1) { OWN } else { 0.0 }).min(max)),
+            Island::Call => (330.0, call_height(st).min(max)),
             Island::Downloads => (340.0, PAD * 2.0 + 30.0 + st.downloads.len().clamp(1, 5) as f32 * 68.0 + 6.0 + 34.0),
             Island::Apps => {
                 let n = st.tasks_on(ctx.monitor).len().saturating_sub(ctx.apps).max(1);
@@ -187,20 +188,35 @@ pub fn draw(ui: &mut Ui, w: &What) {
     }
 }
 
-/// The microphones and the outputs one can choose from. With only one there is no choice.
+/// The microphones and the outputs one can choose from.
 fn devices(st: &State) -> [&[smooth_platform::audio::Device]; 2] {
     [&st.sound.mics, &st.sound.devices]
 }
-/// The microphone and the output of the call, and whether Discord has chosen another one itself than Windows would give it.
-fn in_use(st: &State) -> [(&String, bool); 2] {
+/// How long Discord may take to change over.
+const CHANGE: std::time::Duration = std::time::Duration::from_millis(3000);
+/// Which microphone (0) or output (1) the call has, empty when it is that of the PC, and whether Discord insists on it.
+fn chosen(st: &State, i: usize) -> (String, bool) {
     let s = &st.sound;
-    [(&s.call_in, &s.mic), (&s.call_out, &s.device)].map(|(used, usual)| match used.first() {
-        Some(own) if !used.contains(usual) => (own, true),
-        _ => (usual, false),
-    })
+    let (used, usual) = if i == 0 { (&s.call_in, &s.mic) } else { (&s.call_out, &s.device) };
+    let own = &s.call_own[i];
+    let asked = st.call.as_ref().and_then(|c| c.asked[i].as_ref());
+    if let Some((_, id)) = asked.filter(|a| a.0.elapsed() < CHANGE) {
+        return (id.clone(), false);
+    }
+    let want = if own.is_empty() { usual } else { own };
+    match used.first() {
+        // It takes something else than Windows gives it.
+        Some(other) if !used.contains(want) => (other.clone(), true),
+        _ => (own.clone(), false),
+    }
 }
 /// Room to say so.
-const OWN: f32 = 52.0;
+const OWN: f32 = 96.0;
+const DEVICES: usize = 6;
+fn call_height(st: &State) -> f32 {
+    let lists: f32 = devices(st).map(|d| 34.0 + (1 + d.len().min(DEVICES)) as f32 * 38.0).iter().sum();
+    PAD * 2.0 + 30.0 + 44.0 + 12.0 + 40.0 + lists + if (0..2).any(|i| chosen(st, i).1) { OWN } else { 0.0 }
+}
 fn call(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
     let Some(call) = &st.call else { return };
@@ -226,18 +242,24 @@ fn call(ui: &mut Ui, mut a: Rect) {
         Some(s) => ui.slider(r, if s.muted { 0.0 } else { s.volume }, Some(if s.muted { g::MUTE } else { g::VOLUME[2] }), "Volume of Discord", Slide::App(s.exe.clone())),
         None => ui.text("Its volume can be set once somebody speaks", r.inset(4.0, 0.0), 12.5, 400, c.faint),
     }
-    let now = in_use(st);
-    for (i, (all, name)) in devices(st).into_iter().zip(["Speak into", tr("Play through")]).enumerate() {
+    let mut insists = false;
+    for (i, (all, name)) in devices(st).into_iter().zip(["Microphone in Discord", "Sound of Discord"]).enumerate() {
+        let (now, own) = chosen(st, i);
+        insists |= own;
         a.cut_top(6.0);
         ui.text(name, a.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
-        for d in all.iter().take(4) {
-            let r = a.cut_top(42.0).inset(0.0, 1.0);
-            super::quick::choice(ui, r, &d.name, d.id == *now[i].0, if i == 0 { Act::Input(d.id.clone()) } else { Act::Output(d.id.clone()) });
+        let usual = if i == 0 { &st.sound.mic } else { &st.sound.device };
+        let same = all.iter().find(|d| d.id == *usual).map_or("Same as the PC".into(), |d| format!("Same as the PC: {}", d.name));
+        for (label, id) in std::iter::once((same.as_str(), "")).chain(all.iter().take(DEVICES).map(|d| (d.name.as_str(), d.id.as_str()))) {
+            let r = a.cut_top(38.0).inset(0.0, 1.0);
+            super::quick::choice(ui, r, label, id == now, Act::CallDevice(i == 0, id.into()));
         }
     }
-    if now.iter().any(|u| u.1) {
+    if insists {
         a.cut_top(8.0);
-        ui.para("Discord has its own devices chosen. Set them to Default in Discord under Voice & Video, then you can change them here", a.cut_top(OWN - 8.0).inset(4.0, 0.0), 12.0, c.dim);
+        let mut a = a.cut_top(OWN - 8.0).inset(4.0, 0.0);
+        ui.para("Discord is set to one fixed device. Choose Default there once, and it can be changed here from then on", a.cut_top(46.0), 12.0, c.dim);
+        ui.button(a.cut_top(34.0), None, "Open Discord's voice settings", Kind::Normal, Act::Url("discord://-/settings/voice".into()));
     }
 }
 
@@ -287,11 +309,28 @@ fn weather(ui: &mut Ui, mut a: Rect) {
     let Some(w) = &st.weather else { return };
     let town = st.cfg.weather.town.as_ref().map_or("", |t| t.name.as_str());
     let mut h = a.cut_top(64.0);
-    ui.p.text(sky_glyph(w.sky, w.day), h.cut_left(60.0), Ui::style(42.0, 400, c.text, smooth_compose::Align::Left));
-    h.cut_left(8.0);
-    ui.text(&degrees(st, w.temp), h.cut_left(84.0), 38.0, 600, c.text);
-    ui.right(town, rect(h.x, h.y + 10.0, h.w, 22.0), 15.0, 600, c.text);
-    ui.right(sky_name(w.sky), rect(h.x, h.y + 32.0, h.w, 18.0), 12.5, 400, c.dim);
+    // Full of colour, or a gauge between the coldest and the warmest of the day.
+    let mut ink = c;
+    if ui.d == Design::Poster {
+        ui.p.fill(h, ui.round(), c.accent);
+        (ink.text, ink.dim) = (c.on_accent, c.on_accent.alpha(0.75));
+        h = h.inset(14.0, 0.0);
+    }
+    if let (Design::Gauges, Some(d)) = (ui.d, w.days.first()) {
+        let b = h.cut_left(64.0);
+        let v = ((w.temp - d.1.min(d.2)) / (d.1 - d.2).abs().max(1.0)).clamp(0.03, 1.0);
+        ui.p.arc(b.cx(), b.cy() + 2.0, 28.0, 5.0, 0.625, 1.375, c.track);
+        ui.p.arc(b.cx(), b.cy() + 2.0, 28.0, 5.0, 0.625, 0.625 + 0.75 * v, c.accent);
+        ui.center(&degrees(st, w.temp), b, 20.0, 600, c.text);
+        h.cut_left(12.0);
+        ui.p.text(sky_glyph(w.sky, w.day), h.cut_left(50.0), Ui::style(32.0, 400, c.text, smooth_compose::Align::Left));
+    } else {
+        ui.p.text(sky_glyph(w.sky, w.day), h.cut_left(60.0), Ui::style(42.0, 400, ink.text, smooth_compose::Align::Left));
+        h.cut_left(8.0);
+        ui.text(&degrees(st, w.temp), h.cut_left(84.0), 38.0, if ui.d == Design::Poster { 700 } else { 600 }, ink.text);
+    }
+    ui.right(town, rect(h.x, h.y + 10.0, h.w, 22.0), 15.0, 600, ink.text);
+    ui.right(sky_name(w.sky), rect(h.x, h.y + 32.0, h.w, 18.0), 12.5, 400, ink.dim);
     a.cut_top(8.0);
     let row = a.cut_top(24.0).columns(3, 4.0);
     for (r, (l, v)) in

@@ -694,22 +694,15 @@ impl App {
                 }
             }
             Slide::Bright => self.tint_to((self.st.hsv.0, self.st.hsv.1, v)),
-            Slide::Cards | Slide::Edges | Slide::Round => {
-                let (at, v) = (self.st.part, v * smooth_core::config::Colors::MOST);
+            Slide::Cards | Slide::Round => {
+                let v = v * smooth_core::config::Colors::MOST;
                 // The middle is what the style does, and easy to find again.
                 let v = if (v - 1.0).abs() < 0.06 { 1.0 } else { v };
-                self.set(|c| {
-                    let m = c.look.colors_mut(at);
-                    *match s {
-                        Slide::Cards => &mut m.cards,
-                        Slide::Edges => &mut m.edges,
-                        _ => &mut m.round,
-                    } = v;
-                })
+                self.dress(|m, _| *if *s == Slide::Cards { &mut m.cards } else { &mut m.round } = v)
             }
             Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
-            Slide::Magnify => self.set(|c| (c.bar.magnify, c.bar.magnify_by) = (v > 0.04, (v * Bar::MAGNIFY_MAX).max(0.1))),
+            Slide::Magnify => self.set(|c| c.bar.magnify_by = 0.3 + 0.7 * v),
             Slide::Picture => self.set(|c| c.look.picture_strength = v.max(0.05)),
             Slide::Hour => {
                 let m = &mut self.st.map;
@@ -838,14 +831,16 @@ impl App {
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         let Some((slot, _)) = self.screens[n].hit(&self.st, x, y) else { return };
         let bar = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(Island::Pill | Island::Status)));
-        if bar {
+        if bar && self.st.cfg.general.wheel {
             // Fine wheels send many small steps.
             self.turned += delta;
-            let steps = self.turned / 60;
+            let pill = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(Island::Pill)));
+            let player = pill && self.st.cfg.tools.wheel && self.st.track.as_ref().is_some_and(|t| t.playing);
+            let of = if player { 2 } else { self.st.cfg.general.step };
+            let steps = self.turned * of / 120;
             if steps != 0 {
-                self.turned -= steps * 60;
-                let pill = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(Island::Pill)));
-                if pill && self.st.cfg.tools.wheel && self.st.track.as_ref().is_some_and(|t| t.playing) {
+                self.turned -= steps * 120 / of;
+                if player {
                     self.player_volume(steps);
                 } else {
                     self.volume(steps);
@@ -1351,8 +1346,8 @@ impl App {
                     self.act(if new { Act::NewWindow(id) } else { Act::App(id) }, at);
                 }
             }
-            Key::VolumeUp => self.volume(2),
-            Key::VolumeDown => self.volume(-2),
+            Key::VolumeUp => self.volume(self.st.cfg.general.step),
+            Key::VolumeDown => self.volume(-self.st.cfg.general.step),
             Key::Mute => {
                 let _ = self.to.audio.send(audio::Cmd::ToggleMute);
                 self.st.sound.muted ^= true;

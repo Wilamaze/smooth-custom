@@ -13,6 +13,11 @@ use smooth_core::{rect, Rect};
 const W: f32 = 456.0;
 const PAD: f32 = 18.0;
 const LIST: f32 = 186.0;
+/// So many of the things kept and of the notifications; the rest comes with a button.
+const SHOWN: usize = 4;
+/// Its buttons, and a list with nothing on it.
+const FOOT: f32 = 34.0;
+const NOTHING: f32 = 132.0;
 
 fn tabs(st: &State) -> Vec<Tab> {
     let h = &st.cfg.home;
@@ -43,33 +48,56 @@ fn agenda_height(st: &State) -> f32 {
 /// How high the music is, and whether everything on it is below the cover.
 fn music(st: &State, ctx: Ctx) -> (f32, bool) {
     if !st.big_music {
-        return (116.0, false);
+        return (small_music(st), false);
     }
     // All the rest stays; the cover takes what is left, as long as that is worth it.
-    let left = ctx.h - 24.0 - rest(st) - 10.0;
+    let left = ctx.h - 24.0 - rest(st, ctx) - 10.0;
     if left >= UNDER + 190.0 { (left.min(UNDER + 264.0).floor(), true) } else { (244.0, false) }
 }
 /// What there is under a large cover.
 const UNDER: f32 = 14.0 + 12.0 + 24.0 + 19.0 + 8.0 + 16.0 + 16.0 + 36.0 + 10.0 + 34.0 + 12.0;
 
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
-    let y = rest(st) + if st.cfg.home.media && st.track.is_some() { music(st, ctx).0 + 10.0 } else { 0.0 };
+    let y = rest(st, ctx) + if st.cfg.home.media && st.track.is_some() { music(st, ctx).0 + 10.0 } else { 0.0 };
     (W, y.min(ctx.h - 24.0))
 }
+fn small_music(st: &State) -> f32 {
+    if st.design(&What::Home) == Design::Compact { 74.0 } else { 116.0 }
+}
 /// The height of all but the music.
-fn rest(st: &State) -> f32 {
+fn rest(st: &State, ctx: Ctx) -> f32 {
+    without_list(st) + list(st, ctx).0
+}
+fn without_list(st: &State) -> f32 {
     let h = &st.cfg.home;
     let mut y = PAD + 50.0 + 12.0;
     if h.timer {
         y += 52.0 + 10.0;
     }
     if tab(st).is_some() {
-        y += 36.0 + 10.0 + if h.lists { LIST + 10.0 } else { 0.0 };
+        y += 36.0 + 10.0;
     }
     if h.calendar {
         y += 34.0 + 22.0 + weeks(st) as f32 * 40.0 + 8.0 + agenda_height(st) + 8.0 + 40.0 + PAD - 4.0;
     }
     y
+}
+/// How high the list is with the gap below it, and how many rows of it can be seen.
+fn list(st: &State, ctx: Ctx) -> (f32, usize) {
+    let Some(on) = tab(st).filter(|_| st.cfg.home.lists) else { return (0.0, 0) };
+    let n = rows(st, on);
+    if on == Tab::Todo {
+        return (LIST + 10.0, n);
+    }
+    if n == 0 {
+        return (NOTHING + 10.0, 0);
+    }
+    // On a low screen there are fewer, so that the day below them is still there.
+    let music = if st.cfg.home.media && st.track.is_some() { small_music(st) + 10.0 } else { 0.0 };
+    let room = ctx.h - 24.0 - without_list(st) - music - FOOT - 10.0;
+    let fit = ((room / row_height(on)).floor().max(2.0) as usize).min(SHOWN);
+    let n = n.min(fit);
+    (n as f32 * row_height(on) + FOOT + 10.0, n)
 }
 
 pub fn draw(ui: &mut Ui) {
@@ -127,7 +155,8 @@ pub fn draw(ui: &mut Ui) {
         a.cut_top(10.0);
     }
     if let Some(on) = tab(st).filter(|_| h.lists) {
-        let mut list = a.cut_top(LIST);
+        let (high, shown) = list(st, ui.ctx);
+        let mut list = a.cut_top(high - 10.0);
         a.cut_top(10.0);
         if on == Tab::Todo {
             ui.field(list.cut_bottom(36.0), Field::Todo, tr("Add a to-do"), Some(g::ADD), 13.0);
@@ -146,12 +175,35 @@ pub fn draw(ui: &mut Ui) {
                 Tab::Notes => ui.empty(list, g::BELL, tr("No notifications"), tr("Enjoy the quiet")),
             }
         } else {
-            let extra = if on == Tab::Todo { 0.0 } else { 34.0 };
-            ui.out.body = Some((list, rows as f32 * row_height(on) + extra));
+            let all = on == Tab::Notes && st.all_notes;
+            match on {
+                Tab::Todo => {}
+                Tab::Stash => {
+                    let label = if rows > shown { format!("Show all {rows}") } else { tr("Show everything").into() };
+                    foot(ui, list.cut_bottom(FOOT), Some((label, Act::Open(What::Clips))), Act::StashClear);
+                }
+                Tab::Notes => {
+                    let label = if all { "Show fewer".into() } else { format!("Show all {rows}") };
+                    foot(ui, list.cut_bottom(FOOT), (all || rows > shown).then_some((label, Act::AllNotes)), Act::NotesClear);
+                }
+            }
+            ui.out.body = Some((list, if on == Tab::Todo || all { rows } else { shown } as f32 * row_height(on)));
         }
     }
     if h.calendar {
         calendar(ui, a);
+    }
+}
+
+/// Below a list: the way to the rest of it, and an end to all of it.
+fn foot(ui: &mut Ui, r: Rect, more: Option<(String, Act)>, clear: Act) {
+    let r = rect(r.x, r.bottom() - 28.0, r.w, 28.0);
+    let mut cells = r.center(r.w.min(340.0), 28.0).columns(1 + more.is_some() as usize, 8.0).into_iter();
+    if let (Some((label, act)), Some(q)) = (more, cells.next()) {
+        ui.button(q, None, &label, Kind::Quiet, act);
+    }
+    if let Some(q) = cells.next() {
+        ui.button(q, None, tr("Clear everything"), Kind::Quiet, clear);
     }
 }
 
@@ -161,14 +213,38 @@ fn title(ui: &mut Ui, mut head: Rect) {
     let time = st.clock(minutes(st.now));
     let (hello, date) = (greeting(st), capital(&long_date(st.today())));
     match ui.d {
-        Design::Frost | Design::Paper => {
-            let w = ui.p.measure(&time, 30.0, 600) + 6.0;
-            ui.right(&time, head.cut_right(w), 30.0, 600, c.text);
-            head.cut_right(10.0);
-            ui.text(&hello, rect(head.x, head.y + 2.0, head.w, 26.0), 19.0, 600, c.text);
-            ui.text(&date, rect(head.x, head.y + 28.0, head.w, 18.0), 12.5, 400, c.dim);
+        Design::Bubble => {
+            let w = ui.p.measure(&time, 21.0, 700) + 34.0;
+            let b = head.cut_left(w).center(w, 46.0);
+            ui.p.fill(b, 23.0, c.accent);
+            ui.center(&time, b, 21.0, 700, c.on_accent);
+            head.cut_left(14.0);
+            ui.text(&hello, rect(head.x, head.y + 6.0, head.w, 20.0), 14.0, 600, c.text);
+            ui.text(&date, rect(head.x, head.y + 25.0, head.w, 18.0), 12.5, 400, c.dim);
         }
-        Design::Blocks => {
+        Design::List => {
+            let w = ui.p.measure(&time, 34.0, 300) + 6.0;
+            ui.right(&time, head.cut_right(w), 34.0, 300, c.text);
+            head.cut_right(10.0);
+            ui.text(&hello, rect(head.x, head.y + 3.0, head.w, 24.0), 17.0, 600, c.text);
+            ui.text(&date, rect(head.x, head.y + 27.0, head.w, 18.0), 12.5, 400, c.dim);
+        }
+        Design::Mosaic => {
+            let day = head.cut_left(50.0);
+            ui.p.fill(day, ui.round(), c.accent);
+            ui.center(&st.today().d.to_string(), day, 25.0, 300, c.on_accent);
+            head.cut_left(4.0);
+            ui.p.fill(head, ui.round(), c.track);
+            ui.right(&time, head.inset(12.0, 0.0), 27.0, 300, c.text);
+            ui.text(&hello, rect(head.x + 12.0, head.y + 6.0, head.w - 110.0, 20.0), 13.5, 600, c.text);
+            ui.text(&date, rect(head.x + 12.0, head.y + 25.0, head.w - 110.0, 18.0), 12.0, 400, c.dim);
+        }
+        Design::Compact => {
+            let w = ui.p.measure(&time, 19.0, 600) + 12.0;
+            ui.text(&time, head.cut_left(w), 19.0, 600, c.text);
+            ui.text(&date, head, 13.0, 400, c.dim);
+        }
+        Design::Poster => {
             let day = st.today().d.to_string();
             let b = head.cut_left(50.0);
             ui.p.fill(b, 15.0, c.accent);
@@ -177,7 +253,7 @@ fn title(ui: &mut Ui, mut head: Rect) {
             ui.text(&time, rect(head.x, head.y - 1.0, head.w, 32.0), 27.0, 700, c.text);
             ui.text(&date, rect(head.x, head.y + 31.0, head.w, 18.0), 12.5, 400, c.dim);
         }
-        Design::Dials => {
+        Design::Gauges => {
             // The day as a ring: how much of it is over.
             let b = head.cut_left(48.0);
             let over = minutes(st.now) as f32 / 1440.0;
@@ -215,21 +291,31 @@ fn media(ui: &mut Ui, r: Rect) {
     let Some(t) = &st.track else { return };
     let tint = music_color(st);
     let open = player_target(st, &t.app);
-    let full = ui.d == Design::Blocks;
+    let full = ui.d == Design::Poster;
     let c = if full { on_color(&c, tint) } else { c };
     let ink = if full { c.text } else { tint };
-    match ui.d {
-        Design::Frost | Design::Aura => ui.p.fill_gradient(r, 18.0, &[(0.0, tint.alpha(0.26)), (1.0, tint.alpha(0.07))], true),
-        Design::Blocks => ui.p.fill(r, 20.0, tint),
-        _ => ui.card(r),
+    under(ui, r, if ui.d == Design::Bubble { r.h / 2.0 } else { ui.round() }, tint, true);
+    if ui.d == Design::Compact {
+        return strip(ui, r, tint);
     }
-    let mut a = r.inset(12.0, 12.0);
-    let cover = a.cut_left(92.0);
+    let (mut a, cover) = match ui.d {
+        // The picture is a tile like all the others.
+        Design::Mosaic => (rect(r.x + r.h, r.y + 12.0, r.w - r.h - 12.0, r.h - 24.0), rect(r.x, r.y, r.h, r.h)),
+        Design::List => (rect(r.x + 92.0, r.y + 6.0, r.w - 92.0, r.h - 20.0), rect(r.x, r.y + 6.0, 92.0, 92.0)),
+        _ => {
+            let mut a = r.inset(12.0, 12.0);
+            let cover = a.cut_left(92.0);
+            // Out of the round end.
+            a.cut_right(if ui.d == Design::Bubble { 20.0 } else { 0.0 });
+            (a, cover)
+        }
+    };
     let q = match ui.d {
-        Design::Dials => 41.0,
+        Design::Gauges => 41.0,
+        Design::Bubble => 46.0,
         _ => (ui.round() - 4.0).max(0.0),
     };
-    let picture = if ui.d == Design::Dials { cover.inset(8.0, 8.0) } else { cover };
+    let picture = if ui.d == Design::Gauges { cover.inset(8.0, 8.0) } else { cover };
     match &st.cover {
         Some(k) => ui.p.image(&k.1, picture, q, 1.0),
         None => {
@@ -237,7 +323,7 @@ fn media(ui: &mut Ui, r: Rect) {
             ui.picture(&IconRef::App(t.app.clone()), picture.center(40.0, 40.0));
         }
     }
-    if ui.d == Design::Dials && t.duration > 0.0 {
+    if ui.d == Design::Gauges && t.duration > 0.0 {
         ui.p.ring(cover.cx(), cover.cy(), 43.0, 4.0, (st.song_time(t) / t.duration) as f32, tint, c.track);
     }
     if let Some(act) = &open {
@@ -267,7 +353,7 @@ fn media(ui: &mut Ui, r: Rect) {
         let line = rect(a.x, a.y + 3.0, a.w, 14.0);
         let bar = rect(line.x, line.cy() - 2.0, line.w, 4.0);
         let v = (now / t.duration) as f32;
-        if ui.d == Design::Steps {
+        if ui.d == Design::Equalizer {
             let n = (line.w / 6.0).floor();
             for i in 0..n as usize {
                 let on = (i as f32 + 0.5) / n < v;
@@ -278,7 +364,7 @@ fn media(ui: &mut Ui, r: Rect) {
             ui.p.fill(rect(bar.x, bar.y, (bar.w * v).max(4.0), 4.0), 2.0, ink);
         }
         if t.duration > 0.0 {
-            if ui.d != Design::Steps {
+            if ui.d != Design::Equalizer {
                 ui.p.circle(bar.x + bar.w * v, bar.cy(), 5.0, ink.mix(c.text, 0.3));
             }
             // Easier to hit than it is high.
@@ -296,6 +382,49 @@ fn media(ui: &mut Ui, r: Rect) {
     transport_keys(ui, keys, t.playing, t.can_prev.then_some(Cmd::Prev), Some(Cmd::Toggle), t.can_next.then_some(Cmd::Next));
     ui.c = old;
 }
+/// What the music lies on: a card, the colour of the cover, or a breath of it.
+fn under(ui: &Ui, r: Rect, q: f32, tint: Color, across: bool) {
+    if ui.d == Design::Poster {
+        ui.p.fill(r, q, tint);
+    } else if ui.st.colors(&What::Home).glow {
+        ui.p.fill_gradient(r, q, &[(0.0, tint.alpha(0.26)), (1.0, tint.alpha(0.07))], across);
+    } else if ui.d == Design::Mosaic {
+        ui.p.fill(r, q, ui.c.track);
+    } else {
+        ui.plate(r, q, ui.c.card);
+    }
+}
+/// The music in a single row.
+fn strip(ui: &mut Ui, r: Rect, tint: Color) {
+    use smooth_platform::media::Cmd;
+    let (st, c) = (ui.st, ui.c);
+    let Some(t) = &st.track else { return };
+    let mut a = r.inset(9.0, 9.0);
+    a.h -= 6.0;
+    let cover = a.cut_left(50.0);
+    match &st.cover {
+        Some(k) => ui.p.image(&k.1, cover, ui.small_round(24.0), 1.0),
+        None => ui.picture(&IconRef::App(t.app.clone()), cover.center(32.0, 32.0)),
+    }
+    if let Some(act) = player_target(st, &t.app) {
+        ui.spot(cover, tr("Open"), 9.0, act).detail = t.title.clone();
+    }
+    a.cut_left(12.0);
+    ui.icon_button(a.cut_right(28.0).center(28.0, 28.0), g::GROW, "Larger", Act::BigMusic);
+    let keys = a.cut_right(132.0);
+    let artist = if t.artist.is_empty() { tr("Unknown artist") } else { &t.artist };
+    ui.text(&t.title, rect(a.x, a.y + 5.0, a.w, 20.0), 13.5, 600, c.text);
+    ui.text(artist, rect(a.x, a.y + 24.0, a.w, 18.0), 12.0, 400, c.dim);
+    transport_keys(ui, keys, t.playing, t.can_prev.then_some(Cmd::Prev), Some(Cmd::Toggle), t.can_next.then_some(Cmd::Next));
+    if t.duration > 0.0 {
+        let v = (st.song_time(t) / t.duration) as f32;
+        let bar = rect(r.x + 12.0, r.bottom() - 7.0, r.w - 24.0, 3.0);
+        ui.p.fill(bar, 1.5, c.track);
+        ui.p.fill(rect(bar.x, bar.y, (bar.w * v).max(3.0), 3.0), 1.5, tint);
+        let s = ui.spot(rect(bar.x, bar.y - 6.0, bar.w, 13.0), tr("Position"), 0.0, Act::Slide(Slide::Seek));
+        (s.role, s.glow, s.value) = (Role::Slider, None, v);
+    }
+}
 /// Colours that can be read on a full one.
 fn on_color(c: &Palette, bg: Color) -> Palette {
     let dark = bg.contrast(Color::BLACK) >= bg.contrast(Color::WHITE);
@@ -309,25 +438,21 @@ fn large(ui: &mut Ui, r: Rect, below: bool) {
     let (st, tint) = (ui.st, music_color(ui.st));
     let Some(t) = &st.track else { return };
     let old = ui.c;
-    let full = ui.d == Design::Blocks;
+    let full = ui.d == Design::Poster;
     if full {
         ui.c = on_color(&ui.c, tint);
         (ui.c.accent, ui.c.on_accent) = (ui.c.text, tint);
     }
     let c = ui.c;
     let ink = if full { c.text } else { tint };
-    match ui.d {
-        Design::Frost | Design::Aura => ui.p.fill_gradient(r, 20.0, &[(0.0, tint.alpha(0.26)), (1.0, tint.alpha(0.07))], false),
-        Design::Blocks => ui.p.fill(r, 22.0, tint),
-        _ => ui.card(r),
-    }
+    under(ui, r, ui.round(), tint, false);
     let mut a = r.inset(14.0, 14.0);
     let v = if t.duration > 0.0 { (st.song_time(t) / t.duration) as f32 } else { 0.0 };
     let place = if below { a.cut_top(r.h - UNDER) } else { a.cut_left(r.h - 28.0) };
     let side = place.h.min(place.w);
-    let round = ui.d == Design::Dials;
+    let round = matches!(ui.d, Design::Gauges | Design::Bubble);
     let (pic, q) = if round { (place.center(side - 26.0, side - 26.0), (side - 26.0) / 2.0) } else { (place.center(side, side), ui.round()) };
-    if round {
+    if ui.d == Design::Gauges {
         ui.p.ring(place.cx(), place.cy(), side / 2.0 - 4.0, 6.0, v, ink, c.track);
     }
     match &st.cover {
@@ -363,7 +488,7 @@ fn large(ui: &mut Ui, r: Rect, below: bool) {
     let line = a.cut_top(16.0);
     let times = a.cut_top(16.0);
     if t.duration > 0.0 {
-        if ui.d == Design::Steps {
+        if ui.d == Design::Equalizer {
             let n = (line.w / 8.0).floor();
             for i in 0..n as usize {
                 let x = line.x + line.w * i as f32 / n;
@@ -387,12 +512,16 @@ fn large(ui: &mut Ui, r: Rect, below: bool) {
     }
     transport_keys(ui, a.cut_top(36.0), t.playing, t.can_prev.then_some(Cmd::Prev), Some(Cmd::Toggle), t.can_next.then_some(Cmd::Next));
     a.cut_top(10.0);
-    // Only this player, unless it plays where Windows cannot turn it alone.
-    let (v, name, slide) = match st.player_sound() {
-        Some(s) => (if s.muted { 0.0 } else { s.volume }, format!("Volume of {}", st.app_name(&s.exe)), Slide::App(s.exe.clone())),
-        None => (if st.sound.muted { 0.0 } else { st.sound.volume }, tr("Volume").to_string(), Slide::Volume),
-    };
-    ui.slider(a.cut_top(34.0), v, Some(super::bar::volume_glyph(st)), &name, slide);
+    // Only this player, never the whole PC. While it is not known yet, or plays where Windows cannot turn it, there is nothing to pull.
+    let r = a.cut_top(34.0);
+    match st.player_sound() {
+        Some(s) => {
+            let (name, _) = st.sound_name(&s.exe);
+            let glyph = if s.muted || s.volume <= 0.0 { g::MUTE } else { g::VOLUME[((s.volume * 3.0).ceil() as usize).clamp(1, 3)] };
+            ui.slider(r, if s.muted { 0.0 } else { s.volume }, Some(glyph), &format!("Volume of {name}"), Slide::App(s.exe.clone()));
+        }
+        None => ui.center("Volume is in the player", r, 12.0, 400, ui.c.faint),
+    }
     ui.c = old;
 }
 
@@ -463,7 +592,7 @@ fn row_height(t: Tab) -> f32 {
     match t {
         Tab::Stash => 46.0,
         Tab::Todo => 36.0,
-        Tab::Notes => 62.0,
+        Tab::Notes => 52.0,
     }
 }
 pub fn ago(st: &State, utc: i64) -> String {
@@ -483,7 +612,7 @@ pub fn body(ui: &mut Ui) {
     let h = row_height(t);
     match t {
         Tab::Stash => {
-            for i in &st.stash.items {
+            for i in st.stash.items.iter().take(list(st, ui.ctx).1) {
                 let mut r = a.cut_top(h);
                 let hit = rect(r.x, r.y + 1.0, r.w, h - 2.0);
                 let title = super::clips::title(i);
@@ -507,9 +636,6 @@ pub fn body(ui: &mut Ui) {
                     ui.text(&sub, rect(r.x, r.y + 24.0, r.w, 16.0), 11.5, 400, c.dim);
                 }
             }
-            let [more, clear] = a.center(a.w.min(340.0), 28.0).columns(2, 8.0)[..] else { return };
-            ui.button(more, None, tr("Show everything"), Kind::Quiet, Act::Open(What::Clips));
-            ui.button(clear, None, tr("Clear everything"), Kind::Quiet, Act::StashClear);
         }
         Tab::Todo => {
             for (i, t) in st.todos.iter().enumerate() {
@@ -531,7 +657,7 @@ pub fn body(ui: &mut Ui) {
             }
         }
         Tab::Notes => {
-            for n in &st.notes {
+            for n in st.notes.iter().take(if st.all_notes { usize::MAX } else { list(st, ui.ctx).1 }) {
                 let mut r = a.cut_top(h);
                 let hit = rect(r.x, r.y + 1.0, r.w, h - 2.0);
                 ui.spot(hit, &format!("{}: {}. {}", n.app, n.title, n.body), 12.0, Act::NoteOpen(n.id));
@@ -542,9 +668,8 @@ pub fn body(ui: &mut Ui) {
                 ui.right(&ago(st, n.at), rect(r.right() - 60.0, r.y + 8.0, 56.0, 16.0), 11.5, 400, c.faint);
                 ui.text(&n.title, rect(r.x, r.y + 6.0, r.w - 64.0, 20.0), 13.0, 600, c.text);
                 let body = if n.body.is_empty() { n.app.clone() } else { n.body.replace('\n', " ") };
-                ui.p.text(&body, rect(r.x, r.y + 25.0, r.w, 32.0), smooth_compose::TextStyle { size: 12.0, weight: 400, align: Align::Left, color: c.dim, wrap: true });
+                ui.p.text(&body, rect(r.x, r.y + 25.0, r.w, 18.0), smooth_compose::TextStyle { size: 12.0, weight: 400, align: Align::Left, color: c.dim, wrap: false });
             }
-            ui.button(a.center(170.0, 28.0), None, tr("Clear everything"), Kind::Quiet, Act::NotesClear);
         }
     }
 }
@@ -577,10 +702,11 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
             let d = first.add((week * 7 + i) as i64);
             let on = d == st.day;
             let q = r.center(36.0, 36.0);
+            let round = ui.small_round(q.h).min(if ui.d == Design::Bubble { 18.0 } else { 12.0 });
             if on {
-                ui.p.fill(q, 12.0, c.accent);
+                ui.p.fill(q, round, c.accent);
             } else if d == today {
-                ui.p.stroke(q, 12.0, 1.5, c.accent);
+                ui.p.stroke(q, round, 1.5, c.accent);
             }
             let col = if on {
                 c.on_accent
@@ -604,7 +730,7 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
     }
     for (i, (start, end, title, place, own)) in list.iter().take(4).enumerate() {
         let mut r = a.cut_top(40.0).inset(0.0, 2.0);
-        ui.p.fill(r, 11.0, c.card);
+        ui.plate(r, ui.round() * 0.7, c.card);
         let all_day = end - start >= 86400 || minutes(*start) == 0 && (own.is_some() || end > start && minutes(*end) == 0);
         let past = if all_day { st.day < today } else { *end.max(start) < st.now };
         ui.p.fill(rect(r.x + 7.0, r.y + 8.0, 3.0, r.h - 16.0), 1.5, if past { c.faint } else { c.accent });
@@ -626,4 +752,31 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
     a.cut_top(8.0);
     let hint = if st.day == today { tr("Add to today: lunch 13:00") } else { tr("Add to this day: lunch 13:00") };
     ui.field(a.cut_top(40.0), Field::Agenda, hint, Some(g::ADD), 13.0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn four_at_most_and_the_day_stays_on_the_screen() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        st.tab = Tab::Notes;
+        let note = |i| smooth_platform::notify::Note { id: i, app: String::new(), aumid: String::new(), title: String::new(), body: String::new(), at: 0, face: None, link: None };
+        for d in Design::ALL {
+            st.cfg.look.everywhere(*d);
+            for h in [1440.0, 1080.0, 864.0, 768.0] {
+                let ctx = Ctx { apps: 0, monitor: 0, w: 1920.0, h };
+                for n in [0, 1, 3, 4, 5, 40] {
+                    st.notes = (0..n).map(note).collect();
+                    let (_, shown) = list(&st, ctx);
+                    assert!(shown <= 4 && shown <= n as usize && shown >= (n as usize).min(2), "{n} {shown}");
+                    assert!(rest(&st, ctx) <= h - 24.0 || shown <= 2, "{h} {n}: {}", rest(&st, ctx));
+                }
+                if h >= 1080.0 {
+                    assert_eq!(list(&st, ctx).1, 4);
+                }
+            }
+        }
+    }
 }

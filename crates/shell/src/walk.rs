@@ -173,7 +173,7 @@ fn walks_through_everything() {
     w.a.set(|c| c.bar.floating_panels = false);
 
     w.at("a call and downloads");
-    w.a.st.call = Some(Call { exe: "discord.exe".into(), since: Instant::now(), quiet: false, voice: Some(Default::default()), deaf: false, muted: false });
+    w.a.st.call = Some(Call { exe: "discord.exe".into(), since: Instant::now(), quiet: false, voice: Some(Default::default()), deaf: false, muted: false, asked: [None, None] });
     w.a.st.downloads = vec![Download { name: "a.zip".into(), have: 5_000_000, total: Some(9_000_000), speed: 1e6, done: false, place: String::new() }];
     w.a.dirty |= topic::ALL;
     w.wait(500);
@@ -224,11 +224,81 @@ fn walks_through_everything() {
         }
     }
     w.wait(200);
-    w.a.set(|c| {
+    let clean = |c: &mut smooth_core::config::Config| {
         c.look.like_the_rest(None);
         c.look.colors = Colors::default();
         c.look.accent.clear();
-    });
+    };
+    w.a.set(clean);
+    w.a.act(Act::Part(None), w.a.keyboard());
+
+    w.at("themes");
+    for i in 0..6 {
+        w.a.act(Act::Preset(i), w.a.keyboard());
+        w.wait(120);
+        same!(w, w.a.st.cfg.look.preset(None, w.a.st.dark), Some(i));
+        same!(w, w.a.st.dark, i != 1 && w.a.st.cfg.look.theme != smooth_core::config::Theme::Light);
+    }
+    w.a.act(Act::MixNew, w.a.keyboard());
+    w.wait(200);
+    same!(w, (w.a.st.mix, w.a.st.cfg.look.themes.len()), (Some(Mix::Theme(0)), 1));
+    w.a.tint_to((200.0, 0.7, 0.4));
+    let blue = w.a.st.cfg.look.colors.back.clone();
+    same!(w, w.a.st.cfg.look.themes[0].colors.back, blue, "the theme did not change along");
+    w.a.act(Act::Accent("#facc15"), w.a.keyboard());
+    same!(w, w.a.st.cfg.look.themes[0].colors.accent, "#facc15");
+    w.wait(200);
+    w.a.act(Act::Preset(0), w.a.keyboard());
+    w.wait(100);
+    w.a.act(Act::Theme(0), w.a.keyboard());
+    w.wait(100);
+    same!(w, w.a.st.cfg.look.colors.back, blue);
+    for f in [(|c| c.clear ^= true) as fn(&mut Colors), |c| c.glow ^= true, |c| c.edges = 2.0] {
+        w.a.act(Act::Dress(f), w.a.keyboard());
+        w.wait(120);
+    }
+    same!(w, w.a.st.cfg.look.theme(None), Some(0), "a switch took the theme off");
+    w.a.act(Act::ThemeDelete(0), w.a.keyboard());
+    w.a.act(Act::Finer, w.a.keyboard());
+    w.a.act(Act::Mix(Some(Mix::Accent)), w.a.keyboard());
+    w.wait(200);
+    w.a.act(Act::Mix(None), w.a.keyboard());
+    w.a.act(Act::Finer, w.a.keyboard());
+    w.a.set(clean);
+    w.close();
+
+    w.at("the mixer grows");
+    w.a.open(What::Quick(Quick::Main), None, None);
+    w.wait(300);
+    let slot = w.a.front().unwrap().1;
+    let was = w.rect(slot).h;
+    w.a.st.sound.sessions = (0..6).map(|i| smooth_platform::audio::Session { exe: format!("C:\\x\\{i}.exe"), volume: 0.5, muted: false, playing: false }).collect();
+    w.a.st.mixer = true;
+    w.a.dirty |= topic::ALL;
+    w.wait(40);
+    ok!(w, w.rect(slot).h > was + 100.0, "it did not grow");
+    w.fits(slot);
+    w.a.st.mixer = false;
+    w.close();
+
+    w.at("lists of four");
+    w.a.st.notes = (0..9).map(|i| smooth_platform::notify::Note { id: i, app: "App".into(), aumid: String::new(), title: format!("Title {i}"), body: "Words".into(), at: 0, face: None, link: None }).collect();
+    w.a.st.tab = Tab::Notes;
+    w.a.open(What::Home, None, None);
+    w.wait(40);
+    let slot = w.a.front().unwrap().1;
+    let seen = |w: &Walk| {
+        let s = w.a.screens[0].surface(slot).unwrap();
+        s.page.order().into_iter().filter(|p| s.page.spot(*p).is_some_and(|s| matches!(s.act, Act::NoteOpen(_)))).count()
+    };
+    if w.a.st.notes.len() == 9 {
+        ok!(w, (2..=4).contains(&seen(&w)), "{} of nine", seen(&w));
+        w.a.act(Act::AllNotes, w.a.keyboard());
+        w.wait(40);
+        ok!(w, seen(&w) == 9 || w.a.st.notes.len() != 9, "{} of all nine", seen(&w));
+        w.a.act(Act::AllNotes, w.a.keyboard());
+    }
+    w.fits(slot);
     w.close();
 
     w.at("magnified icons");

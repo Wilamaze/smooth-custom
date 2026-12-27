@@ -1321,6 +1321,8 @@ impl App {
                 }
             }
             Msg::ChosenPicture(p) => self.set(move |c| c.look.picture = p),
+            Msg::Settings(Some(c)) => self.adopt(*c),
+            Msg::Settings(None) => self.say("There are no settings of Smooth in that file", ""),
         }
     }
 
@@ -1351,7 +1353,7 @@ impl App {
             },
             reduced: !sys.animations,
         };
-        let pal = cfg.look.colors.on(cfg.look.design, dark, accent, cfg.look.tint);
+        let pal = cfg.look.colors.on(dark, accent, cfg.look.tint);
         (self.st.pal, self.st.dark, self.st.accent_now) = (pal, dark, accent);
     }
     /// Without transparency in Windows there is nothing to blur.
@@ -1937,6 +1939,7 @@ impl App {
             }
             What::Settings(_) => {
                 self.st.pick_for = None;
+                self.st.sure = false;
                 let c = &self.st.cfg;
                 for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::CallKeys, &c.bar.call_keys), (Field::Github, &c.feeds.github)] {
                     self.st.drafts.insert(f, TextBox::new(t));

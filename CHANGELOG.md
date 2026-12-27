@@ -3,6 +3,30 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 2.3.0
+
+### New
+
+- Eight styles that really differ: Classic, Bubble, Equalizer, Gauges, Poster, List, Mosaic and Compact. A style is only about shapes and layout now and goes with any colour.
+- Six colours to begin with: Ink, Cloud (light), Dusk, Tide, Ember and Fern. Next to them you add your own. The colour wheel opens only while you make or change one.
+- The accent is chosen in one place, with a wheel for any other colour.
+- See-through, outlines and a glow are switches that go with every style. Corners, cards, font and motion are under Fine-tuning.
+- General has more: the date on the bar, how much a volume step changes, the wheel over the bar, keeping the PC awake, and saving, loading or resetting your settings.
+
+### Better
+
+- Your look is kept: shapes go by their new names, and colours of your own are there as “My colours”.
+- The volume mixer shows every app at once, in the order Windows has, without scrolling.
+- The home panel shows the last four things of your stash and your notifications, with Show all and Clear everything always below them.
+- Icons grow a little under the pointer and stay inside the bar. Settings → Bar has the large ones and none at all.
+- In a wide window the settings keep to a width that is easy to read.
+
+### Fixed
+
+- The volume in the music panel changes only the music. Apple Music plays through a helper called AMPLibraryAgent, which Smooth did not know; it goes by Apple Music now.
+- A microphone or speakers chosen for a Discord call are for Discord alone, not for the whole PC. This needs Default as the device in Discord; if it has another one, the panel says so and leads to that setting.
+- The Dark tile in quick settings goes to light and back to the colours you had.
+
 ## 2.2.0
 
 ### New

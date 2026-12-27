@@ -81,7 +81,7 @@ fn calc(ui: &mut Ui, mut a: Rect) {
     for row in [["C", "(", ")", "÷"], ["7", "8", "9", "×"], ["4", "5", "6", "−"], ["1", "2", "3", "+"], ["0", ".", "%", "="]] {
         for (r, k) in a.cut_top(KEY).columns(4, 7.0).into_iter().zip(row) {
             let op = "÷×−+".contains(k);
-            let q = if ui.d == Design::Dials { KEY / 2.0 } else { ui.round().min(16.0) };
+            let q = if matches!(ui.d, Design::Gauges | Design::Bubble) { KEY / 2.0 } else { ui.round().min(16.0) };
             let (bg, ink) = match k {
                 "=" => (c.accent, c.on_accent),
                 _ if op => (c.track, c.accent),

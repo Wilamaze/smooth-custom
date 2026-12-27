@@ -80,6 +80,8 @@ pub enum Menu {
     Power,
     /// The languages to choose from.
     Language,
+    /// The panels that can look different.
+    Part,
     Stash(u64),
     /// A program that may have nothing but its icon in the notification area.
     Tray(Option<u32>, String),
@@ -129,6 +131,8 @@ pub enum Field {
     CallKeys,
     /// A colour as numbers.
     Hex,
+    /// What a theme of one's own is called.
+    Theme,
     Filter,
     /// The search in what was copied.
     Clips,
@@ -157,7 +161,6 @@ pub enum Slide {
     /// How bright the colour is that the wheel is for.
     Bright,
     Cards,
-    Edges,
     Round,
     IconSize,
     /// How large icons get under the pointer.
@@ -309,7 +312,10 @@ pub enum Act {
     /// Everything one hears from it, on or off.
     CallSound,
     /// Another microphone.
-    Input(String),
+    /// All the notifications in the home panel, or only the last ones.
+    AllNotes,
+    /// Give the call a microphone (`true`) or an output of its own. Empty: that of the PC.
+    CallDevice(bool, String),
     /// The websites of a space; `None` goes back to all spaces.
     Sites(Option<usize>),
     SiteDelete(usize),
@@ -329,6 +335,21 @@ pub enum Act {
     /// The colour wheel, and what it is for; back to the colour of the style; one from the screen.
     Wheel,
     Ink(Ink),
+    /// Colours to begin with, one's own, and what they are made with.
+    Preset(usize),
+    Theme(usize),
+    ThemeDelete(usize),
+    Mix(Option<Mix>),
+    MixNew,
+    Accent(&'static str),
+    /// Change something about the look that goes with the colours.
+    Dress(fn(&mut Colors)),
+    Finer,
+    /// The settings as a file, from one, and as they were at first.
+    Export,
+    Import,
+    Usual,
+    Awake,
     InkClear,
     InkPick,
     Quit,
@@ -388,6 +409,13 @@ pub enum To {
 
 /// What a colour can be chosen for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mix {
+    /// Only the accent.
+    Accent,
+    /// A theme that somebody has made, by its number.
+    Theme(usize),
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ink {
     Back,
     Fade,
@@ -407,6 +435,8 @@ pub struct Call {
     /// We have muted what comes from Discord, or the microphone. Both are undone when the call is over.
     pub deaf: bool,
     pub muted: bool,
+    /// The microphone and the output somebody has just chosen for it. Empty: that of the PC.
+    pub asked: [Option<(Instant, String)>; 2],
 }
 
 /// The weather map.
@@ -516,6 +546,14 @@ pub struct State {
     pub sought: Option<(Instant, f64, String)>,
     /// The colour that the wheel is for, as hue, how strong and how bright, and the picture of the wheel.
     pub ink: Ink,
+    /// What the colour wheel is open for.
+    pub mix: Option<Mix>,
+    /// The settings show the finer points of the look, too.
+    pub finer: bool,
+    pub all_notes: bool,
+    /// Asked once whether everything should be as it was at first.
+    pub sure: bool,
+    pub awake: bool,
     pub hsv: (f32, f32, f32),
     pub wheel: std::cell::OnceCell<Rc<Bitmap>>,
     /// A colour is being taken from the screen for this.
@@ -692,16 +730,16 @@ impl State {
     }
     /// The colours of a panel.
     pub fn paint(&self, w: &What) -> Palette {
-        self.palette(self.design(w), self.colors(w))
+        self.palette(self.colors(w))
     }
-    pub fn palette(&self, d: Design, c: &Colors) -> Palette {
-        c.on(d, self.dark, self.accent_now, self.cfg.look.tint)
+    pub fn palette(&self, c: &Colors) -> Palette {
+        c.on(self.dark, self.accent_now, self.cfg.look.tint)
     }
     /// A colour of what is being looked at in the settings, and whether somebody has chosen it.
     pub fn ink_color(&self, i: Ink) -> (Color, bool) {
         let (look, at) = (&self.cfg.look, self.part);
         let c = look.colors_of(at);
-        let p = self.palette(at.map_or(look.design, |p| look.of(p)), c);
+        let p = self.palette(c);
         let (own, or) = match i {
             Ink::Back => (&c.back, p.tint.0.alpha(1.0)),
             Ink::Fade => (&c.fade, p.tint.1.alpha(1.0)),
@@ -719,12 +757,17 @@ impl State {
         let accent = smooth_core::color::rgb(0x7aa2f7);
         let now = os::util::local_now();
         State {
-            pal: cfg.look.colors.on(cfg.look.design, true, accent, cfg.look.tint),
+            pal: cfg.look.colors.on(true, accent, cfg.look.tint),
             dark: true,
             accent_now: accent,
             seeking: None,
             sought: None,
             ink: Ink::Back,
+            mix: None,
+            finer: false,
+            all_notes: false,
+            sure: false,
+            awake: false,
             hsv: (0.0, 0.0, 0.0),
             wheel: Default::default(),
             pick_for: None,
@@ -944,7 +987,28 @@ impl State {
         let t = self.track.as_ref()?;
         let all: Vec<&str> = self.sound.sessions.iter().map(|s| s.exe.as_str()).collect();
         let found = smooth_core::tasks::sounds_from(&t.app, &all).into_iter().map(|i| &self.sound.sessions[i]);
-        found.max_by_key(|s| s.playing)
+        // Without a name to go by it is the only one that plays, if there is only one.
+        let only = || {
+            let mut on = self.sound.sessions.iter().filter(|s| t.playing && s.playing && !s.exe.is_empty() && !smooth_core::tasks::discord(&s.exe));
+            on.next().filter(|_| on.next().is_none())
+        };
+        found.max_by_key(|s| s.playing).or_else(only)
+    }
+    /// What a program that makes a sound is called, and where its icon is. Helpers go by the app they belong to.
+    pub fn sound_name(&self, exe: &str) -> (String, String) {
+        if exe.is_empty() {
+            return (smooth_core::i18n::tr("System sounds").into(), String::new());
+        }
+        let apps: Vec<(&str, &str)> = self.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
+        let app = apps.iter().position(|a| smooth_core::tasks::packaged(a.0, exe)).or_else(|| smooth_core::tasks::match_app("", exe, &apps));
+        if exe.to_lowercase().ends_with("\\smooth.exe") {
+            return (smooth_core::APP.into(), exe.into());
+        }
+        let helper = exe.to_lowercase().ends_with("\\amplibraryagent.exe").then(|| "Apple Music".to_string());
+        match app {
+            Some(i) => (self.apps[i].name.clone(), self.apps[i].id.clone()),
+            None => (helper.unwrap_or_else(|| self.app_name(exe)), exe.into()),
+        }
     }
     pub fn pill(&self) -> Pill {
         let now = Instant::now();

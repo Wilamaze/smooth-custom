@@ -154,12 +154,9 @@ pub fn sounds_of(id: &str, name: &str, exes: &[&str], playing: &[&str]) -> Vec<u
     if !near.is_empty() {
         return near;
     }
-    if let Some((package, _)) = low(id).split_once('!').and_then(|(family, _)| family.rsplit_once('_')) {
-        let part = format!("\\windowsapps\\{package}_");
-        let own = found(&|p| p.contains(&part));
-        if !own.is_empty() {
-            return own;
-        }
+    let own = if id.contains('!') { found(&|p| packaged(id, p)) } else { vec![] };
+    if !own.is_empty() {
+        return own;
     }
     let plain = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
     let name = plain(name);
@@ -174,9 +171,20 @@ pub fn discord(exe: &str) -> bool {
 }
 /// The programs behind what the media controls call `source`.
 pub fn sounds_from(source: &str, playing: &[&str]) -> Vec<usize> {
-    let source = source.to_lowercase();
     let stem = |p: &str| p.to_lowercase().rsplit(['\\', '/']).next().unwrap_or("").trim_end_matches(".exe").to_string();
-    playing.iter().enumerate().filter(|p| stem(p.1).len() > 2 && source.contains(&stem(p.1))).map(|p| p.0).collect()
+    let low = source.to_lowercase();
+    let same: Vec<usize> = playing.iter().enumerate().filter(|p| stem(p.1).len() > 2 && low.contains(&stem(p.1))).map(|p| p.0).collect();
+    if !same.is_empty() {
+        return same;
+    }
+    // Some leave the playing to a helper: Apple Music has its AMPLibraryAgent.
+    playing.iter().enumerate().filter(|p| packaged(source, p.1)).map(|p| p.0).collect()
+}
+/// Whether a program was installed with the app from the shop that has this id, `Maker.App_hash!Name`.
+pub fn packaged(id: &str, exe: &str) -> bool {
+    let id = id.to_lowercase();
+    let Some((package, _)) = id.split('!').next().and_then(|family| family.rsplit_once('_')) else { return false };
+    !package.is_empty() && exe.to_lowercase().replace('/', "\\").contains(&format!("\\windowsapps\\{package}_"))
 }
 
 /// The pins, with those that cannot be started exchanged for the app they stand for. That is a helper pinned
@@ -243,6 +251,10 @@ mod tests {
         assert_eq!(sounds_from("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify", &all), [3]);
         assert_eq!(sounds_from("Discord.exe", &all), [0]);
         assert!(sounds_from("Chrome", &all).is_empty());
+        // The helper of Apple Music, not that of Apple TV.
+        let apple = [r"C:\Program Files\WindowsApps\AppleInc.AppleTVWin_1.5_x64__nzyj5cx40ttqa\AMPLibraryAgent.exe", r"C:\Program Files\WindowsApps\AppleInc.AppleMusicWin_1.7_x64__nzyj5cx40ttqa\AMPLibraryAgent.exe"];
+        assert_eq!(sounds_from("AppleInc.AppleMusicWin_nzyj5cx40ttqa!App", &apple), [1]);
+        assert!(!packaged("AppleInc", apple[1]) && !packaged("", apple[1]) && !packaged("_x!App", apple[1]));
     }
     #[test]
     fn steam_shortcuts_can_have_different_titles() {
