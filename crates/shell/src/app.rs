@@ -482,7 +482,7 @@ impl App {
     }
 
     /// Repaint what changed and find out when something happens next.
-    fn settle(&mut self) -> Option<Instant> {
+    pub fn settle(&mut self) -> Option<Instant> {
         if let Some((n, x)) = self.lens_at.take() {
             if let Some(s) = self.screens.get(n) {
                 s.lens_to(x);

@@ -409,3 +409,47 @@ fn walks_through_everything() {
         panic!("{} things: {bad}", w.bad.len());
     }
 }
+
+/// How long the things take that somebody does all the time. It only tells; nothing depends on it.
+#[test]
+#[ignore]
+fn tells_how_fast_it_is() {
+    let mut w = Walk::new();
+    let sys = |n: &str| format!("C:\\Windows\\System32\\{n}.exe");
+    w.a.set(|c| c.bar.pins = Some(["notepad", "mspaint", "cmd", "taskmgr", "charmap", "mmc", "regedt32", "msinfo32"].map(sys).to_vec()));
+    w.a.set(|c| (c.bar.magnify, c.bar.labels, c.bar.previews) = (true, false, false));
+    w.a.after(Tick::Windows, 0);
+    w.wait(2500);
+    let r = w.rect(APPS);
+    let mut out = format!("{} apps; ", w.a.st.tasks.len());
+    let mut all = vec![];
+    for turn in 0..6 {
+        let n = (r.w / 3.0) as i32;
+        for i in 0..n {
+            let i = if turn % 2 == 0 { i } else { n - 1 - i };
+            let t = Instant::now();
+            w.move_to((r.x + 2.0 + i as f32 * 3.0, r.cy()));
+            w.a.settle();
+            all.push(t.elapsed().as_secs_f64() * 1000.0);
+            std::thread::sleep(Duration::from_millis(4));
+        }
+        w.move_to((300.0, 300.0));
+        w.wait(200);
+    }
+    all.sort_by(f64::total_cmp);
+    let sum: f64 = all.iter().sum();
+    out += &format!("moving over them: {:.2} ms each, 90% {:.2}, worst {:.2}; ", sum / all.len() as f64, all[all.len() * 9 / 10], all[all.len() - 1]);
+    for (name, what) in [("Start", What::Start), ("Home", What::Home), ("Quick", What::Quick(Quick::Main)), ("Look", What::Settings(Page::Look)), ("Bar", What::Settings(Page::Bar)), ("Switcher", What::Switcher)] {
+        let mut v = vec![];
+        for _ in 0..4 {
+            let t = Instant::now();
+            w.a.open(what.clone(), None, None);
+            w.a.settle();
+            v.push(t.elapsed().as_secs_f64() * 1000.0);
+            w.wait(500);
+            w.close();
+        }
+        out += &format!("{name} {:.1}/{:.1} ms; ", v[0], v[1..].iter().sum::<f64>() / 3.0);
+    }
+    println!("::notice::{out}");
+}

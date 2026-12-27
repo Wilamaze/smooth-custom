@@ -1,0 +1,21 @@
+name: measure
+on:
+  push:
+    branches: [measure]
+permissions: {}
+jobs:
+  measure:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup update stable --no-self-update && rustup default stable
+      - env:
+          SMOOTH_TEST: 1
+        run: cargo test --release --locked -p smooth-shell -- --ignored --nocapture tells_how_fast 2>&1 | tee m.txt || { grep -E -A3 "panicked|^error" m.txt | head -12 | tr '\r\n' '  ' | sed 's/^/::error::/'; exit 1; }
