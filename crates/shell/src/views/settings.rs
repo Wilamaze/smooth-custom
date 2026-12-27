@@ -440,6 +440,9 @@ fn rows(l: &mut List, p: Page) {
                 let word = if !cfg.bar.magnify { tr("Off").to_string() } else { smooth_core::i18n::percent((100.0 + cfg.bar.magnify_by * 100.0).round()) };
                 l.ui.right(&word, rect(q.right() - 58.0, q.y, 58.0, q.h), 12.5, 400, color);
             }
+            if cfg.bar.magnify {
+                l.toggle("Grow the bar with the icons", "The bar gets higher under the pointer, with a highlight behind the icon", cfg.bar.magnify_bar, |c| c.bar.magnify_bar ^= true);
+            }
             l.toggle(tr("Show names while pointing"), "", cfg.bar.labels, |c| c.bar.labels ^= true);
             for id in &cfg.bar.hidden_apps {
                 let k = id.clone();

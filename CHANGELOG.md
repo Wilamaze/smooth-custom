@@ -3,6 +3,10 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 2.1.1
+
+- Settings → Bar has a switch to grow the bar with the icons, so they stay on it while you point at them. It is off unless you turn it on.
+
 ## 2.1.0
 
 ### New

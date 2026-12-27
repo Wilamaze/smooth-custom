@@ -282,6 +282,8 @@ pub struct Bar {
     pub magnify: bool,
     /// How much larger the icon under the pointer gets, 0.1–1.
     pub magnify_by: f32,
+    /// The bar grows with them, instead of the icons coming out of it.
+    pub magnify_bar: bool,
     pub middle_click_closes: bool,
     pub labels: bool,
     pub disk: DiskShows,
@@ -562,6 +564,7 @@ impl Default for Bar {
             icon_size: 26.0,
             magnify: true,
             magnify_by: 0.45,
+            magnify_bar: false,
             middle_click_closes: false,
             labels: true,
             disk: DiskShows::Free,

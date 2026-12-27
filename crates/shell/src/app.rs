@@ -510,6 +510,11 @@ impl App {
                 let _ = s.refresh(&self.st, self.motion, &self.shown, topic::ALL);
             }
         }
+        if let Some((win, slot @ Slot::Bar(Island::Apps), Some(place))) = self.hover {
+            if let Some(n) = self.index(win) {
+                let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.regain(cx, place));
+            }
+        }
         let wanted: Vec<String> = self.st.wanted.borrow_mut().drain().collect();
         self.take_off();
         if std::mem::take(&mut self.reveal) {
@@ -2353,7 +2358,7 @@ impl App {
         if (was.bar.order != now.bar.order || was.bar.disk != now.bar.disk) && now.bar.order.contains(&Island::Disk) {
             self.later(Tick::Stats, 0);
         }
-        if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify || was.bar.magnify_by != now.bar.magnify_by || was.bar.icon_size != now.bar.icon_size {
+        if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify || was.bar.magnify_by != now.bar.magnify_by || was.bar.magnify_bar != now.bar.magnify_bar || was.bar.icon_size != now.bar.icon_size {
             self.after(Tick::Restyle, 0);
         }
         self.dirty = topic::ALL;

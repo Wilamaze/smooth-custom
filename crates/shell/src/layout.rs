@@ -69,6 +69,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         let h = match grown {
             Some((i, s)) if i == p.kind => s.1,
             _ if p.kind == Island::Pill => bar::pill_height(st),
+            _ if p.kind == Island::Apps => bar::apps_height(st, ctx.monitor),
             _ => bar::H,
         };
         // Panels grow away from the edge.
@@ -163,6 +164,20 @@ mod tests {
             // Two neighbours do not touch, even with the pointer between them.
             assert!(st.cfg.bar.slot() >= size + st.cfg.bar.swell() * 0.5, "{by} {size}");
             assert!(bar::rise(&st) < st.cfg.bar.swell());
+            // For those who want it, the bar grows instead, on this screen and away from the edge.
+            st.cfg.bar.magnify_bar = true;
+            for edge in [Edge::Bottom, Edge::Top] {
+                st.cfg.bar.edge = edge;
+                let apps = |st: &State, ctx: &mut Ctx| islands(st, &sh, ctx, None).iter().find(|i| i.0 == Island::Apps).unwrap().1;
+                let grown = apps(&st, &mut ctx);
+                let over = st.over.replace((ctx.monitor + 1, None));
+                let rest = apps(&st, &mut ctx);
+                st.over = over;
+                assert_eq!((grown.x, grown.w, grown.h, rest.h), (rest.x, rest.w, bar::H + st.cfg.bar.swell(), bar::H));
+                assert!(if edge == Edge::Bottom { grown.bottom() == rest.bottom() } else { grown.y == rest.y });
+                assert_eq!(bar::rise(&st), 0.0);
+            }
+            st.cfg.bar.magnify_bar = false;
             st.cfg.bar.magnify = false;
             assert_eq!(bar::rise(&st), 0.0);
         }
