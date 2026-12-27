@@ -56,7 +56,7 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
 
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
     let h = if i == Island::Pill { pill_height(st) } else { H };
-    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h };
+    let mut f = Flow { ui: None, sh, c: st.palette(st.cfg.look.of(smooth_core::config::Part::Bar)), x: 0.0, h };
     island(&mut f, st, ctx, i);
     (f.x.ceil(), h)
 }
@@ -119,6 +119,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
                         To::Sender => Act::NoteOpen(t.note.id),
                         To::Thread(id) => Act::Agent(id.clone()),
                         To::Update => Act::Open(What::Update),
+                        To::Spaces => Act::SpaceOpen(usize::MAX),
                     },
                 )
             }

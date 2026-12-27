@@ -117,7 +117,12 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             v.push(app_hit(st, &a.id, s + known));
         }
     }
-    let commands: [(&'static str, char, Act); 13] = [
+    let commands: [(&'static str, char, Act); 18] = [
+        ("Look", g::BRUSH, Act::Open(What::Quick(Quick::Look))),
+        ("Notes", g::EDIT, Act::Open(What::Notes)),
+        ("Calculator", g::CALC, Act::Open(What::Calc)),
+        ("Spaces", g::WINDOW, Act::Open(What::Spaces)),
+        ("Tile windows", g::APPS, Act::Tile),
         ("Settings", g::SETTINGS, Act::Open(What::Settings(Page::General))),
         ("Lock", g::LOCK, Act::Session(Session::Lock)),
         ("Sleep", g::MOON, Act::Session(Session::Sleep)),

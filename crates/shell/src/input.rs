@@ -183,7 +183,7 @@ impl App {
             }
             Grab::Slide(s, r, thick) => {
                 let (s, r, thick) = (s.clone(), *r, *thick);
-                self.slide(&s, r, thick, x);
+                self.slide(&s, r, thick, x, y);
             }
             Grab::Text(f, slot) => {
                 let (f, slot) = (*f, *slot);
@@ -446,7 +446,7 @@ impl App {
         self.grab = match (&spot.act, button) {
             (Act::Slide(s), Button::Left) => {
                 let thick = spot.r.h > 26.0;
-                self.slide(s, r, thick, x);
+                self.slide(s, r, thick, x, y);
                 Grab::Slide(s.clone(), r, thick)
             }
             (Act::Field(f), Button::Left) => {
@@ -585,8 +585,18 @@ impl App {
         }
     }
 
-    fn slide(&mut self, s: &Slide, r: Rect, thick: bool, x: f32) {
-        let v = if thick { (x - r.x - r.h / 2.0) / (r.w - r.h) } else { (x - r.x) / r.w };
+    fn slide(&mut self, s: &Slide, r: Rect, thick: bool, x: f32, y: f32) {
+        let v = if r.h > 1.6 * r.w {
+            (r.bottom() - 9.0 - y) / (r.h - 18.0)
+        } else if thick && r.w < 1.2 * r.h {
+            // Around the middle, from the lower left.
+            let turn = (x - r.cx()).atan2(r.cy() - y).to_degrees();
+            (turn + 135.0) / 270.0
+        } else if thick && r.h <= 60.0 {
+            (x - r.x - r.h / 2.0) / (r.w - r.h)
+        } else {
+            (x - r.x) / r.w
+        };
         self.slide_to(s, v.clamp(0.0, 1.0));
     }
     pub fn slide_to(&mut self, s: &Slide, v: f32) {
@@ -621,6 +631,7 @@ impl App {
             }
             Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
+            Slide::Picture => self.set(|c| c.look.picture_strength = v.max(0.05)),
             Slide::Hour => {
                 let m = &mut self.st.map;
                 if let Some(last) = m.forecast().map(|f| f.last()) {
@@ -740,6 +751,21 @@ impl App {
             }
             return;
         }
+        if self.st.cfg.tools.wheel && matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(Island::Apps))) {
+            let over = self.screens[n].hit(&self.st, x, y).and_then(|(s, p)| self.screens[n].spot(s, p?)).and_then(|(s, r)| match &s.act {
+                Act::App(id) => Some((id.clone(), r)),
+                _ => None,
+            });
+            if let Some((id, r)) = over {
+                self.turned += delta;
+                let steps = self.turned / 60;
+                self.turned -= steps * 60;
+                if steps != 0 {
+                    self.app_volume(&id, steps, self.screens[n].m.id, r);
+                }
+                return;
+            }
+        }
         if self.screens[n].surface(slot).is_some_and(|s| s.what == What::Map) {
             self.turned += delta;
             let steps = self.turned / 120;
@@ -783,6 +809,9 @@ impl App {
             What::Start => Some(Field::Search),
             What::Clips => Some(Field::Clips),
             What::Settings(_) => Some(Field::Settings),
+            What::Calc => Some(Field::Calc),
+            What::Notes if self.st.note.is_none() => Some(Field::NoteFind),
+            What::Spaces => Some(Field::Space),
             _ => None,
         }
     }
@@ -915,6 +944,8 @@ impl App {
             Field::Town => self.later(Tick::Towns, 350),
             Field::Filter => self.filter_switcher(),
             Field::Clips => self.first_clip(),
+            Field::Line => self.note_typed(),
+            Field::NoteFind => self.dirty |= topic::LISTS,
             _ => {}
         }
     }
@@ -944,6 +975,7 @@ impl App {
                     }
                     // Out of the folder first.
                     _ if self.panel() == Some(&What::Start) && self.st.folder.is_some() => self.open_folder(None),
+                    _ if self.panel() == Some(&What::Notes) && self.st.note.is_some() => self.note_show(None),
                     Some(Field::WifiPassword) => {
                         self.set_field(None);
                         self.forget_password();
@@ -954,6 +986,7 @@ impl App {
                 return;
             }
             _ if self.clips_key(k, ctrl) => return,
+            _ if !menu && self.note_key(k, ctrl, shift) => return,
             VK_TAB => return self.step(if shift { -1 } else { 1 }),
             VK_UP | VK_DOWN if menu => return self.step(if k == VK_UP { -1 } else { 1 }),
             VK_UP | VK_DOWN if searching && self.focus.is_none() => {
@@ -1226,6 +1259,7 @@ impl App {
                 }
                 self.choose(if back { -1 } else { 1 });
             }
+            Key::Tool(k) => self.tool_key(k),
             Key::Native(k, shift) => self.native(VIRTUAL_KEY(k), shift),
             Key::SwitchKey(k) => self.switch_key(VIRTUAL_KEY(k)),
             Key::SwitchDone => {

@@ -403,6 +403,53 @@ impl App {
                 self.set_field(None);
                 self.set(|c| c.weather.town = Some(t));
             }
+            Act::Part(p) => {
+                self.st.part = p;
+                self.dirty |= topic::VIEW;
+            }
+            Act::Picture => jobs::choose_picture(&self.link),
+            Act::Tiles => {
+                self.st.tiles ^= true;
+                self.dirty |= topic::VIEW;
+            }
+            Act::Calc(k) => self.calc_key(k),
+            Act::CalcUse(i) => {
+                if let Some((_, is)) = self.st.tape.get(i).cloned() {
+                    self.set_field(Some(Field::Calc));
+                    self.st.drafts.entry(Field::Calc).or_default().insert(&is);
+                    self.dirty |= topic::EDIT;
+                }
+            }
+            Act::NoteNew => self.note_new(),
+            Act::NoteShow(id) => self.note_show(id),
+            Act::NoteLine(i) => self.note_line(i, usize::MAX),
+            Act::NoteTick(i) => self.note_tick(i),
+            Act::NoteKind(k) => self.note_kind(k),
+            Act::NoteDelete => self.note_delete(),
+            Act::NoteShift => self.note_shift(),
+            Act::NotesFolder => {
+                let dir = crate::tools::notes_dir();
+                let _ = std::fs::create_dir_all(&dir);
+                util::open(&dir.to_string_lossy());
+            }
+            Act::Book(b) => {
+                self.st.book = b;
+                self.dirty |= topic::LISTS;
+            }
+            Act::SpaceOpen(i) => self.space_open(i),
+            Act::SpaceDelete(i) => {
+                if i < self.st.spaces.len() {
+                    self.st.spaces.remove(i);
+                    self.spaces_changed();
+                }
+            }
+            Act::SpaceQuiet(i) => {
+                if let Some(s) = self.st.spaces.get_mut(i) {
+                    s.quiet ^= true;
+                    self.spaces_changed();
+                }
+            }
+            Act::Tile => self.tile(),
             Act::MapZoom(by) => self.zoom_map(by),
             Act::MapPlay => {
                 let m = &mut self.st.map;
@@ -619,7 +666,18 @@ impl App {
             a.dirty |= topic::EDIT;
         };
         match f {
-            Field::Search | Field::Filter | Field::Clips | Field::Settings => {}
+            Field::Search | Field::Filter | Field::Clips | Field::Settings | Field::NoteFind | Field::Line => {}
+            Field::Calc => self.calc_done(),
+            Field::Space => self.space_save(),
+            Field::Book => {
+                let name = smooth_core::notes::book_name(&text);
+                if !name.is_empty() {
+                    clear(self);
+                    self.set_field(None);
+                    self.st.book = Some(name);
+                    self.dirty |= topic::LISTS;
+                }
+            }
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();
                 // On another day's page a day has to be named only to mean a different one.

@@ -56,7 +56,7 @@ pub fn grows_from(st: &State, w: &What) -> Option<Island> {
 /// The island that normally expands, even when the panel is set to float.
 pub fn panel_owner(w: &What) -> Option<Island> {
     match w {
-        What::Home | What::Start | What::Code | What::Clips | What::Shot | What::Update => Some(Island::Pill),
+        What::Home | What::Start | What::Code | What::Clips | What::Shot | What::Update | What::Calc | What::Notes | What::Spaces | What::Music => Some(Island::Pill),
         What::Quick(_) => Some(Island::Status),
         _ => None,
     }
@@ -568,7 +568,9 @@ impl Overlay {
         let list = self.wanted_pictures();
         let now = Instant::now();
         let there = self.pop.as_ref().map_or(Duration::ZERO, |s| s.glass.left(now));
-        let delay = if self.sheet.is_some() { motion.content_out() / 2 } else { motion.popover().max(there) };
+        // While going from window to window the pictures are what one looks at.
+        let going = self.sheet.as_ref().is_some_and(|s| s.what == What::Switcher) && self.thumbs.any(&list);
+        let delay = if going { Duration::ZERO } else if self.sheet.is_some() { motion.content_out() / 2 } else { motion.popover().max(there) };
         match plan_thumbs(&list, self.thumbs.shows(&list), self.thumbs_at, &self.thumbs_for, now, delay) {
             ThumbPlan::Clear => {
                 self.thumbs.clear();

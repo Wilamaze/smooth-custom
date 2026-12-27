@@ -35,7 +35,12 @@ pub enum Key {
     Mute,
     /// A shortcut that belongs to Windows, but Windows did not get to see it. With Shift?
     Native(u16, bool),
+    /// Win+Alt with a letter or a number.
+    Tool(char),
 }
+/// The letters for that.
+pub const TOOLS: &str = "NCLTS0123456789";
+pub static TOOL_KEYS: AtomicBool = AtomicBool::new(false);
 
 /// Handle standalone Win while leaving Win combinations to Windows.
 pub static WIN_ONLY: AtomicBool = AtomicBool::new(false);
@@ -114,6 +119,7 @@ struct On {
     volume: bool,
     clips: bool,
     notes: bool,
+    tools: bool,
     switching: bool,
     /// Windows refuses the keys we would slip in. Some games see to that, even while they are minimised. Then the only
     /// way to keep its Start menu closed is not to tell it about Win at all.
@@ -288,6 +294,10 @@ impl Machine {
                     return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(k) };
                 }
             }
+            if self.alt && !ctrl && !self.shift && on.tools && vk < 128 && TOOLS.contains(vk as u8 as char) {
+                (self.kept, self.alt_kept) = (true, true);
+                return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(Key::Tool(vk as u8 as char)) };
+            }
             if down {
                 self.used = true;
             }
@@ -351,6 +361,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     alt_tab: ALT_TAB.load(Relaxed),
                     volume: VOLUME.load(Relaxed),
                     clips: CLIPS.load(Relaxed),
+                    tools: TOOL_KEYS.load(Relaxed),
                     notes: NOTES.load(Relaxed),
                     switching: SWITCHING.load(Relaxed),
                     // Tried out before it matters: once Windows has seen Win it is too late.
@@ -436,7 +447,7 @@ pub fn stop() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const ALL: On = On { win_only: false, win: true, alt_tab: true, volume: true, clips: true, notes: true, switching: false, deaf: false };
+    const ALL: On = On { win_only: false, win: true, alt_tab: true, volume: true, clips: true, notes: true, tools: true, switching: false, deaf: false };
     fn run(m: &mut Machine, on: &On, keys: &[(u16, bool)]) -> Vec<Verdict> {
         keys.iter().map(|k| m.step(k.0, k.1, on, 0, false)).collect()
     }
@@ -459,7 +470,7 @@ mod tests {
     }
     #[test]
     fn game_mode_keeps_win_combinations_native() {
-        let on = On { win_only: true, win: false, alt_tab: false, volume: false, clips: false, notes: false, switching: false, deaf: false };
+        let on = On { win_only: true, win: false, alt_tab: false, volume: false, clips: false, notes: false, tools: false, switching: false, deaf: false };
         for win in [LWIN, VK_RWIN.0] {
             let press = [(win, true), (win, false)];
             assert_eq!(run(&mut Machine::default(), &on, &press)[1], Verdict { swallow: false, mask: true, key: Some(Key::Win) });
@@ -508,7 +519,7 @@ mod tests {
     #[test]
     fn game_switcher_works_with_or_without_start() {
         for win_only in [false, true] {
-            let on = On { win_only, win: false, alt_tab: true, volume: false, clips: false, notes: false, switching: false, deaf: false };
+            let on = On { win_only, win: false, alt_tab: true, volume: false, clips: false, notes: false, tools: false, switching: false, deaf: false };
             let mut m = Machine::default();
             let start = run(&mut m, &on, &[(ALT, true), (TAB, true)]);
             assert_eq!(start[1], Verdict { swallow: true, mask: false, key: Some(Key::Switch(false)) });
@@ -732,8 +743,23 @@ mod tests {
         assert!(v.iter().all(|v| *v == Verdict::default()));
     }
     #[test]
+    fn win_and_alt_belong_to_the_tools() {
+        const N: u16 = 0x4E;
+        const X: u16 = 0x58;
+        for keys in [&[(LWIN, true), (ALT, true), (N, true), (N, true), (N, false), (ALT, false), (LWIN, false)][..], &[(ALT, true), (LWIN, true), (N, true), (N, true), (N, false), (LWIN, false), (ALT, false)][..]] {
+            let v = run(&mut Machine::default(), &ALL, keys);
+            assert_eq!(v[2], Verdict { swallow: true, mask: true, key: Some(Key::Tool('N')) });
+            assert_eq!(v[3].key, None, "once, however long it is held");
+            assert!(v[4].swallow && v.iter().skip(3).all(|v| v.key.is_none()), "Start stays closed");
+        }
+        // Others stay with Windows and the programs, and all of them when this is switched off.
+        assert_eq!(run(&mut Machine::default(), &ALL, &[(LWIN, true), (ALT, true), (X, true)])[2], Verdict::default());
+        assert_eq!(run(&mut Machine::default(), &On { tools: false, ..ALL }, &[(LWIN, true), (ALT, true), (N, true)])[2], Verdict::default());
+        assert_eq!(run(&mut Machine::default(), &ALL, &[(ALT, true), (N, true)])[1], Verdict::default());
+    }
+    #[test]
     fn everything_off_changes_nothing() {
-        let off = On { win: false, alt_tab: false, volume: false, clips: false, notes: false, ..ALL };
+        let off = On { win: false, alt_tab: false, volume: false, clips: false, notes: false, tools: false, ..ALL };
         let v = run(&mut Machine::default(), &off, &[(LWIN, true), (0x31, true), (0x56, true), (LWIN, false), (ALT, true), (TAB, true), (ALT, false), (VK_VOLUME_UP.0, true)]);
         assert!(v.iter().all(|v| *v == Verdict::default()));
     }

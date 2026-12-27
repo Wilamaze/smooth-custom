@@ -10,7 +10,7 @@ use crate::views::topic;
 use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
-use smooth_core::color::{Color, Palette};
+use smooth_core::color::Color;
 use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, Theme};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
@@ -72,6 +72,15 @@ pub enum Tick {
     Map,
     /// The time on it goes on.
     Play,
+    /// Notes to be written to the disk.
+    Notes,
+    /// Windows of a space are on their way.
+    Due,
+    /// Write down what is open, and offer what was.
+    Remember,
+    Ask,
+    /// Nobody turns the wheel over an app any more.
+    Unheard,
     Calendars,
     Github,
     Limits,
@@ -229,6 +238,12 @@ pub struct App {
     pub taking: Option<crate::clips::Taking>,
     /// Bring what is selected into view after the next painting.
     pub reveal: bool,
+    pub due: Vec<crate::tools::Due>,
+    /// Do not disturb was switched on by a space.
+    pub space_quiet: bool,
+    pub remembered: Vec<smooth_core::spaces::Seat>,
+    /// When windows were put side by side, and which.
+    pub tiled: (Option<Instant>, Vec<isize>),
     apps_at: Option<Instant>,
     /// How long to wait before each further look at them, the next one last.
     apps_again: Vec<u64>,
@@ -330,6 +345,10 @@ impl App {
             sketch: None,
             taking: None,
             reveal: false,
+            due: vec![],
+            space_quiet: false,
+            remembered: vec![],
+            tiled: (None, vec![]),
             apps_at: None,
             apps_again: vec![],
             memory: store::load(&crate::update::memory_file()),
@@ -358,6 +377,7 @@ impl App {
         for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
             a.at(t, now);
         }
+        a.tools_start();
         a.arrived();
         if !a.st.cfg.general.welcomed && !run.hands_off {
             a.open(What::Welcome(0), None, None);
@@ -514,7 +534,7 @@ impl App {
             self.cancel(Tick::Stats);
         }
         // The second hand: a running timer, or a song that is being looked at.
-        let home = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home);
+        let home = self.shown.panel.as_ref().is_some_and(|p| matches!(p.what, What::Home | What::Music));
         let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
         let running = self.st.timer.as_ref().filter(|t| t.paused.is_none()).map(|t| t.left());
         if let Some(left) = running {
@@ -560,7 +580,7 @@ impl App {
                 if self.st.timer.as_ref().is_some_and(|t| t.paused.is_none() && t.left().is_zero()) {
                     self.timer_done();
                 }
-                self.dirty |= topic::TIMER | if self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home) { topic::MEDIA } else { 0 };
+                self.dirty |= topic::TIMER | if self.shown.panel.as_ref().is_some_and(|p| matches!(p.what, What::Home | What::Music)) { topic::MEDIA } else { 0 };
             }
             Tick::Stats => {
                 let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
@@ -668,6 +688,11 @@ impl App {
                     jobs::map(&self.link, v);
                 }
             }
+            Tick::Notes => self.save_note(),
+            Tick::Due => self.space_due(),
+            Tick::Remember => self.remember(),
+            Tick::Ask => self.ask_back(),
+            Tick::Unheard => self.unheard(),
             Tick::Play => {
                 let open = self.panel() == Some(&What::Map);
                 let m = &mut self.st.map;
@@ -1200,6 +1225,16 @@ impl App {
                 c.bar.icons.insert(id.clone(), path.clone());
             }),
             Msg::Picked(p) => self.picked(p),
+            Msg::Picture(path, p) => {
+                if path == self.st.cfg.look.picture {
+                    if p.is_none() {
+                        self.say("The picture could not be opened", &path);
+                    }
+                    self.st.picture = p.map(|p| Bitmap::new(p.w, p.h, p.bgra));
+                    self.dirty |= topic::ALL;
+                }
+            }
+            Msg::ChosenPicture(p) => self.set(move |c| c.look.picture = p),
         }
     }
 
@@ -1230,7 +1265,7 @@ impl App {
             },
             reduced: !sys.animations,
         };
-        self.st.pal = Palette::new(dark, accent, cfg.look.tint);
+        self.st.pal = cfg.look.design.palette(dark, accent, cfg.look.tint);
     }
     /// Without transparency in Windows there is nothing to blur.
     fn solid(&self) -> bool {
@@ -1352,7 +1387,9 @@ impl App {
         let clips = g.clips_key && self.st.cfg.feeds.clipboard;
         keys::CLIPS.store(on && clips, Relaxed);
         keys::NOTES.store(on && self.st.cfg.home.notifications, Relaxed);
-        if win_only || alt_tab || on && (g.win_key || g.media_keys || clips) {
+        let tools = self.st.cfg.tools.keys;
+        keys::TOOL_KEYS.store(on && tools, Relaxed);
+        if win_only || alt_tab || on && (tools || g.win_key || g.media_keys || clips) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
@@ -2205,6 +2242,12 @@ impl App {
         if !now.alerts.shots || !now.feeds.clipboard {
             self.drop_shot();
         }
+        if was.look.picture != now.look.picture {
+            self.picture_changed();
+        }
+        if was.tools.keys != now.tools.keys {
+            self.take_over();
+        }
         if was.weather.town != now.weather.town {
             self.st.weather = None;
             self.st.map = Map::default();
@@ -2247,6 +2290,9 @@ impl App {
     }
 
     pub fn save(&mut self) {
+        if self.waiting(Tick::Notes) {
+            self.save_note();
+        }
         let u = std::mem::take(&mut self.unsaved);
         let st = &self.st;
         let mut ok = true;

@@ -314,6 +314,58 @@ pub fn move_to(h: isize, l: &Landing) -> bool {
         true
     }
 }
+/// The part of a screen that is not taken by a bar.
+pub fn work_area(monitor: isize) -> Option<Rect> {
+    let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    unsafe { GetMonitorInfoW(HMONITOR(monitor as _), &mut i).as_bool() }.then(|| from(i.rcWork))
+}
+/// What reaches beyond what can be seen of a window: left, top, right, bottom.
+fn edges(w: HWND) -> [f32; 4] {
+    let (mut r, mut q) = (RECT::default(), RECT::default());
+    unsafe {
+        if GetWindowRect(w, &mut r).is_err() || DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &mut q as *mut _ as _, size_of::<RECT>() as u32).is_err() {
+            return [0.0; 4];
+        }
+    }
+    [q.left - r.left, q.top - r.top, r.right - q.right, r.bottom - q.bottom].map(|e| e.clamp(0, 40) as f32)
+}
+/// What can be seen of a window, the free part of its screen, and whether it is maximised.
+pub fn place_of(h: isize) -> Option<(Rect, Rect, bool)> {
+    unsafe {
+        let w = hwnd(h);
+        let work = work_area(id_of(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST)))?;
+        let full = IsZoomed(w).as_bool();
+        if full {
+            let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+            GetWindowPlacement(w, &mut p).ok()?;
+            return Some((from(p.rcNormalPosition), work, true));
+        }
+        let mut r = RECT::default();
+        GetWindowRect(w, &mut r).ok()?;
+        let (r, [a, b, c, d]) = (from(r), edges(w));
+        Some((rect(r.x + a, r.y + b, r.w - a - c, r.h - b - d), work, false))
+    }
+}
+/// Put a window there, so that this is what can be seen of it. Waits for its program.
+pub fn put(h: isize, to: Rect, full: bool) {
+    unsafe {
+        let w = hwnd(h);
+        if IsIconic(w).as_bool() || IsZoomed(w).as_bool() {
+            let _ = ShowWindow(w, SW_SHOWNOACTIVATE);
+            if IsZoomed(w).as_bool() {
+                let _ = ShowWindow(w, SW_RESTORE);
+            }
+        }
+        // On a screen with another scale its size and its edges change, so it is told twice.
+        for _ in 0..2 {
+            let [a, b, c, d] = edges(w);
+            let _ = SetWindowPos(w, None, (to.x - a) as i32, (to.y - b) as i32, (to.w + a + c) as i32, (to.h + b + d) as i32, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        if full {
+            let _ = ShowWindowAsync(w, SW_MAXIMIZE);
+        }
+    }
+}
 fn id_of(m: HMONITOR) -> isize {
     m.0 as isize
 }

@@ -3,6 +3,29 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 2.0.0
+
+A new look for everything, and new tools on the bar.
+
+### New
+
+- Eight designs: Ink, Frost, Steps, Dials, Blocks, Wire, Paper and Aura. Use one for every panel, or give each panel its own. Everybody starts with Ink; the glass from before is Frost.
+- The Look page shows the real panels while you choose. You find it among the second set of tiles in quick settings, or with Win+Alt+L.
+- A picture of your own can lie behind the panels.
+- Notes with notebooks, checklists and a search. They are plain text files on your PC. Win+Alt+N.
+- A calculator that keeps the last results. Win+Alt+C.
+- Spaces: save the windows that are open under a name, and open them all again in their places. Win+Alt+S, or Win+Alt+1 to 9.
+- Smooth remembers which windows were open and offers them after a restart. Win+Alt+0. Nothing opens by itself.
+- Win+Alt+T puts the windows of a screen side by side. Press it again for another layout.
+- Alt+Tab as a strip, a carousel, a list or only icons, under Settings → Shortcuts.
+- Turn the wheel over an app on the bar to change the volume of only that app.
+- What is playing, at full size: the arrows next to the title in the home panel.
+
+### Better
+
+- Quick settings has a second set of tiles. The dots below them lead to it.
+- The numbers of the volume and the brightness are on the sliders.
+
 ## 1.4.0
 
 ### New

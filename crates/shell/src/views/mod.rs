@@ -2,12 +2,14 @@
 pub mod bar;
 pub mod clips;
 pub mod home;
+pub mod look;
 pub mod map;
 pub mod menu;
 pub mod quick;
 pub mod settings;
 pub mod start;
 pub mod switcher;
+pub mod tools;
 pub mod update;
 pub mod welcome;
 pub mod widgets;
@@ -60,6 +62,10 @@ pub fn title(st: &State, w: &What) -> String {
         What::Update => tr("New version").into(),
         What::Quick(_) => tr("Quick settings").into(),
         What::Weather | What::Map => tr("Weather").into(),
+        What::Calc => "Calculator".into(),
+        What::Notes => "Notes".into(),
+        What::Music => tr("Music").into(),
+        What::Spaces => "Spaces".into(),
         What::Windows(id) => st.app_name(id),
         What::Carried(w) => st.wins.iter().find(|x| x.hwnd == *w).map_or(String::new(), |x| x.title.clone()),
         What::Settings(_) => tr("Settings").into(),
@@ -97,6 +103,9 @@ pub fn topics(w: &What) -> u32 {
         What::Switcher => VIEW | ICONS | EDIT,
         What::Quick(_) => SOUND | NET | POWER | TRAY | ICONS | VIEW | EDIT | TIMER,
         What::Weather | What::Map => WEATHER | VIEW,
+        What::Calc => EDIT | VIEW,
+        What::Music => MEDIA | SOUND | ICONS | CLOCK,
+        What::Notes | What::Spaces => LISTS | EDIT | VIEW | ICONS,
         What::Windows(_) => APPS | ICONS | PLAYERS | MEDIA,
         What::Carried(_) => APPS | ICONS,
         What::Menu(_) => VIEW,
@@ -151,6 +160,7 @@ pub fn key(st: &State, w: &What) -> Key {
         // The results are chrome, not a list, and the panel changes size: a page change.
         What::Start => (format!("start{}", st.draft(Field::Search).is_empty()), format!("{:?}{}", st.folder, st.picking)),
         What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
+        What::Notes => (format!("notes{:?}", st.note), String::new()),
         What::Settings(p) => ("settings".into(), format!("{p:?} {}", settings::query(st).join(" "))),
         w => (format!("{w:?}"), String::new()),
     };
@@ -162,6 +172,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
     match w {
         What::Island(i) => bar::size(st, sh, ctx, *i),
         What::Home => home::size(st, ctx),
+        What::Music => home::MUSIC,
         What::Start => start::size(st, ctx),
         What::Code => bar::CODE_SIZE,
         What::Clips => clips::size(ctx),
@@ -170,6 +181,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Switcher => switcher::size(st, ctx),
         What::Quick(q) => quick::size(st, ctx, *q),
         What::Map => map::size(ctx),
+        What::Calc | What::Notes | What::Spaces => tools::size(st, ctx, w),
         What::Widget(_) | What::Weather | What::Windows(_) => widgets::size(st, ctx, w),
         What::Carried(_) => widgets::PREVIEW,
         What::Menu(m) => menu::size(st, sh, ctx, m),
@@ -201,9 +213,14 @@ pub fn radius(w: &What, h: f32) -> f32 {
 }
 
 pub fn draw(ui: &mut Ui, w: &What) {
+    if let Some(b) = ui.st.picture.as_ref().filter(|_| !matches!(w, What::Island(_) | What::Tip(_) | What::Menu(_) | What::Carried(_))) {
+        let a = ui.p.area();
+        ui.p.image(b, a, radius(w, a.h), ui.st.cfg.look.picture_strength);
+    }
     match w {
         What::Island(i) => bar::draw(ui, *i),
         What::Home => home::draw(ui),
+        What::Music => home::music(ui),
         What::Start => start::draw(ui),
         What::Code => bar::code(ui),
         What::Clips => clips::draw(ui),
@@ -212,6 +229,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Switcher => switcher::draw(ui),
         What::Quick(q) => quick::draw(ui, *q),
         What::Map => map::draw(ui),
+        What::Calc | What::Notes | What::Spaces => tools::draw(ui, w),
         What::Widget(_) | What::Weather | What::Windows(_) | What::Carried(_) => widgets::draw(ui, w),
         What::Menu(m) => menu::draw(ui, m),
         What::Tip(t) => {
@@ -231,6 +249,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
 pub fn body(ui: &mut Ui, w: &What) {
     match w {
         What::Home => home::body(ui),
+        What::Calc | What::Notes | What::Spaces => tools::body(ui, w),
         What::Start => start::body(ui),
         What::Clips => clips::body(ui),
         What::Quick(q) => quick::body(ui, *q),

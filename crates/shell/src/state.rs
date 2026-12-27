@@ -2,12 +2,14 @@
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, AppsOn, Config, Island};
+use smooth_core::config::{Agents, AppsOn, Config, Design, Island, Part};
 use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
 use smooth_core::ics::Event;
 use smooth_core::map;
+use smooth_core::notes::Note;
+use smooth_core::spaces::{Space, Tiling};
 use smooth_core::release::{Release, Version};
 use smooth_core::stash::{Sort, Stash};
 use smooth_core::store::{OwnEvent, ScreenTime, Todo};
@@ -40,6 +42,11 @@ pub enum What {
     Weather,
     /// The weather around the town.
     Map,
+    Calc,
+    Notes,
+    Spaces,
+    /// What is playing, large.
+    Music,
     /// The windows of one app.
     Windows(String),
     /// One of them, taken from there by the pointer.
@@ -58,6 +65,8 @@ pub enum Quick {
     Bluetooth,
     Sound,
     Power,
+    /// The page with the looks.
+    Look,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -126,6 +135,13 @@ pub enum Field {
     Settings,
     /// The name of the open folder.
     Folder,
+    Calc,
+    /// The search in the notes, a new notebook, and the line that is being written.
+    NoteFind,
+    Book,
+    Line,
+    /// The name of a new space.
+    Space,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -138,6 +154,8 @@ pub enum Slide {
     IconSize,
     /// The time on the weather map.
     Hour,
+    /// How much of the picture behind the panels shows.
+    Picture,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -249,6 +267,27 @@ pub enum Act {
     Reveal(String),
     Copy(String),
     Town(Town),
+    /// The page with the looks is about this one.
+    Part(Part),
+    /// Choose a picture to put behind the panels.
+    Picture,
+    /// The other half of the small tiles.
+    Tiles,
+    Calc(char),
+    CalcUse(usize),
+    NoteNew,
+    NoteShow(Option<String>),
+    NoteLine(usize),
+    NoteTick(usize),
+    NoteKind(smooth_core::notes::Kind),
+    NoteDelete,
+    NoteShift,
+    NotesFolder,
+    Book(Option<String>),
+    SpaceOpen(usize),
+    SpaceDelete(usize),
+    SpaceQuiet(usize),
+    Tile,
     /// Closer or further away.
     MapZoom(isize),
     MapPlay,
@@ -312,6 +351,8 @@ pub enum To {
     /// A thread of T3 Code.
     Thread(String),
     Update,
+    /// Bring back what was open.
+    Spaces,
 }
 
 /// The weather map.
@@ -462,6 +503,26 @@ pub struct State {
     pub update: Update,
     pub wallpaper: Option<Rc<Bitmap>>,
     pub wallpapers: Vec<String>,
+    /// What the user has put behind the panels.
+    pub picture: Option<Rc<Bitmap>>,
+    /// The design that is being drawn as a preview, whatever the settings say.
+    pub trying: std::cell::Cell<Option<Design>>,
+    /// Which panel the page with the looks is about.
+    pub part: Part,
+    /// Whether the small tiles in quick settings show their other half.
+    pub tiles: bool,
+    /// Sums and what they came to.
+    pub tape: Vec<(String, String)>,
+    pub notes_kept: Vec<Note>,
+    /// The open one, and its line with the caret; 0 is the title.
+    pub note: Option<String>,
+    pub note_line: usize,
+    /// The notebook that is shown; `None`: all of them.
+    pub book: Option<String>,
+    pub spaces: Vec<Space>,
+    /// What was open when Smooth ran before.
+    pub last: Option<Space>,
+    pub tiling: Tiling,
     pub recent: Vec<(String, String)>,
     pub timer: Option<Timer>,
 
@@ -499,12 +560,45 @@ pub struct State {
     pub autostart: bool,
 }
 
+impl What {
+    /// Which kind of panel it is, for its look.
+    pub fn part(&self) -> Part {
+        match self {
+            What::Island(_) | What::Tip(_) => Part::Bar,
+            What::Quick(_) => Part::Quick,
+            What::Home | What::Music | What::Code | What::Shot | What::Update => Part::Home,
+            What::Start => Part::Start,
+            What::Weather | What::Map => Part::Weather,
+            What::Switcher => Part::Switcher,
+            What::Clips | What::Calc | What::Notes | What::Spaces => Part::Tools,
+            What::Widget(_) | What::Windows(_) | What::Carried(_) => Part::Widgets,
+            What::Settings(_) | What::Welcome(_) | What::Menu(_) => Part::Settings,
+        }
+    }
+}
 impl State {
+    pub fn open_note(&self) -> Option<&Note> {
+        let id = self.note.as_ref()?;
+        self.notes_kept.iter().find(|n| n.id == *id)
+    }
+    /// The names of the notebooks.
+    pub fn books(&self) -> Vec<String> {
+        let mut v: Vec<String> = self.notes_kept.iter().map(|n| n.book.clone()).chain(self.book.clone()).filter(|b| !b.is_empty()).collect();
+        v.sort_by_key(|b| b.to_lowercase());
+        v.dedup();
+        v
+    }
+    pub fn design(&self, w: &What) -> Design {
+        self.trying.get().unwrap_or(self.cfg.look.of(w.part()))
+    }
+    pub fn palette(&self, d: Design) -> Palette {
+        d.palette(self.pal.dark, self.pal.accent, self.cfg.look.tint)
+    }
     pub fn new(cfg: Config, look: os::util::SystemLook) -> State {
         let accent = smooth_core::color::rgb(0x7aa2f7);
         let now = os::util::local_now();
         State {
-            pal: Palette::new(true, accent, cfg.look.tint),
+            pal: cfg.look.design.palette(true, accent, cfg.look.tint),
             cfg,
             look,
             accent,
@@ -560,6 +654,18 @@ impl State {
             update: Update::default(),
             wallpaper: None,
             wallpapers: vec![],
+            picture: None,
+            trying: Default::default(),
+            part: Part::Quick,
+            tiles: false,
+            tape: vec![],
+            notes_kept: vec![],
+            note: None,
+            note_line: 0,
+            book: None,
+            spaces: vec![],
+            last: None,
+            tiling: Tiling::Main,
             recent: vec![],
             timer: None,
             tab: Tab::Stash,

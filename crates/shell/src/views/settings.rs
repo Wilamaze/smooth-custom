@@ -325,6 +325,10 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Step aside for games"), tr("Hides the bar in full-screen games. Win and Alt+Tab follow your shortcut settings"), cfg.games.step_aside, |c| c.games.step_aside ^= true);
         }
         Page::Look => {
+            l.section("Design");
+            let own = cfg.look.parts.len();
+            let sub = if own == 0 { format!("{}. {}", cfg.look.design.name(), cfg.look.design.about()) } else { format!("{}, and {own} of the panels have their own", cfg.look.design.name()) };
+            l.button("Look of the panels", &sub, tr("Choose"), Act::Open(What::Quick(Quick::Look)));
             l.section(tr("Glass"));
             l.pick(tr("Theme"), "", picks!(cfg.look.theme, look.theme; tr("Dark") => Theme::Dark, tr("Light") => Theme::Light, tr("Like Windows") => Theme::Auto));
             l.pick(
@@ -332,7 +336,7 @@ fn rows(l: &mut List, p: Page) {
                 tr("Live blurs what is behind; wallpaper costs less"),
                 picks!(cfg.look.glass, look.glass; tr("Live") => Glass::Live, tr("Wallpaper") => Glass::Wallpaper, tr("Solid") => Glass::Solid),
             );
-            if let Some(q) = l.row(tr("Tint"), tr("How strongly the glass is coloured"), 230.0) {
+            if let Some(q) = l.row(tr("Tint"), if cfg.look.design == Design::Frost { tr("How strongly the glass is coloured") } else { "Left of the middle, panels let the desktop through" }, 230.0) {
                 let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
                 l.ui.slider(r, (cfg.look.tint - 0.3) / 0.65, None, tr("Tint"), Slide::Tint);
             }
@@ -456,6 +460,16 @@ fn rows(l: &mut List, p: Page) {
                 cfg.general.clips_key,
                 |c| c.general.clips_key ^= true,
             );
+            l.toggle("Win+Alt", "With a letter or a number: notes, calculator, look, spaces", cfg.tools.keys, |c| c.tools.keys ^= true);
+            l.section("Alt+Tab");
+            l.pick("Style", "", picks!(cfg.tools.switching, tools.switching; "Grid" => Switching::Grid, "Strip" => Switching::Strip, "Carousel" => Switching::Carousel, "List" => Switching::List, "Icons" => Switching::Icons));
+            l.section("Windows and spaces");
+            l.toggle("Remember open windows", "Win+Alt+0 brings back what was open last time", cfg.tools.remember, |c| c.tools.remember ^= true);
+            if cfg.tools.remember {
+                l.toggle("Offer them after a restart", "Nothing opens by itself", cfg.tools.ask, |c| c.tools.ask ^= true);
+            }
+            l.pick("Gap between tiled windows", "", picks!(cfg.tools.gap, tools.gap; "None" => 0.0, "Small" => 6.0, "Normal" => 10.0, "Large" => 18.0));
+            l.toggle("Volume of one app with the wheel", "Point at its icon on the bar", cfg.tools.wheel, |c| c.tools.wheel ^= true);
             l.section(tr("All shortcuts"));
             for (k, t) in [
                 ("Win", tr("Start and search")),
@@ -466,6 +480,13 @@ fn rows(l: &mut List, p: Page) {
                 ("Win + B", tr("Apps in the background")),
                 ("Win + V", tr("What you copied")),
                 ("Win + Ctrl + V", tr("Sound")),
+                ("Win + Alt + N", "Notes"),
+                ("Win + Alt + C", "Calculator"),
+                ("Win + Alt + L", "Look"),
+                ("Win + Alt + S", "Spaces"),
+                ("Win + Alt + T", "Tile the windows, again for another layout"),
+                ("Win + Alt + 0", "What was open last time"),
+                ("Win + Alt + 1\u{2026}9", "Open a space"),
                 ("Alt + Tab", tr("Switch windows")),
                 ("Ctrl + ↵", tr("Open a result as administrator")),
                 ("Esc", tr("Close")),
@@ -614,37 +635,38 @@ fn rows(l: &mut List, p: Page) {
 /// Limits from anywhere, in the format of `usage::own`.
 const EXAMPLE: &str = r#"{"name": "Budget", "windows": [{"label": "Tokens", "used": 40, "of": 200, "resets_at": "2027-02-01", "minutes": 43200}]}"#;
 
+/// Automatic, as in Windows, and eight colours.
+pub const ACCENTS: [&str; 10] = ["", "windows", "#7aa2f7", "#a78bfa", "#f472b6", "#fb7185", "#fb923c", "#facc15", "#4ade80", "#2dd4bf"];
+pub fn swatch(ui: &mut Ui, r: Rect, hex: &'static str) {
+    let (st, c) = (ui.st, ui.c);
+    let on = st.cfg.look.accent == hex;
+    let letter = match hex {
+        "" => "A",
+        "windows" => "W",
+        _ => "",
+    };
+    let own = st.look.accent.filter(|_| hex == "windows").map(|c| smooth_core::color::readable(smooth_core::color::rgb(c)));
+    let col = own.or(smooth_core::color::Color::parse(hex)).unwrap_or(st.accent);
+    ui.p.circle(r.cx(), r.cy(), 10.0, col);
+    if !letter.is_empty() {
+        ui.center(letter, r, 11.0, 600, smooth_core::color::rgb(0x101014));
+    }
+    if on {
+        ui.p.ring(r.cx(), r.cy(), 12.6, 1.8, 1.0, c.text, c.text);
+    }
+    let name = match hex {
+        "" => tr("Automatic"),
+        "windows" => tr("As in Windows"),
+        _ => hex,
+    };
+    ui.spot(r, name, 13.0, Act::Set(Rc::new(move |c| c.look.accent = hex.into()))).role = Role::Radio(on);
+}
 fn accent(l: &mut List) {
-    let st = l.ui.st;
-    let cur = st.cfg.look.accent.clone();
     let Some(q) = l.row(tr("Accent"), tr("Automatic follows the wallpaper"), 321.0) else { return };
-    let c = l.ui.c;
-    let choices = ["", "windows", "#7aa2f7", "#a78bfa", "#f472b6", "#fb7185", "#fb923c", "#facc15", "#4ade80", "#2dd4bf"];
     let mut x = q.right();
-    for hex in choices.iter().rev() {
-        let r = rect(x - 28.0, q.cy() - 13.0, 26.0, 26.0);
+    for hex in ACCENTS.iter().rev() {
+        swatch(l.ui, rect(x - 28.0, q.cy() - 13.0, 26.0, 26.0), hex);
         x -= 31.0;
-        let letter = match *hex {
-            "" => "A",
-            "windows" => "W",
-            _ => "",
-        };
-        let own = st.look.accent.filter(|_| *hex == "windows").map(|c| smooth_core::color::readable(smooth_core::color::rgb(c)));
-        let col = own.or(smooth_core::color::Color::parse(hex)).unwrap_or(st.accent);
-        l.ui.p.circle(r.cx(), r.cy(), 10.0, col);
-        if !letter.is_empty() {
-            l.ui.center(letter, r, 11.0, 600, smooth_core::color::rgb(0x101014));
-        }
-        if *hex == cur {
-            l.ui.p.ring(r.cx(), r.cy(), 12.6, 1.8, 1.0, c.text, c.text);
-        }
-        let v = hex.to_string();
-        let name = match *hex {
-            "" => tr("Automatic"),
-            "windows" => tr("As in Windows"),
-            _ => hex,
-        };
-        l.ui.spot(r, name, 13.0, Act::Set(Rc::new(move |c| c.look.accent = v.clone()))).role = Role::Radio(*hex == cur);
     }
 }
 

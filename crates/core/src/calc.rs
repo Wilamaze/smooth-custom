@@ -4,7 +4,7 @@
 pub fn eval(src: &str, comma: bool) -> Option<f64> {
     let s = src.trim().trim_end_matches('=');
     let s = if comma { s.to_string() } else { ungroup(s) };
-    let s = s.replace(',', ".").replace('×', "*").replace('÷', "/").replace(" of ", "*").replace(" z ", "*");
+    let s = s.replace(',', ".").replace('×', "*").replace('÷', "/").replace('−', "-").replace(" of ", "*").replace(" z ", "*");
     if !s.chars().any(|c| c.is_ascii_digit()) && !s.contains("pi") {
         return None;
     }
@@ -174,6 +174,12 @@ impl P {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_keys_of_the_calculator() {
+        for (t, v) in [("48×1.2+6", 63.6), ("9÷3−1", 2.0), ("(2+3)×4", 20.0), ("50%", 0.5)] {
+            assert_eq!(super::eval(t, false).map(super::show), Some(super::show(v)), "{t}");
+        }
+    }
     #[test]
     fn works() {
         let ok = |s: &str, v: &str| assert_eq!(eval(s, false).map(show).as_deref(), Some(v), "{s}");

@@ -3,6 +3,7 @@
 use crate::state::*;
 use smooth_compose::{Align, Bitmap, Painter, TextStyle};
 use smooth_core::color::{Color, Palette};
+use smooth_core::config::Design;
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
 
@@ -83,6 +84,7 @@ pub mod g {
     pub const CAST: char = '\u{EC15}';
     pub const PICKER: char = '\u{EF3C}';
     pub const ACCESS: char = '\u{E776}';
+    pub const GROW: char = '\u{E740}';
     pub const EDIT: char = '\u{E70F}';
     pub const KEY: char = '\u{E8D7}';
     pub const STOP: char = '\u{E71A}';
@@ -180,6 +182,7 @@ pub struct Ui<'a, 'p> {
     pub c: Palette,
     pub out: Out,
     pub ctx: Ctx,
+    pub d: Design,
 }
 
 /// What depends on the screen the view is on.
@@ -201,7 +204,14 @@ pub enum Kind {
 
 impl<'a, 'p> Ui<'a, 'p> {
     pub fn new(p: &'a mut Painter<'p>, st: &'a State, ctx: Ctx) -> Self {
-        Ui { p, st, c: st.pal, out: Out::default(), ctx }
+        Ui { p, st, c: st.pal, out: Out::default(), ctx, d: st.cfg.look.design }
+    }
+    /// With the look that this panel has.
+    pub fn of(p: &'a mut Painter<'p>, st: &'a State, ctx: Ctx, w: &What) -> Self {
+        Self::with(p, st, ctx, st.design(w))
+    }
+    pub fn with(p: &'a mut Painter<'p>, st: &'a State, ctx: Ctx, d: Design) -> Self {
+        Ui { p, st, c: st.palette(d), out: Out::default(), ctx, d }
     }
     pub fn style(size: f32, weight: u16, color: Color, align: Align) -> TextStyle {
         TextStyle { size, weight, align, color, wrap: false }
@@ -222,7 +232,19 @@ impl<'a, 'p> Ui<'a, 'p> {
         h
     }
     pub fn card(&self, r: Rect) {
-        self.p.fill(r, 16.0, self.c.card);
+        self.plate(r, self.d.round(), self.c.card);
+    }
+    /// A surface for something: filled, or only outlined where that is the look.
+    pub fn plate(&self, r: Rect, radius: f32, col: Color) {
+        if self.d == Design::Wire && col.a < 0.2 {
+            self.p.stroke(r, radius, 1.0, self.c.line);
+        } else {
+            self.p.fill(r, radius, col);
+        }
+    }
+    /// What stands on something that is as bright as the text.
+    pub fn on_text(&self) -> Color {
+        self.c.solid.alpha(1.0)
     }
     /// Make an area clickable.
     pub fn spot(&mut self, r: Rect, label: &str, glow: f32, act: Act) -> &mut Spot {
@@ -253,8 +275,12 @@ impl<'a, 'p> Ui<'a, 'p> {
             Kind::Normal => (self.c.track, self.c.text),
             Kind::Quiet => (Color::BLACK.alpha(0.0), self.c.dim),
         };
-        let q = (r.h / 2.0).min(14.0);
-        self.p.fill(r, q, bg);
+        let q = (r.h / 2.0).min(self.d.round().min(14.0));
+        if self.d == Design::Wire && kind != Kind::Primary {
+            self.p.stroke(r, q, 1.0, if kind == Kind::Normal { self.c.line } else { Color::BLACK.alpha(0.0) });
+        } else {
+            self.p.fill(r, q, bg);
+        }
         match glyph {
             Some(gl) if label.is_empty() => self.p.icon(gl, r, 14.0, fg),
             Some(gl) => {
@@ -282,6 +308,11 @@ impl<'a, 'p> Ui<'a, 'p> {
     /// A thick slider with an icon inside.
     pub fn slider(&mut self, r: Rect, value: f32, glyph: Option<char>, label: &str, slide: Slide) {
         let v = value.clamp(0.0, 1.0);
+        match self.d {
+            Design::Steps | Design::Wire => return self.fine_slider(r, v, glyph, label, slide),
+            Design::Frost => {}
+            _ => return self.broad_slider(r, v, glyph, label, slide),
+        }
         let q = r.h / 2.0;
         self.p.fill(r, q, self.c.track);
         let fill = rect(r.x, r.y, (r.h + (r.w - r.h) * v).max(r.h), r.h);
@@ -294,21 +325,108 @@ impl<'a, 'p> Ui<'a, 'p> {
         s.glow = None;
         s.value = v;
     }
+    /// Filled from the left, with the number at the end.
+    fn broad_slider(&mut self, r: Rect, v: f32, glyph: Option<char>, label: &str, slide: Slide) {
+        let q = (r.h / 2.0).min(if r.h > 34.0 { 13.0 } else { 9.0 });
+        self.p.fill(r, q, self.c.track);
+        let (fill, ink) = if matches!(self.d, Design::Ink | Design::Paper) { (self.c.text, self.on_text()) } else { (self.c.accent, self.c.on_accent) };
+        let w = r.h + (r.w - r.h) * v;
+        self.p.fill(rect(r.x, r.y, w, r.h), q, fill);
+        if let Some(gl) = glyph {
+            self.p.icon(gl, rect(r.x, r.y, r.h, r.h), (r.h * 0.44).min(17.0), ink);
+            if r.w > 150.0 {
+                let full = w > r.w - 44.0;
+                self.right(&format!("{:.0}", v * 100.0), rect(r.right() - 50.0, r.y, 37.0, r.h), 13.0, 600, if full { ink } else { self.c.text });
+            }
+        }
+        let s = self.spot(r, label, q, Act::Slide(slide));
+        s.role = Role::Slider;
+        s.glow = None;
+        s.value = v;
+    }
+    /// A row of notches, or a line with a knob.
+    fn fine_slider(&mut self, r: Rect, v: f32, glyph: Option<char>, label: &str, slide: Slide) {
+        let mut a = r;
+        if let Some(gl) = glyph {
+            self.plate(r, self.d.round(), self.c.card);
+            self.p.icon(gl, a.cut_left(r.h), 16.0, self.c.text);
+            let n = a.cut_right(44.0);
+            self.right(&format!("{:.0}", v * 100.0), rect(n.x, n.y, n.w - 13.0, n.h), 13.0, 600, self.c.text);
+        }
+        let h = a.h.min(26.0);
+        let a = rect(a.x, a.cy() - h / 2.0, a.w, h);
+        if self.d == Design::Wire {
+            self.p.fill(rect(a.x, a.cy() - 1.0, a.w, 2.0), 1.0, self.c.track);
+            self.p.fill(rect(a.x, a.cy() - 1.0, a.w * v, 2.0), 1.0, self.c.accent);
+            let x = a.x + a.w * v;
+            self.p.circle(x, a.cy(), 7.0, self.c.accent);
+            self.p.circle(x, a.cy(), 4.5, self.on_text());
+        } else {
+            let n = (a.w / 7.0).floor().max(2.0);
+            for i in 0..n as usize {
+                let on = (i as f32 + 0.5) / n < v || i == 0 && v > 0.0;
+                self.p.fill(rect(a.x + a.w * i as f32 / n, a.cy() - 9.0, 3.6, 18.0), 1.8, if on { self.c.accent } else { self.c.track });
+            }
+        }
+        let s = self.spot(a, label, 8.0, Act::Slide(slide));
+        s.role = Role::Slider;
+        s.glow = None;
+        s.value = v;
+    }
+    /// A tall one, filled from the bottom in steps.
+    pub fn tall_slider(&mut self, r: Rect, v: f32, glyph: char, label: &str, slide: Slide) {
+        let v = v.clamp(0.0, 1.0);
+        self.plate(r, self.d.round(), self.c.card);
+        let a = r.inset(9.0, 9.0);
+        let n = (a.h / 11.0).floor();
+        for i in 0..n as usize {
+            let on = (i as f32 + 0.5) / n < v || i == 0 && v > 0.0;
+            let y = a.bottom() - a.h * (i + 1) as f32 / n;
+            self.p.fill(rect(a.x, y + 2.0, a.w, a.h / n - 4.0), 3.0, if on { self.c.accent } else { self.c.track });
+        }
+        let chip = rect(r.cx() - 19.0, r.bottom() - 51.0, 38.0, 38.0);
+        self.p.fill(chip, 10.0, self.on_text().alpha(0.82));
+        self.p.icon(glyph, chip, 16.0, self.c.text);
+        let top = rect(r.cx() - 21.0, r.y + 13.0, 42.0, 24.0);
+        self.p.fill(top, 8.0, self.on_text().alpha(0.82));
+        self.center(&format!("{:.0}", v * 100.0), top, 13.0, 600, self.c.text);
+        let s = self.spot(r, label, self.d.round(), Act::Slide(slide));
+        s.role = Role::Slider;
+        s.glow = None;
+        s.value = v;
+    }
+    /// A round one, turned from the lower left to the lower right.
+    pub fn dial(&mut self, r: Rect, v: f32, glyph: char, label: &str, col: Color, slide: Option<Slide>) {
+        let v = v.clamp(0.0, 1.0);
+        let (x, y, q) = (r.cx(), r.cy(), r.w.min(r.h) / 2.0 - 5.0);
+        self.p.arc(x, y, q, 7.0, 0.625, 1.375, self.c.track);
+        self.p.arc(x, y, q, 7.0, 0.625, 0.625 + 0.75 * v.max(0.003), col);
+        self.center(&format!("{:.0}", v * 100.0), rect(r.x, y - 17.0, r.w, 28.0), 23.0, 600, self.c.text);
+        self.p.icon(glyph, rect(x - 10.0, y + 13.0, 20.0, 20.0), 14.0, self.c.dim);
+        if let Some(slide) = slide {
+            let s = self.spot(rect(x - q - 5.0, y - q - 5.0, 2.0 * q + 10.0, 2.0 * q + 10.0), label, q, Act::Slide(slide));
+            s.role = Role::Slider;
+            s.glow = None;
+            s.value = v;
+        }
+    }
     pub fn segments(&mut self, r: Rect, items: &[(String, bool, Act)]) {
-        self.p.fill(r, 12.0, self.c.well);
+        self.plate(r, 12.0, self.c.well);
+        let bold = self.d == Design::Blocks;
         let cells = r.inset(3.0, 3.0).columns(items.len(), 3.0);
         for ((label, on, act), cell) in items.iter().zip(cells) {
             if *on {
-                self.p.fill(cell, 9.5, self.c.raised);
+                self.p.fill(cell, 9.5, if bold { self.c.accent } else { self.c.raised });
             }
-            self.center(label, cell.inset(4.0, 0.0), 12.5, if *on { 600 } else { 400 }, if *on { self.c.text } else { self.c.dim });
+            let ink = if *on && bold { self.c.on_accent } else if *on { self.c.text } else { self.c.dim };
+            self.center(label, cell.inset(4.0, 0.0), 12.5, if *on { 600 } else { 400 }, ink);
             let s = self.spot(cell, label, 9.5, act.clone());
             s.role = Role::Radio(*on);
         }
     }
     pub fn field(&mut self, r: Rect, f: Field, placeholder: &str, glyph: Option<char>, size: f32) {
         let on = self.st.field == Some(f);
-        self.p.fill(r, (r.h / 2.0).min(14.0), if on { self.c.raised } else { self.c.well });
+        self.plate(r, (r.h / 2.0).min(14.0), if on { self.c.raised } else { self.c.well });
         let mut a = r.inset(14.0, 0.0);
         if let Some(gl) = glyph {
             self.p.icon(gl, a.cut_left(18.0), 15.0, self.c.dim);

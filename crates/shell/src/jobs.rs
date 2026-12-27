@@ -69,6 +69,9 @@ pub enum Msg {
     /// A small picture of the desktop, its colour, and blurred ones for glass, by screen.
     Wallpaper(Pixels, Option<Color>, Vec<(isize, Pixels)>),
     Wallpapers(Vec<String>),
+    /// The picture behind the panels, and where it is from; and the choice of a new one.
+    Picture(String, Option<Pixels>),
+    ChosenPicture(String),
     ChosenIcon(String, String),
     /// Colour under the pointer while picking; `true` when it was clicked.
     Picked(Option<(Color, i32, i32, bool)>),
@@ -326,6 +329,24 @@ pub fn weather(link: &Link, t: &Town) {
     );
     let link = link.clone();
     thread("weather", move || link.send(Msg::Weather(os::web::get(&url).ok().and_then(|j| feeds::weather(&j)))));
+}
+pub fn picture(link: &Link, path: &str) {
+    if path.is_empty() {
+        return;
+    }
+    let (link, path) = (link.clone(), path.to_string());
+    thread("picture", move || {
+        let p = os::image::load(&path, 1400).ok();
+        link.send(Msg::Picture(path, p));
+    });
+}
+pub fn choose_picture(link: &Link) {
+    let link = link.clone();
+    thread("picture", move || {
+        if let Some(p) = crate::pick::file() {
+            link.send(Msg::ChosenPicture(p));
+        }
+    });
 }
 pub fn map(link: &Link, v: map::View) {
     let link = link.clone();

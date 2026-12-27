@@ -478,6 +478,17 @@ impl<'a> Painter<'a> {
         drop(p);
         unsafe { self.dc.SetTransform(&self.base) }
     }
+    /// Draw something of `size` smaller or larger, with its upper left corner at `x`, `y`.
+    pub fn scaled(&mut self, x: f32, y: f32, k: f32, size: (f32, f32), draw: impl FnOnce(&mut Painter)) {
+        let b = self.base;
+        let base = Matrix3x2 { M11: b.M11 * k, M22: b.M22 * k, M31: b.M31 + x * self.scale, M32: b.M32 + y * self.scale, ..b };
+        let mut p = Painter::new(self.dc, self.gfx, base, self.scale * k, size);
+        let s = self.seen;
+        p.seen = rect((s.x - x) / k, (s.y - y) / k, s.w / k, s.h / k);
+        draw(&mut p);
+        drop(p);
+        unsafe { self.dc.SetTransform(&self.base) }
+    }
     pub fn clip(&mut self, a: Rect) {
         unsafe { self.dc.PushAxisAlignedClip(&r(a), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE) }
         self.clips.push(self.seen);

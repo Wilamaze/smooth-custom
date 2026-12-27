@@ -95,7 +95,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.tab = Tab::Todo;
             What::Home
         }
-        "notes" => {
+        "notifications" => {
             st.tab = Tab::Notes;
             What::Home
         }
@@ -205,6 +205,37 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "sound" => What::Quick(Quick::Sound),
         "power" => What::Quick(Quick::Power),
         "weather" => What::Weather,
+        "look" => What::Quick(Quick::Look),
+        "music" => What::Music,
+        "calc" => {
+            st.tape = [("125 ÷ 4", "31.25"), ("31.25 × 2", "62.5")].map(|t| (t.0.into(), t.1.into())).to_vec();
+            st.drafts.insert(Field::Calc, TextBox::new("48 × 1.2 + 6"));
+            st.field = Some(Field::Calc);
+            What::Calc
+        }
+        "notes" | "note" | "notes-empty" => {
+            use smooth_core::notes::Note;
+            let now = os::util::now();
+            if name != "notes-empty" {
+                st.notes_kept = vec![
+                    Note::read("1", "Trips", "Weekend in Gdańsk\n\nTrain at 8:12 from platform 4. Ask Ola about the flat near the river, and book the museum before Friday.\n# To pack\n[x] tickets\n[x] charger\n[ ] rain jacket\n[ ] the long cable\n- something to read\n- snacks", now - 240),
+                    Note::read("2", "", "Groceries\n\n[x] milk\n[x] eggs\n[x] bread", now - 9000),
+                    Note::read("3", "Work", "Ideas for the summer issue\n\nA long walk along the coast", now - 200_000),
+                ];
+            }
+            if name == "note" {
+                (st.note, st.note_line, st.field) = (Some("1".into()), 6, Some(Field::Line));
+                st.drafts.insert(Field::Line, TextBox::new("the long cable"));
+            }
+            What::Notes
+        }
+        "spaces" => {
+            let ids: Vec<String> = st.pins().to_vec();
+            let seat = |i: usize| smooth_core::spaces::Seat { app: ids[i % ids.len().max(1)].clone(), screen: 0, at: (0.0, 0.0, 0.5, 1.0), full: false };
+            let space = |name: &str, n: usize, quiet| smooth_core::spaces::Space { name: name.into(), seats: (0..n).map(seat).collect(), quiet };
+            (st.last, st.spaces) = (Some(space("", 4, false)), vec![space("Work", 3, false), space("Gaming", 2, true), space("Study", 4, true)]);
+            What::Spaces
+        }
         "map" | "map-temperature" | "map-wind" | "map-loading" | "map-failed" => {
             let w = &mut st.cfg.weather;
             w.layer = match name {
@@ -347,13 +378,13 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
                 let (w, h) = ((r.w * scale).ceil() as u32, (r.h * scale).ceil() as u32);
                 let bgra = gfx.offscreen(w, h, scale, |p| {
                     p.inner(rect(0.0, 0.0, r.w, r.h), |p| {
-                        let mut ui = Ui::new(p, &st, ctx);
+                        let mut ui = Ui::of(p, &st, ctx, &what);
                         views::draw(&mut ui, &what);
                         out = ui.out;
                     });
                     if let Some((a, h)) = out.body {
                         p.clip(a);
-                        p.inner(rect(a.x, a.y, a.w, h), |p| views::body(&mut Ui::new(p, &st, ctx), &what));
+                        p.inner(rect(a.x, a.y, a.w, h), |p| views::body(&mut Ui::of(p, &st, ctx, &what), &what));
                         p.unclip();
                     }
                 })?;
@@ -407,27 +438,28 @@ fn agent(title: &str, phase: Phase) -> Agent {
     Agent { id: title.into(), title: title.into(), project: "Notes".into(), run: String::new(), phase }
 }
 
-fn glass(p: &mut Painter, st: &State, r: Rect, radius: f32) {
+pub fn glass(p: &mut Painter, st: &State, r: Rect, radius: f32, pal: &Palette) {
     for i in (1..=14).rev() {
         let g = i as f32 * 1.6;
         p.fill(rect(r.x - g, r.y - g + 5.0, r.w + 2.0 * g, r.h + 2.0 * g), radius + g, Color::BLACK.alpha(if st.pal.dark { 0.018 } else { 0.007 }));
     }
-    p.fill_gradient(r, radius, &[(0.0, st.pal.tint.0), (1.0, st.pal.tint.1)], false);
-    p.stroke(r, radius, 1.0, st.pal.rim);
+    p.fill_gradient(r, radius, &[(0.0, pal.tint.0), (1.0, pal.tint.1)], false);
+    p.stroke(r, radius, 1.0, pal.rim);
 }
 
 /// One view the way the compositor would show it.
 pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
     let mut out = Out::default();
+    let pal = st.palette(st.design(w));
     p.inner(r, |p| {
-        let mut ui = Ui::new(p, st, ctx);
+        let mut ui = Ui::of(p, st, ctx, w);
         views::draw(&mut ui, w);
         out = ui.out;
         if let Some((r, q)) = out.ring {
-            p.stroke(r, q, 2.0, st.pal.accent);
+            p.stroke(r, q, 2.0, pal.accent);
         }
         for s in &out.sprites {
-            draw_sprite(p, &st.pal, &s.draw, s.r);
+            draw_sprite(p, &pal, &s.draw, s.r);
         }
         if let Some((r, c)) = out.wave {
             for i in 0..5 {
@@ -439,7 +471,7 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
             p.text(t, *r, *s);
         }
         if let Some(r) = out.caret {
-            p.fill(r, 0.8, st.pal.accent);
+            p.fill(r, 0.8, pal.accent);
         }
         for (_, r) in &out.thumbs {
             p.fill_gradient(*r, 9.0, &[(0.0, rgb(0x2b3350)), (1.0, rgb(0x10131f))], false);
@@ -447,14 +479,14 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
         if let Some((r, h)) = out.body {
             p.clip(r);
             p.inner(rect(r.x, r.y, r.w, h), |p| {
-                let mut ui = Ui::new(p, st, ctx);
+                let mut ui = Ui::of(p, st, ctx, w);
                 views::body(&mut ui, w);
                 let o = ui.out;
                 if let Some((r, q)) = o.ring {
-                    p.stroke(r, q, 2.0, st.pal.accent);
+                    p.stroke(r, q, 2.0, pal.accent);
                 }
                 if let Some(c) = o.caret {
-                    p.fill(c, 0.8, st.pal.accent);
+                    p.fill(c, 0.8, pal.accent);
                 }
             });
             p.unclip();
@@ -484,13 +516,13 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
                 for (i, r) in all {
                     let r = r.offset(0.0, h - ctx.h);
                     let what = What::Island(i);
-                    glass(p, st, r, views::radius(&what, r.h));
+                    glass(p, st, r, views::radius(&what, r.h), &st.palette(st.design(&what)));
                     view(p, st, ctx, &what, r);
                 }
             }
             Some(x) => {
                 let r = rect(40.0, 40.0, w - 80.0, h - 80.0);
-                glass(p, st, r, views::radius(x, r.h));
+                glass(p, st, r, views::radius(x, r.h), &st.palette(st.design(x)));
                 view(p, st, ctx, x, r);
             }
         }
@@ -531,7 +563,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         }
         st.wallpaper = Some(Bitmap::new(p.w, p.h, p.bgra));
     }
-    st.pal = Palette::new(dark, st.accent, st.cfg.look.tint);
+    st.pal = st.cfg.look.design.palette(dark, st.accent, st.cfg.look.tint);
     let app = |id: &str, name: &str, t: &str| os::apps::App { id: id.into(), name: name.into(), target: t.into(), ..Default::default() };
     st.apps = vec![
         app("Microsoft.Windows.Explorer", "Explorer", ""),

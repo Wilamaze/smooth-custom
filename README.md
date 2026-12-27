@@ -20,6 +20,9 @@ blocks it, leave it blocked and open an issue here.
 
 ## What is different from the original
 
+- Eight designs for the panels, for all of them or each its own, and a picture behind them if you like.
+- Notes in plain text files, a calculator, spaces that open apps in their places, and tiling of windows.
+- Alt+Tab in five styles, and the volume of a single app with the mouse wheel.
 - Start has folders, all apps by letter, and a place for hidden apps. It has no pins of its own.
 - The settings have a search, and can be moved and resized.
 - The lists in the home panel can be minimized.
@@ -31,6 +34,8 @@ blocks it, leave it blocked and open an issue here.
 ## What it does on your PC
 
 - It watches the keyboard for shortcuts such as the Windows key and Alt+Tab.
+- It writes down which apps were open and where, to bring them back when you ask. This stays on the PC and can be
+  switched off.
 - It reads notifications to show them. It keeps a clipboard history on the PC, which can be switched off in the settings.
 - It goes online for the weather (Open-Meteo) once you search for a town, for calendar links you add, and to GitHub when you
   check for updates. The town you search for and its coordinates go to Open-Meteo, and when

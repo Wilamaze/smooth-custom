@@ -55,6 +55,18 @@ choice!(MotionStyle { Springy, Calm });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
 choice!(Clock { Auto, H24, H12 });
 choice!(Units { Celsius, Fahrenheit });
+choice!(
+    /// How panels look. The first is what everybody starts with; `Frost` is the look from before 2.0.
+    Design { Ink, Frost, Steps, Dials, Blocks, Wire, Paper, Aura }
+);
+choice!(
+    /// The kinds of panels that can look different.
+    Part { Bar, Quick, Home, Start, Weather, Switcher, Tools, Widgets, Settings }
+);
+choice!(
+    /// How Alt+Tab shows the windows.
+    Switching { Grid, Strip, Carousel, List, Icons }
+);
 choice!(Speed { Kmh, Mph, Ms, Knots });
 choice!(Depth { Mm, Inch });
 choice!(
@@ -148,6 +160,28 @@ pub struct Config {
     pub games: Games,
     pub feeds: Feeds,
     pub ai: Ai,
+    pub tools: Tools,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Tools {
+    /// Win+Alt with a letter or a number.
+    pub keys: bool,
+    /// Keep in mind which windows were open, for the next day.
+    pub remember: bool,
+    /// Offer them after Windows has started.
+    pub ask: bool,
+    pub switching: Switching,
+    /// The wheel over an app on the bar changes how loud that app is.
+    pub wheel: bool,
+    /// Between windows that share the screen.
+    pub gap: f32,
+}
+impl Default for Tools {
+    fn default() -> Self {
+        Self { keys: true, remember: true, ask: true, switching: Switching::Grid, wheel: true, gap: 10.0 }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -184,6 +218,44 @@ pub struct Look {
     pub speed: MotionSpeed,
     pub marquee: bool,
     pub album_colour: bool,
+    pub design: Design,
+    /// A picture behind the panels, and how much of it can be seen, 0–1.
+    pub picture: String,
+    pub picture_strength: f32,
+    /// Panels that look different from the rest, by the name of the part.
+    pub parts: BTreeMap<String, Design>,
+}
+impl Look {
+    pub fn of(&self, p: Part) -> Design {
+        self.parts.get(p.key()).copied().unwrap_or(self.design)
+    }
+    /// Give one part a design of its own, or none if it is that of all the others.
+    pub fn give(&mut self, p: Part, d: Design) {
+        if d == self.design {
+            self.parts.remove(p.key());
+        } else {
+            self.parts.insert(p.key().into(), d);
+        }
+    }
+    pub fn everywhere(&mut self, d: Design) {
+        self.design = d;
+        self.parts.clear();
+    }
+}
+impl Part {
+    pub fn key(self) -> &'static str {
+        match self {
+            Part::Bar => "bar",
+            Part::Quick => "quick",
+            Part::Home => "home",
+            Part::Start => "start",
+            Part::Weather => "weather",
+            Part::Switcher => "switcher",
+            Part::Tools => "tools",
+            Part::Widgets => "widgets",
+            Part::Settings => "settings",
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -432,6 +504,10 @@ impl Default for Look {
             speed: MotionSpeed::Normal,
             marquee: true,
             album_colour: true,
+            design: Design::Ink,
+            picture: String::new(),
+            picture_strength: 0.35,
+            parts: BTreeMap::new(),
         }
     }
 }
@@ -536,6 +612,7 @@ impl Config {
             games: section(&t, "games"),
             feeds: section(&t, "feeds"),
             ai: section(&t, "ai"),
+            tools: section(&t, "tools"),
         };
         c.repair();
         c
@@ -557,10 +634,12 @@ impl Config {
             }
         }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
+        self.look.picture_strength = if self.look.picture_strength.is_finite() { self.look.picture_strength.clamp(0.05, 1.0) } else { 0.35 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
         }
+        self.tools.gap = if self.tools.gap.is_finite() { self.tools.gap.clamp(0.0, 40.0).round() } else { 10.0 };
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.weather.step = self.weather.step.clamp(1, 3);
         self.weather.days = self.weather.days.clamp(3, 7);
@@ -630,6 +709,9 @@ mod tests {
         c.bar.floating_panels = true;
         assert!(!c.bar.order.contains(&Island::ShowDesktop));
         c.bar.order.push(Island::ShowDesktop);
+        c.look.give(Part::Home, Design::Dials);
+        c.look.give(Part::Bar, c.look.design);
+        assert_eq!((c.look.of(Part::Home), c.look.of(Part::Bar), c.look.parts.len()), (Design::Dials, Design::Ink, 1));
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }
 

@@ -3,6 +3,8 @@ use super::bar::{greeting, music_color};
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::Align;
+use smooth_core::color::{Color, Palette};
+use smooth_core::config::Design;
 use smooth_core::date::{clock, countdown, minutes};
 use smooth_core::i18n::{capital, long_date, tr, weekday_short};
 use smooth_core::stash::StashKind;
@@ -71,12 +73,7 @@ pub fn draw(ui: &mut Ui) {
         ui.spot(b, &tr("Update to {}").replace("{}", &r.version.to_string()), 15.0, Act::Open(What::Update));
         head.cut_right(8.0);
     }
-    let time = st.clock(minutes(st.now));
-    let w = ui.p.measure(&time, 30.0, 600) + 6.0;
-    ui.right(&time, head.cut_right(w), 30.0, 600, c.text);
-    head.cut_right(10.0);
-    ui.text(&greeting(st), rect(head.x, head.y + 2.0, head.w, 26.0), 19.0, 600, c.text);
-    ui.text(&capital(&long_date(st.today())), rect(head.x, head.y + 28.0, head.w, 18.0), 12.5, 400, c.dim);
+    title(ui, head);
 
     if h.media && st.track.is_some() {
         media(ui, a.cut_top(116.0));
@@ -138,6 +135,48 @@ pub fn draw(ui: &mut Ui) {
     }
 }
 
+/// Who, when and what day it is.
+fn title(ui: &mut Ui, mut head: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let time = st.clock(minutes(st.now));
+    let (hello, date) = (greeting(st), capital(&long_date(st.today())));
+    match ui.d {
+        Design::Frost | Design::Paper => {
+            let w = ui.p.measure(&time, 30.0, 600) + 6.0;
+            ui.right(&time, head.cut_right(w), 30.0, 600, c.text);
+            head.cut_right(10.0);
+            ui.text(&hello, rect(head.x, head.y + 2.0, head.w, 26.0), 19.0, 600, c.text);
+            ui.text(&date, rect(head.x, head.y + 28.0, head.w, 18.0), 12.5, 400, c.dim);
+        }
+        Design::Blocks => {
+            let day = st.today().d.to_string();
+            let b = head.cut_left(50.0);
+            ui.p.fill(b, 15.0, c.accent);
+            ui.center(&day, b, 25.0, 700, c.on_accent);
+            head.cut_left(12.0);
+            ui.text(&time, rect(head.x, head.y - 1.0, head.w, 32.0), 27.0, 700, c.text);
+            ui.text(&date, rect(head.x, head.y + 31.0, head.w, 18.0), 12.5, 400, c.dim);
+        }
+        Design::Dials => {
+            // The day as a ring: how much of it is over.
+            let b = head.cut_left(48.0);
+            let over = minutes(st.now) as f32 / 1440.0;
+            ui.p.ring(b.cx(), b.cy(), 20.0, 5.0, over, c.accent, c.track);
+            ui.center(&st.today().d.to_string(), b, 14.0, 600, c.text);
+            head.cut_left(12.0);
+            ui.text(&time, rect(head.x, head.y + 1.0, head.w, 28.0), 23.0, 600, c.text);
+            ui.text(&date, rect(head.x, head.y + 29.0, head.w, 18.0), 12.5, 400, c.dim);
+        }
+        _ => {
+            // The time comes first.
+            let w = ui.p.measure(&time, 38.0, 600) + 14.0;
+            ui.text(&time, head.cut_left(w), 38.0, 600, c.text);
+            ui.text(&hello, rect(head.x, head.y + 7.0, head.w, 20.0), 13.5, 600, c.text);
+            ui.text(&date, rect(head.x, head.y + 26.0, head.w, 18.0), 12.5, 400, c.dim);
+        }
+    }
+}
+
 fn player_target(st: &State, source: &str) -> Option<Act> {
     if source.is_empty() {
         return None;
@@ -156,15 +195,30 @@ fn media(ui: &mut Ui, r: Rect) {
     let Some(t) = &st.track else { return };
     let tint = music_color(st);
     let open = player_target(st, &t.app);
-    ui.p.fill_gradient(r, 18.0, &[(0.0, tint.alpha(0.26)), (1.0, tint.alpha(0.07))], true);
+    let full = ui.d == Design::Blocks;
+    let c = if full { on_color(&c, tint) } else { c };
+    let ink = if full { c.text } else { tint };
+    match ui.d {
+        Design::Frost | Design::Aura => ui.p.fill_gradient(r, 18.0, &[(0.0, tint.alpha(0.26)), (1.0, tint.alpha(0.07))], true),
+        Design::Blocks => ui.p.fill(r, 20.0, tint),
+        _ => ui.card(r),
+    }
     let mut a = r.inset(12.0, 12.0);
     let cover = a.cut_left(92.0);
+    let q = match ui.d {
+        Design::Dials => 41.0,
+        d => d.round() - 4.0,
+    };
+    let picture = if ui.d == Design::Dials { cover.inset(8.0, 8.0) } else { cover };
     match &st.cover {
-        Some(k) => ui.p.image(&k.1, cover, 13.0, 1.0),
+        Some(k) => ui.p.image(&k.1, picture, q, 1.0),
         None => {
-            ui.p.fill(cover, 13.0, c.track);
-            ui.picture(&IconRef::App(t.app.clone()), cover.center(44.0, 44.0));
+            ui.p.fill(picture, q, c.track);
+            ui.picture(&IconRef::App(t.app.clone()), picture.center(40.0, 40.0));
         }
+    }
+    if ui.d == Design::Dials && t.duration > 0.0 {
+        ui.p.ring(cover.cx(), cover.cy(), 43.0, 4.0, (t.now() / t.duration) as f32, tint, c.track);
     }
     if let Some(act) = &open {
         let s = ui.spot(cover, tr("Open"), 13.0, act.clone());
@@ -172,6 +226,8 @@ fn media(ui: &mut Ui, r: Rect) {
     }
     a.cut_left(14.0);
     let mut top = a.cut_top(40.0);
+    let b = top.cut_right(30.0);
+    ui.icon_button(rect(b.x, b.y, 28.0, 28.0), g::GROW, "Full size", Act::Open(What::Music));
     if t.sources > 1 {
         let b = top.cut_right(30.0);
         ui.icon_button(rect(b.x, b.y, 28.0, 28.0), g::CAST, tr("Another player"), Act::Media(smooth_platform::media::Cmd::Other));
@@ -191,10 +247,20 @@ fn media(ui: &mut Ui, r: Rect) {
         let line = rect(a.x, a.y + 3.0, a.w, 14.0);
         let bar = rect(line.x, line.cy() - 2.0, line.w, 4.0);
         let v = (now / t.duration) as f32;
-        ui.p.fill(bar, 2.0, c.track);
-        ui.p.fill(rect(bar.x, bar.y, (bar.w * v).max(4.0), 4.0), 2.0, tint);
+        if ui.d == Design::Steps {
+            let n = (line.w / 6.0).floor();
+            for i in 0..n as usize {
+                let on = (i as f32 + 0.5) / n < v;
+                ui.p.fill(rect(line.x + line.w * i as f32 / n, line.cy() - 5.0, 3.0, 10.0), 1.5, if on { ink } else { c.track });
+            }
+        } else {
+            ui.p.fill(bar, 2.0, c.track);
+            ui.p.fill(rect(bar.x, bar.y, (bar.w * v).max(4.0), 4.0), 2.0, ink);
+        }
         if t.can_seek {
-            ui.p.circle(bar.x + bar.w * v, bar.cy(), 5.0, tint.mix(c.text, 0.3));
+            if ui.d != Design::Steps {
+                ui.p.circle(bar.x + bar.w * v, bar.cy(), 5.0, ink.mix(c.text, 0.3));
+            }
             let s = ui.spot(line, tr("Position"), 0.0, Act::Slide(Slide::Seek));
             s.role = Role::Slider;
             s.glow = None;
@@ -205,7 +271,90 @@ fn media(ui: &mut Ui, r: Rect) {
         ui.right(&countdown(t.duration as i64), keys.cut_right(w), 11.5, 400, c.dim);
     }
     use smooth_platform::media::Cmd;
+    let old = std::mem::replace(&mut ui.c, c);
     transport_keys(ui, keys, t.playing, t.can_prev.then_some(Cmd::Prev), Some(Cmd::Toggle), t.can_next.then_some(Cmd::Next));
+    ui.c = old;
+}
+/// Colours that can be read on a full one.
+fn on_color(c: &Palette, bg: Color) -> Palette {
+    let dark = bg.contrast(Color::BLACK) >= bg.contrast(Color::WHITE);
+    let ink = if dark { smooth_core::color::rgb(0x101014) } else { Color::WHITE };
+    Palette { dark: !dark, text: ink, dim: ink.alpha(0.72), faint: ink.alpha(0.5), track: ink.alpha(0.2), solid: bg, ..*c }
+}
+
+/// How large the panel is that shows nothing but the music.
+pub const MUSIC: (f32, f32) = (372.0, 542.0);
+pub fn music(ui: &mut Ui) {
+    let (st, tint) = (ui.st, music_color(ui.st));
+    let all = ui.p.area();
+    let mut a = all.inset(20.0, 18.0);
+    let Some(t) = &st.track else { return ui.empty(a, g::PLAY, "Nothing is playing", "") };
+    if ui.d == Design::Blocks {
+        ui.c = on_color(&ui.c, tint);
+        (ui.c.accent, ui.c.on_accent) = (ui.c.text, tint);
+        ui.p.fill(all, 28.0, tint);
+    }
+    let c = ui.c;
+    let ink = if ui.d == Design::Blocks { c.text } else { tint };
+    let mut head = a.cut_top(32.0);
+    a.cut_top(8.0);
+    ui.icon_button(head.cut_left(32.0).center(30.0, 30.0), g::BACK, tr("Back"), Act::Open(What::Home));
+    ui.icon_button(head.cut_right(32.0).center(30.0, 30.0), g::CLOSE, tr("Close"), Act::Close);
+    if t.sources > 1 {
+        ui.icon_button(head.cut_right(32.0).center(30.0, 30.0), g::CAST, tr("Another player"), Act::Media(smooth_platform::media::Cmd::Other));
+    }
+    ui.center(&st.app_name(&t.app), head, 12.5, 600, c.dim);
+    let v = if t.duration > 0.0 { (t.now() / t.duration) as f32 } else { 0.0 };
+    let place = a.cut_top(284.0);
+    a.cut_top(14.0);
+    let (r, q) = match ui.d {
+        Design::Dials => (place.center(248.0, 248.0), 124.0),
+        d => (place.center(284.0, 284.0), d.round() + 6.0),
+    };
+    if ui.d == Design::Dials {
+        ui.p.ring(place.cx(), place.cy(), 137.0, 7.0, v, ink, c.track);
+    }
+    match &st.cover {
+        Some(k) => ui.p.image(&k.1, r, q, 1.0),
+        None => {
+            ui.p.fill(r, q, c.track);
+            ui.picture(&IconRef::App(t.app.clone()), r.center(80.0, 80.0));
+        }
+    }
+    if let Some(act) = player_target(st, &t.app) {
+        ui.spot(r, tr("Open"), q, act).detail = t.title.clone();
+    }
+    ui.center(&t.title, a.cut_top(26.0), 18.0, 600, c.text);
+    ui.center(if t.artist.is_empty() { tr("Unknown artist") } else { &t.artist }, a.cut_top(20.0), 13.0, 400, c.dim);
+    a.cut_top(6.0);
+    let line = a.cut_top(16.0);
+    if t.duration > 0.0 {
+        if ui.d == Design::Steps {
+            for i in 0..48 {
+                let x = line.x + line.w * i as f32 / 48.0;
+                ui.p.fill(rect(x, line.y + 1.0, 3.6, 14.0), 1.8, if (i as f32 + 0.5) / 48.0 < v { ink } else { c.track });
+            }
+        } else {
+            let bar = rect(line.x, line.cy() - 2.5, line.w, 5.0);
+            ui.p.fill(bar, 2.5, c.track);
+            ui.p.fill(rect(bar.x, bar.y, (bar.w * v).max(5.0), 5.0), 2.5, ink);
+            if t.can_seek {
+                ui.p.circle(bar.x + bar.w * v, bar.cy(), 6.0, ink.mix(c.text, 0.3));
+            }
+        }
+        if t.can_seek {
+            let s = ui.spot(line, tr("Position"), 0.0, Act::Slide(Slide::Seek));
+            (s.role, s.glow, s.value) = (Role::Slider, None, v);
+        }
+        let times = a.cut_top(16.0);
+        ui.text(&countdown(t.now() as i64), times, 11.5, 400, c.dim);
+        ui.right(&countdown(t.duration as i64), times, 11.5, 400, c.dim);
+    }
+    use smooth_platform::media::Cmd;
+    transport_keys(ui, a.cut_top(38.0), t.playing, t.can_prev.then_some(Cmd::Prev), Some(Cmd::Toggle), t.can_next.then_some(Cmd::Next));
+    a.cut_top(10.0);
+    let volume = if st.sound.muted { 0.0 } else { st.sound.volume };
+    ui.slider(a.cut_top(36.0), volume, Some(super::bar::volume_glyph(st)), tr("Volume"), Slide::Volume);
 }
 
 pub(super) fn transport_keys(
