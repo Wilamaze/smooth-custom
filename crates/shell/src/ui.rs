@@ -273,11 +273,12 @@ impl<'a, 'p> Ui<'a, 'p> {
     }
     /// Corners of what is highlighted: as round as the view says, unless the style is not round at all.
     pub fn lit_round(&self, q: f32) -> f32 {
+        // The less round somebody wants it, the less round this is, too.
+        let k = self.k.clamp(0.0, 1.0);
         match self.d {
             Design::Mosaic => 0.0,
-            _ if self.k <= 0.02 => 0.0,
-            Design::Equalizer | Design::List => q.min(9.0),
-            _ => q,
+            Design::Equalizer | Design::List => q.min(9.0) * k,
+            _ => q * k,
         }
     }
     /// Make an area clickable.
@@ -525,7 +526,7 @@ impl<'a, 'p> Ui<'a, 'p> {
             let ink = if *on && full { c.on_accent } else if *on { c.text } else { c.dim };
             self.center(label, cell.inset(4.0, 0.0), 12.5, if *on { 600 } else { 400 }, ink);
             let s = self.spot(cell, label, q, act.clone());
-            s.role = Role::Radio(*on);
+            (s.role, s.glow) = (Role::Radio(*on), Some(q));
         }
     }
     pub fn field(&mut self, r: Rect, f: Field, placeholder: &str, glyph: Option<char>, size: f32) {

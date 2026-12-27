@@ -790,7 +790,9 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
                 let n = st.agenda(d).len().min(3) as f32;
                 ui.p.circle(q.cx() + (k as f32 - (n - 1.0) / 2.0) * 5.0, q.bottom() - 6.5, 1.7, if on { c.on_accent } else { c.accent });
             }
-            ui.spot(q, &long_date(d), 12.0, Act::Day(d)).role = Role::Radio(on);
+            // Like the one that is chosen.
+            let s = ui.spot(q, &long_date(d), round, Act::Day(d));
+            (s.role, s.glow) = (Role::Radio(on), Some(round));
         }
     }
     a.cut_top(8.0);

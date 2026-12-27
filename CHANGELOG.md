@@ -3,6 +3,13 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 2.4.3
+
+### Fixed
+
+- What lights up on the bar has the corners of the bar, however round or square you made it.
+- The play button, the days of the calendar and the round buttons in quick settings no longer get a square behind them.
+
 ## 2.4.2
 
 ### Fixed

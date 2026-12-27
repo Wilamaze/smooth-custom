@@ -282,6 +282,7 @@ impl<'a> Painter<'a> {
         }
     }
     pub fn circle(&self, x: f32, y: f32, radius: f32, col: Color) {
+        self.note(rect(x - radius, y - radius, 2.0 * radius, 2.0 * radius), radius);
         if let Some(b) = self.brush(col) {
             unsafe { self.dc.FillEllipse(&D2D1_ELLIPSE { point: v2(x, y), radiusX: radius, radiusY: radius }, &b) }
         }

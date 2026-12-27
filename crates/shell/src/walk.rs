@@ -312,6 +312,15 @@ fn walks_through_everything() {
     };
     ok!(w, lit.len() >= 3 && lit.iter().all(|q| *q == Some(32.0)), "{lit:?}");
     w.close();
+    // What fills the pill has its corners, whatever those are.
+    for k in [0.0, 0.2, 0.5, 1.0, 2.0] {
+        w.a.set(|c| c.look.colors.round = k);
+        w.wait(150);
+        let s = w.a.screens[0].surface(Slot::Bar(Island::Pill)).unwrap();
+        let q = s.glass.target().radius / w.a.screens[0].scale;
+        let all: Vec<_> = s.page.order().into_iter().filter_map(|p| s.page.spot(p)).filter(|x| x.r.w > s.rect.w - 2.0).map(|x| x.glow.unwrap_or(q)).collect();
+        ok!(w, !all.is_empty() && all.iter().all(|g| (g - q).abs() < 0.6), "corners {k}: {all:?} on {q}");
+    }
     w.a.set(|c| {
         c.look.everywhere(Design::Classic);
         c.look.colors.round = 1.0;

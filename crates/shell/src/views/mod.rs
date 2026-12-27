@@ -253,6 +253,15 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Welcome(n) => welcome::draw(ui, *n),
     }
     fit(ui);
+    // What fills all of a panel or of an island has its corners. Nobody draws that one: it is the glass itself.
+    let a = ui.p.area();
+    let own = radius(ui.st, w, a.h);
+    for s in &mut ui.out.spots {
+        let r = s.lit.unwrap_or(s.r);
+        if s.glow.is_some() && r.x < a.x + 2.0 && r.y < a.y + 2.0 && r.right() > a.right() - 2.0 && r.bottom() > a.bottom() - 2.0 {
+            s.glow = Some(own);
+        }
+    }
 }
 /// What lights up under the pointer has the shape of what lies there: a circle on a circle, square on a square.
 fn fit(ui: &mut Ui) {

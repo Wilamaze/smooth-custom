@@ -306,8 +306,9 @@ fn small(ui: &mut Ui, r: Rect, glyph: char, label: &str, on: Option<bool>, act: 
         }
     }
     let tip = (ui.d == Design::Compact).then(|| label.to_string());
+    let circle = (ui.d == Design::Bubble).then(|| rect(r.cx() - 24.0, r.y, 48.0, 48.0));
     let s = ui.spot(r, label, q, act);
-    s.tip = tip;
+    (s.tip, s.lit) = (tip, circle);
     if let Some(v) = on {
         s.role = Role::Toggle(v);
     }
