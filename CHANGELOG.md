@@ -3,6 +3,16 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 2.4.2
+
+### Fixed
+
+- What lights up under the pointer always has the shape of what it lies on: round on a round cover, square where you made everything square.
+- With square corners the small choices in the settings are square, too.
+- The shadow of a window has the same corners as the window.
+- The button to enlarge the music works in the small player above the bar as well. It opens the home panel with the large cover.
+- In the player the icons line up with the time below them.
+
 ## 2.4.1
 
 ### Better

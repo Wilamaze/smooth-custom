@@ -7,6 +7,7 @@ use crate::gfx::Gfx;
 use smooth_motion::{Animated, Spring};
 use smooth_shapes::color::{Color, Palette};
 use smooth_shapes::{rect, Rect};
+use std::collections::HashMap;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -40,23 +41,33 @@ pub enum Backdrop {
 #[derive(Clone)]
 pub struct GlassStyle {
     pub backdrop: Backdrop,
-    pub shadow: CompositionNineGridBrush,
-    pub shadow_reach: f32,
+    gfx: Rc<Gfx>,
+    strength: f32,
+    shadow_reach: f32,
+    /// One for every kind of corner there is on this screen.
+    shadows: Rc<RefCell<HashMap<u32, CompositionNineGridBrush>>>,
 }
 
 impl GlassStyle {
     pub fn new(gfx: &Rc<Gfx>, backdrop: Backdrop, scale: f32, strength: f32) -> Result<GlassStyle> {
-        let (reach, corner) = ((34.0 * scale).round(), (22.0 * scale).round());
-        let inset = reach + corner;
+        Ok(GlassStyle { backdrop, gfx: gfx.clone(), strength, shadow_reach: (34.0 * scale).round(), shadows: Default::default() })
+    }
+    /// The shadow of something with such corners, in whole pixels.
+    fn shadow(&self, corner: u32) -> Result<CompositionNineGridBrush> {
+        if let Some(b) = self.shadows.borrow().get(&corner) {
+            return Ok(b.clone());
+        }
+        let inset = self.shadow_reach + corner as f32;
         let n = (inset * 2.0) as u32 + 2;
-        let px = shadow_pixels(n, reach, corner, strength);
-        let layer = gfx.layer()?;
+        let px = shadow_pixels(n, self.shadow_reach, corner as f32, self.strength);
+        let layer = self.gfx.layer()?;
         layer.paint(n as f32, n as f32, 1.0, |p| p.raw(n, n, &px))?;
         layer.stretch()?;
-        let nine = gfx.compositor.CreateNineGridBrush()?;
+        let nine = self.gfx.compositor.CreateNineGridBrush()?;
         nine.SetInsets(inset)?;
         nine.SetSource(layer.brush())?;
-        Ok(GlassStyle { backdrop, shadow: nine, shadow_reach: reach })
+        self.shadows.borrow_mut().insert(corner, nine.clone());
+        Ok(nine)
     }
 }
 
@@ -107,6 +118,9 @@ pub struct Glass {
     fade_until: Cell<Option<Instant>>,
     /// Blurs what other glass of the same window shows underneath.
     frost: RefCell<Option<SpriteVisual>>,
+    /// What it is made of, and the corners its shadow has now.
+    made: RefCell<Option<GlassStyle>>,
+    shaded: Cell<Option<u32>>,
 }
 
 const NAMES: [&HSTRING; 5] = [h!("px"), h!("py"), h!("w"), h!("h"), h!("r")];
@@ -182,6 +196,8 @@ impl Glass {
             lifted: Cell::new(0.0),
             fade_until: Cell::new(None),
             frost: RefCell::new(None),
+            made: RefCell::new(None),
+            shaded: Cell::new(None),
         })
     }
 
@@ -261,7 +277,9 @@ impl Glass {
         rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.rim.alpha(p.rim.a * 0.3)))?)?;
         self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?.SetStrokeBrush(&rim)?;
 
-        self.shadow.SetBrush(&s.shadow)?;
+        self.made.replace(Some(s.clone()));
+        self.shaded.set(None);
+        self.shade(self.target())?;
         let r = s.shadow_reach;
         self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {r}, g.py - g.h * g.ay - {r} + {}, 0)", (r * 0.18).round())))?)?;
         self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)
@@ -300,8 +318,18 @@ impl Glass {
         self.move_to(shape, None)
     }
 
+    /// The shadow has the corners of the glass.
+    fn shade(&self, s: Shape) -> Result<()> {
+        let corner = s.radius.min(s.rect.h / 2.0).max(0.0).round() as u32;
+        if let Some(m) = self.made.borrow().as_ref().filter(|_| self.shaded.get() != Some(corner)) {
+            self.shadow.SetBrush(&m.shadow(corner)?)?;
+            self.shaded.set(Some(corner));
+        }
+        Ok(())
+    }
     /// Head for a shape. `None` jumps there.
     pub fn move_to(&self, s: Shape, spring: Option<Spring>) -> Result<()> {
+        self.shade(s)?;
         let now = Instant::now();
         let target = self.numbers(s);
         let mut vals = self.values.borrow_mut();
@@ -502,4 +530,22 @@ pub fn scale(v: &impl Interface, from: Option<f32>, to: f32, on: Option<Spring>,
 /// Quick start, long soft landing.
 pub fn ease(c: &Compositor) -> Result<CubicBezierEasingFunction> {
     c.CreateCubicBezierEasingFunction(Vector2 { X: 0.16, Y: 1.0 }, Vector2 { X: 0.3, Y: 1.0 })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_shadow_has_the_corners_of_what_casts_it() {
+        let reach = 34.0;
+        let dark = |corner: f32, out: f32| {
+            // So far from the corner of the box, on its diagonal.
+            let n = ((reach + corner) * 2.0) as u32 + 2;
+            let at = (reach - out) as usize;
+            shadow_pixels(n, reach, corner, 1.0)[(at * n as usize + at) * 4 + 3]
+        };
+        assert!(dark(0.0, 1.0) > 150, "right at a square corner it is dark");
+        assert!(dark(28.0, 1.0) < 90, "outside of a round one it is not");
+        assert!(dark(0.0, 1.0) > dark(10.0, 1.0) && dark(10.0, 1.0) > dark(28.0, 1.0));
+    }
 }

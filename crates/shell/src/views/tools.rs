@@ -122,7 +122,7 @@ fn notes(ui: &mut Ui, mut a: Rect) {
         let b = r.cut_left(w);
         r.cut_left(6.0);
         let on = st.book == book;
-        ui.plate(b, 11.0, if on { c.raised } else { c.card });
+        ui.plate(b, ui.small_round(b.h).min(11.0), if on { c.raised } else { c.card });
         ui.center(&name, b.inset(8.0, 0.0), 12.5, if on { 600 } else { 400 }, if on { c.text } else { c.dim });
         ui.spot(b, &name, 11.0, Act::Book(book)).role = Role::Radio(on);
     }

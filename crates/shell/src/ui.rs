@@ -506,6 +506,8 @@ impl<'a, 'p> Ui<'a, 'p> {
             Design::Equalizer => 7.0,
             _ => 12.0,
         };
+        // Square when somebody wants everything square.
+        let q = q * self.k.min(1.0);
         if list {
             self.p.fill(rect(r.x, r.bottom() - 1.0, r.w, 1.0), 0.0, c.line);
         } else {

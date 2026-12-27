@@ -307,6 +307,8 @@ fn other(ui: &mut Ui, r: Rect, i: usize) {
     let Some(o) = st.track.as_ref().and_then(|t| t.others.get(i)) else { return };
     ui.plate(r, ui.round() * 0.8, c.card);
     let mut a = r.inset(11.0, 0.0);
+    // The last button is right below the one for the settings.
+    a.w += 8.0;
     if o.can {
         let (glyph, label, b) = if o.playing { (g::PAUSE, tr("Pause"), Button::Pause) } else { (g::PLAY, tr("Play"), Button::Play) };
         if o.can_next {
@@ -392,8 +394,11 @@ fn media(ui: &mut Ui, r: Rect) {
     }
     a.cut_left(14.0);
     let mut top = a.cut_top(40.0);
-    let b = top.cut_right(30.0);
-    ui.icon_button(rect(b.x, b.y, 28.0, 28.0), g::GROW, "Larger", Act::BigMusic);
+    // The icons end where the line and the time below them do.
+    let b = top.cut_right(22.0);
+    if st.cfg.home.media {
+        ui.icon_button(rect(b.x, b.y, 28.0, 28.0), g::GROW, "Larger", Act::BigMusic);
+    }
     if t.sources > 1 {
         let b = top.cut_right(30.0);
         ui.icon_button(rect(b.x, b.y, 28.0, 28.0), g::CAST, tr("Another player"), Act::Media(smooth_platform::media::Cmd::Other));
@@ -471,7 +476,9 @@ fn strip(ui: &mut Ui, r: Rect, tint: Color) {
         ui.spot(cover, tr("Open"), 9.0, act).detail = t.title.clone();
     }
     a.cut_left(12.0);
-    ui.icon_button(a.cut_right(28.0).center(28.0, 28.0), g::GROW, "Larger", Act::BigMusic);
+    if st.cfg.home.media {
+        ui.icon_button(a.cut_right(28.0).center(28.0, 28.0), g::GROW, "Larger", Act::BigMusic);
+    }
     let keys = a.cut_right(132.0);
     let artist = if t.artist.is_empty() { tr("Unknown artist") } else { &t.artist };
     ui.text(&t.title, rect(a.x, a.y + 5.0, a.w, 20.0), 13.5, 600, c.text);

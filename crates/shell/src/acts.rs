@@ -309,6 +309,11 @@ impl App {
                 self.st.month ^= true;
                 self.dirty |= topic::VIEW;
             }
+            // From the small player next to the pill there is nothing to grow into, so the home panel opens with it.
+            Act::BigMusic if self.panel() == Some(&What::Player) => {
+                self.st.big_music = true;
+                self.open(What::Home, Some(at.monitor), None);
+            }
             Act::BigMusic => {
                 self.st.big_music ^= true;
                 self.dirty |= topic::MEDIA | topic::VIEW;

@@ -299,7 +299,23 @@ fn walks_through_everything() {
         };
         same!(w, round, 0.0, "{island:?}");
     }
-    w.a.set(|c| c.look.everywhere(Design::Classic));
+    // A circle stays one, however square the rest is, and so does what lights up on it.
+    w.a.set(|c| {
+        c.look.everywhere(Design::Bubble);
+        c.look.colors.round = 0.0;
+    });
+    w.a.open(What::Quick(Quick::Main), None, None);
+    w.wait(400);
+    let lit = {
+        let s = w.a.screens[0].surface(STATUS).unwrap();
+        s.page.order().into_iter().filter_map(|p| s.page.spot(p)).filter(|s| (s.r.w, s.r.h) == (64.0, 64.0)).map(|s| s.glow).collect::<Vec<_>>()
+    };
+    ok!(w, lit.len() >= 3 && lit.iter().all(|q| *q == Some(32.0)), "{lit:?}");
+    w.close();
+    w.a.set(|c| {
+        c.look.everywhere(Design::Classic);
+        c.look.colors.round = 1.0;
+    });
 
     w.at("lists of four");
     w.a.st.notes = (0..9).map(|i| smooth_platform::notify::Note { id: i, app: "App".into(), aumid: String::new(), title: format!("Title {i}"), body: "Words".into(), at: 0, face: None, link: None }).collect();
@@ -387,6 +403,10 @@ fn walks_through_everything() {
         w.move_to(at);
         w.wait(600);
         same!(w, w.a.panel(), Some(&What::Player), "it left before one could press");
+        w.press(Slot::Pop, |a| matches!(a, Act::BigMusic));
+        same!(w, (w.a.panel(), w.a.st.big_music), (Some(&What::Home), true), "larger does nothing");
+        w.a.st.big_music = false;
+        w.close();
     }
     w.move_to((300.0, 300.0));
     w.wait(900);
