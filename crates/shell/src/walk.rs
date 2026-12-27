@@ -173,7 +173,7 @@ fn walks_through_everything() {
     w.a.set(|c| c.bar.floating_panels = false);
 
     w.at("a call and downloads");
-    w.a.st.call = Some(Call { exe: "discord.exe".into(), since: Instant::now(), quiet: false, voice: Some(Default::default()), deaf: false, muted: false, asked: [None, None] });
+    w.a.st.call = Some(Call { exe: "discord.exe".into(), since: Instant::now(), quiet: false, voice: Some(Default::default()), deaf: false, muted: false });
     w.a.st.downloads = vec![Download { name: "a.zip".into(), have: 5_000_000, total: Some(9_000_000), speed: 1e6, done: false, place: String::new() }];
     w.a.dirty |= topic::ALL;
     w.wait(500);
@@ -258,7 +258,15 @@ fn walks_through_everything() {
         w.wait(120);
     }
     same!(w, w.a.st.cfg.look.theme(None), Some(0), "a switch took the theme off");
-    w.a.act(Act::ThemeDelete(0), w.a.keyboard());
+    w.a.act(Act::MixNew, w.a.keyboard());
+    w.a.act(Act::MixNew, w.a.keyboard());
+    w.wait(200);
+    same!(w, (w.a.st.mix, w.a.st.cfg.look.themes.len()), (Some(Mix::Theme(2)), 3));
+    for _ in 0..3 {
+        w.a.act(Act::ThemeDelete(0), w.a.keyboard());
+        w.wait(60);
+    }
+    same!(w, w.a.st.cfg.look.themes.len(), 0);
     w.a.act(Act::Finer, w.a.keyboard());
     w.a.act(Act::Mix(Some(Mix::Accent)), w.a.keyboard());
     w.wait(200);
@@ -280,6 +288,18 @@ fn walks_through_everything() {
     w.fits(slot);
     w.a.st.mixer = false;
     w.close();
+
+    w.at("the highlight is as square as the style");
+    w.a.set(|c| c.look.everywhere(Design::Mosaic));
+    w.wait(200);
+    for (island, s) in [Island::Status, Island::Pill, Island::Apps].map(|i| (i, Slot::Bar(i))) {
+        let round = {
+            let s = w.a.screens[0].surface(s).unwrap();
+            s.page.order().into_iter().filter_map(|p| s.page.spot(p).and_then(|s| s.glow)).fold(0.0, f32::max)
+        };
+        same!(w, round, 0.0, "{island:?}");
+    }
+    w.a.set(|c| c.look.everywhere(Design::Classic));
 
     w.at("lists of four");
     w.a.st.notes = (0..9).map(|i| smooth_platform::notify::Note { id: i, app: "App".into(), aumid: String::new(), title: format!("Title {i}"), body: "Words".into(), at: 0, face: None, link: None }).collect();

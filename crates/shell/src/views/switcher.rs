@@ -122,7 +122,7 @@ pub fn draw(ui: &mut Ui) {
         let r = rect(left + x * w, a.y + y * h, w, h).inset(4.0, 4.0);
         let on = i == st.selected;
         if on {
-            ui.out.ring = Some((r, 16.0));
+            ui.out.ring = Some((r, ui.lit_round(16.0)));
         }
         let s = ui.spot(r, &win.title, 16.0, Act::Window(*hwnd));
         s.role = Role::Radio(on);
@@ -175,7 +175,7 @@ fn other(ui: &mut Ui, mut a: Rect, style: Switching) {
                 let r = on_wheel(by);
                 let r = rect(a.x + r.x * k, a.y + r.y * k, r.w * k, r.h * k);
                 if by == 0 {
-                    ui.out.ring = Some((r.inset(-5.0, -5.0), 16.0));
+                    ui.out.ring = Some((r.inset(-5.0, -5.0), ui.lit_round(16.0)));
                 }
                 shot(ui, r, i);
                 spot(ui, r, i, 11.0);
@@ -197,7 +197,7 @@ fn other(ui: &mut Ui, mut a: Rect, style: Switching) {
                 let r = list.cut_top(LINE).inset(0.0, 2.0);
                 if i == at {
                     ui.p.fill(r, 11.0, c.raised);
-                    ui.out.ring = Some((r, 11.0));
+                    ui.out.ring = Some((r, ui.lit_round(11.0)));
                 }
                 spot(ui, r, i, 11.0);
                 let mut q = r.inset(11.0, 0.0);
@@ -220,7 +220,7 @@ fn other(ui: &mut Ui, mut a: Rect, style: Switching) {
                 let r = rect(left + x * ICON, a.y + y * ICON, ICON, ICON).inset(5.0, 5.0);
                 if i == at {
                     ui.p.fill(r, 18.0, c.raised);
-                    ui.out.ring = Some((r, 18.0));
+                    ui.out.ring = Some((r, ui.lit_round(18.0)));
                 }
                 spot(ui, r, i, 18.0);
                 ui.picture(&icon(i), r.center(48.0, 48.0));

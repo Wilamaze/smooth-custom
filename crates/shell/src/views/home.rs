@@ -57,6 +57,11 @@ fn music(st: &State, ctx: Ctx) -> (f32, bool) {
 /// What there is under a large cover.
 const UNDER: f32 = 14.0 + 12.0 + 24.0 + 19.0 + 8.0 + 16.0 + 16.0 + 36.0 + 10.0 + 34.0 + 12.0;
 
+/// What else plays, below the music.
+const OTHER: f32 = 42.0;
+fn others(st: &State) -> usize {
+    st.track.as_ref().filter(|_| st.cfg.home.media).map_or(0, |t| t.others.len().min(4))
+}
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     let y = rest(st, ctx) + if st.cfg.home.media && st.track.is_some() { music(st, ctx).0 + 10.0 } else { 0.0 };
     (W, y.min(ctx.h - 24.0))
@@ -71,6 +76,9 @@ fn rest(st: &State, ctx: Ctx) -> f32 {
 fn without_list(st: &State) -> f32 {
     let h = &st.cfg.home;
     let mut y = PAD + 50.0 + 12.0;
+    if others(st) > 0 {
+        y += others(st) as f32 * OTHER + 8.0;
+    }
     if h.timer {
         y += 52.0 + 10.0;
     }
@@ -126,6 +134,12 @@ pub fn draw(ui: &mut Ui) {
             media(ui, r);
         }
         a.cut_top(10.0);
+        for i in 0..others(st) {
+            other(ui, a.cut_top(OTHER).inset(0.0, 1.5), i);
+        }
+        if others(st) > 0 {
+            a.cut_top(8.0);
+        }
     }
     if h.timer {
         timer(ui, a.cut_top(52.0));
@@ -273,7 +287,7 @@ fn title(ui: &mut Ui, mut head: Rect) {
     }
 }
 
-fn player_target(st: &State, source: &str) -> Option<Act> {
+pub fn player_target(st: &State, source: &str) -> Option<Act> {
     if source.is_empty() {
         return None;
     }
@@ -286,11 +300,36 @@ fn player_target(st: &State, source: &str) -> Option<Act> {
     Some(Act::Launch(st.apps[idx].id.clone()))
 }
 
+/// Something else that plays: a click goes to where it does, the button starts and stops it.
+fn other(ui: &mut Ui, r: Rect, i: usize) {
+    use smooth_platform::media::{Button, Cmd};
+    let (st, c) = (ui.st, ui.c);
+    let Some(o) = st.track.as_ref().and_then(|t| t.others.get(i)) else { return };
+    ui.plate(r, ui.round() * 0.8, c.card);
+    let mut a = r.inset(11.0, 0.0);
+    if o.can {
+        let (glyph, label, b) = if o.playing { (g::PAUSE, tr("Pause"), Button::Pause) } else { (g::PLAY, tr("Play"), Button::Play) };
+        ui.icon_button(a.cut_right(30.0).center(30.0, 30.0), glyph, label, Act::Media(Cmd::Preview(o.key, b)));
+    } else {
+        ui.p.icon(g::RIGHT, a.cut_right(30.0), 10.0, c.faint);
+    }
+    a.cut_right(6.0);
+    let hit = rect(r.x, r.y, a.right() - r.x, r.h);
+    ui.spot(hit, &format!("{}: {}", tr("Open"), o.title), ui.round() * 0.8, Act::GoTo(i + 1)).tip = Some("Go to where it plays".into());
+    ui.picture(&IconRef::App(o.app.clone()), a.cut_left(24.0).center(22.0, 22.0));
+    a.cut_left(11.0);
+    let w = ui.p.measure(&o.title, 13.0, 600).min(a.w);
+    ui.text(&o.title, a, 13.0, 600, if o.playing || !o.can { c.text } else { c.dim });
+    if !o.artist.is_empty() && a.w - w > 50.0 {
+        ui.text(&o.artist, rect(a.x + w + 9.0, a.y, a.w - w - 9.0, a.h), 12.0, 400, c.dim);
+    }
+}
+
 fn media(ui: &mut Ui, r: Rect) {
     let (st, c) = (ui.st, ui.c);
     let Some(t) = &st.track else { return };
     let tint = music_color(st);
-    let open = player_target(st, &t.app);
+    let open = player_target(st, &t.app).map(|_| Act::GoTo(0));
     let full = ui.d == Design::Poster;
     let c = if full { on_color(&c, tint) } else { c };
     let ink = if full { c.text } else { tint };
@@ -406,7 +445,7 @@ fn strip(ui: &mut Ui, r: Rect, tint: Color) {
         Some(k) => ui.p.image(&k.1, cover, ui.small_round(24.0), 1.0),
         None => ui.picture(&IconRef::App(t.app.clone()), cover.center(32.0, 32.0)),
     }
-    if let Some(act) = player_target(st, &t.app) {
+    if let Some(act) = player_target(st, &t.app).map(|_| Act::GoTo(0)) {
         ui.spot(cover, tr("Open"), 9.0, act).detail = t.title.clone();
     }
     a.cut_left(12.0);
@@ -462,7 +501,7 @@ fn large(ui: &mut Ui, r: Rect, below: bool) {
             ui.picture(&IconRef::App(t.app.clone()), pic.center(72.0, 72.0));
         }
     }
-    if let Some(act) = player_target(st, &t.app) {
+    if let Some(act) = player_target(st, &t.app).map(|_| Act::GoTo(0)) {
         ui.spot(pic, tr("Open"), q, act).detail = t.title.clone();
     }
     // Out of the way of the words: in the corner, beside the cover when that leaves room for it.

@@ -642,6 +642,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         can_prev: true,
         can_seek: true,
         sources: 2,
+        others: vec![],
     });
     let dev = |id: &str, name: &str, h| os::audio::Device { id: id.into(), name: name.into(), headphones: h };
     let ses = |exe: &str, volume, muted| os::audio::Session { exe: exe.into(), volume, muted, playing: true };
@@ -653,10 +654,6 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         sessions: vec![ses(r"C:\Windows\explorer.exe", 0.8, false), ses(r"C:\Windows\notepad.exe", 0.4, true), ses("", 0.5, false)],
         mic: "c".into(),
         mic_muted: false,
-        call_in: vec![],
-        call_out: vec![],
-        call_own: Default::default(),
-        mics: vec![dev("c", "Headset microphone", false), dev("d", "Webcam", false)],
     };
     let wifi = |s: &str, signal, secure, known, connected| os::net::Wifi { ssid: s.into(), signal, secure, known, connected, profile: String::new() };
     let bt = |n: &str, connected, battery| os::net::Bluetooth { name: n.into(), connected, battery };
@@ -749,7 +746,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
 fn busy(st: &mut State) {
     st.cfg.bar.settle();
     let ago = Instant::now().checked_sub(Duration::from_secs(754)).unwrap_or_else(Instant::now);
-    st.call = Some(Call { exe: "Notes".into(), since: ago, quiet: false, voice: None, deaf: false, muted: false, asked: [None, None] });
+    st.call = Some(Call { exe: "Notes".into(), since: ago, quiet: false, voice: None, deaf: false, muted: false });
     st.sound.mic_muted = true;
     st.sound.sessions.push(os::audio::Session { exe: "Notes".into(), volume: 0.55, muted: false, playing: true });
     let one = |name: &str, have, total, speed, done| smooth_core::downloads::Download { name: name.into(), have, total, speed, done, place: "C:\\".into() };

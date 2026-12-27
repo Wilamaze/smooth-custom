@@ -200,7 +200,7 @@ fn rail(ui: &mut Ui, r: Rect, all: &[(char, f32)]) {
             ui.out.sprites.push(Sprite { key: "bubble".into(), r: b, draw: Drawn::Bubble(*l), magnify: false });
         }
         if on {
-            ui.out.ring = Some((mark, mark.h / 2.0));
+            ui.out.ring = Some((mark, ui.lit_round(mark.h / 2.0)));
         }
         ui.center(&l.to_string(), q, (line * 0.62).min(11.0), 600, if on { c.accent } else { c.faint });
         ui.spot(q, &format!("Go to {l}"), mark.h / 2.0, Act::Letter(i)).role = Role::Radio(on);
@@ -426,7 +426,7 @@ fn results(ui: &mut Ui, mut a: Rect) {
         let r = a.cut_top(ROW);
         let q = r.inset(0.0, 1.5);
         if i == st.selected {
-            ui.out.ring = Some((q, 13.0));
+            ui.out.ring = Some((q, ui.lit_round(13.0)));
         }
         let s = ui.spot(q, &format!("{}. {}", h.title, h.kind), 13.0, Act::Result(i));
         s.role = Role::Radio(i == st.selected);

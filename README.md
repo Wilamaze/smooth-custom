@@ -23,7 +23,8 @@ blocks it, leave it blocked and open an issue here.
 - Eight styles for the shapes of the panels, and any colours with each of them: six themes to begin with, and your own made with a
   colour wheel. For all panels or each its own, see-through, with outlines or a picture behind them if you like.
 - Icons grow a little under the pointer, or a lot, and then they come out of the bar. A dot below an app shows that it is open.
-- During a call in Discord there are buttons for its Mute and Deafen, and a microphone and speakers for it alone, and while something downloads there is a ring that shows how far it is.
+- Everything that plays is in the home panel, one below the other, and a click goes to the app or the very tab of the browser.
+- During a call in Discord there are buttons for its Mute and Deafen, and while something downloads there is a ring that shows how far it is.
 - Notes in plain text files, a calculator, spaces that open apps in their places and websites with them, and tiling of windows.
 - Alt+Tab in five styles, and the volume of a single app with the mouse wheel.
 - Start has folders, all apps by letter, and a place for hidden apps. It has no pins of its own.
@@ -42,9 +43,10 @@ blocks it, leave it blocked and open an issue here.
 - It reads notifications to show them. It keeps a clipboard history on the PC, which can be switched off in the settings.
 - During a call in Discord its buttons press Discord's own Mute and Deafen, the way a screen reader does. It reads whether
   those are on and whether the call goes on, and nothing else there. When it cannot find them it mutes the microphone in
-  Windows instead, and undoes that when the call ends. A microphone or speakers chosen for Discord are set in the volume mixer
-  of Windows, which keeps them. It knows about a call because Windows says which program uses the
+  Windows instead, and undoes that when the call ends. It knows about a call because Windows says which program uses the
   microphone.
+- To go to the tab in which something plays it looks for the title among the names of the browser's open tabs: when you click
+  on it, and when the home panel lists other tabs that were playing. It never looks at the pages.
 - It looks in your Downloads folder and at Steam's notes about games for what is being downloaded: names and sizes, never
   the history of a browser. This can be switched off.
 - It goes online for the weather (Open-Meteo) once you search for a town, for calendar links you add, and to GitHub when you

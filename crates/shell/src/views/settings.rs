@@ -82,7 +82,7 @@ pub fn draw(ui: &mut Ui, p: Page) {
         let on = x == p && find.is_empty();
         let (gl, name) = page(x);
         if on {
-            ui.out.ring = Some((r, 12.0));
+            ui.out.ring = Some((r, ui.lit_round(12.0)));
         }
         ui.spot(r, name, 12.0, Act::Open(What::Settings(x))).role = Role::Radio(on);
         let mut q = r.inset(11.0, 0.0);
@@ -464,7 +464,7 @@ fn rows(l: &mut List, p: Page) {
                 l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
             }
             l.section("Only when there is something");
-            l.toggle("Discord calls", "Mute, volume and devices while you are in a call", cfg.bar.calls, |c| {
+            l.toggle("Discord calls", "Mute, deafen and volume while you are in a call", cfg.bar.calls, |c| {
                 c.bar.calls ^= true;
                 c.bar.settle();
             });
@@ -716,7 +716,8 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("What stays here"));
             l.note(tr("There is no account and no tracking. Notes, clipboard and screen time live in one folder on this PC and are never sent anywhere."));
             l.note(tr("Login codes are forgotten when Smooth closes, unless you pin one. Notifications are only read while the home panel, the pill or login codes need them."));
-            l.note("During a Discord call the buttons on the bar press Discord\u{2019}s own Mute and Deafen, the way a screen reader does. Smooth reads whether those are on and whether the call goes on, and nothing else there. The microphone and speakers you choose for it are set in the volume mixer of Windows, for Discord alone.");
+            l.note("During a Discord call the buttons on the bar press Discord\u{2019}s own Mute and Deafen, the way a screen reader does. Smooth reads whether those are on and whether the call goes on, and nothing else there.");
+            l.note("A click on a song or video from a browser goes to its tab. For that Smooth looks for its title among the names of the open tabs, only then and while the home panel shows other tabs that play. It never looks at the pages.");
             l.toggle(tr("Remember what I copy"), tr("Passwords from password managers are always skipped"), cfg.feeds.clipboard, |c| c.feeds.clipboard ^= true);
             l.section(tr("What goes online"));
             l.note("Weather, once you choose a town: the name you type and the place\u{2019}s coordinates go to Open-Meteo, and when you open the map also those of points on it, wherever you move it. The map itself is part of Smooth. Calendars, once you add a link: it is read from that address every half hour, and nothing is sent. GitHub is asked for a new version only when you click Check for updates. Nothing else goes online by itself. Web searches and links open in your browser.");

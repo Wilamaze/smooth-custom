@@ -50,11 +50,8 @@ jobs:
         run: cargo test --locked -p smooth-compose -- --ignored --nocapture pictures_come_and_go
       - name: The buttons of another program are found and pressed
         run: cargo test --locked -p smooth-platform -- --ignored --nocapture presses_buttons_in_a_page 2>&1 | tee press.txt || { tail -4 press.txt | tr '\r\n' '  ' | sed 's/^/::error::/'; exit 1; }
-      - name: Windows can give one app a microphone of its own
-        run: |
-          # Servers have the sound switched off.
-          net start audiosrv || true
-          cargo test --locked -p smooth-platform -- --ignored --nocapture windows_gives_apps_devices_of_their_own 2>&1 | tee devices.txt || { grep -A3 panicked devices.txt | head -8 | tr '\r\n' '  ' | sed 's/^/::error::/'; exit 1; }
+      - name: A click on what plays goes to its tab
+        run: cargo test --locked -p smooth-platform -- --ignored --nocapture goes_to_the_right_tab 2>&1 | tee tabs.txt || { grep -A3 panicked tabs.txt | head -8 | tr '\r\n' '  ' | sed 's/^/::error::/'; exit 1; }
       - name: Walk through every panel on a real screen
         env:
           SMOOTH_TEST: 1
@@ -68,6 +65,28 @@ jobs:
           name: release
           path: out
           if-no-files-found: error
+
+  # A browser that draws its tabs itself. It is installed here only, far from what gets released, and nothing waits for it.
+  vivaldi:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup update stable --no-self-update && rustup default stable
+      - name: Goes to the right tab in Vivaldi
+        continue-on-error: true
+        run: |
+          choco install vivaldi -y --no-progress > choco.txt 2>&1 || tail -5 choco.txt | tr '\r\n' '  ' | sed 's/^/::notice::/'
+          export SMOOTH_BROWSER="$(find "$LOCALAPPDATA/Vivaldi/Application" '/c/Program Files/Vivaldi/Application' -maxdepth 1 -name vivaldi.exe 2> /dev/null | head -1 | xargs -r -d '\n' cygpath -w)"
+          test -n "$SMOOTH_BROWSER" || { echo "::notice::Vivaldi is not there"; exit 1; }
+          cargo test --locked -p smooth-platform -- --ignored --nocapture goes_to_the_right_tab 2>&1 | tee tabs.txt || true
+          grep -E "song|panicked|test result" tabs.txt | head -6 | tr '\r\n' '  ' | sed 's/^/::notice::Vivaldi: /'
 
   # Only this may write, and it runs nothing but the steps below.
   publish:

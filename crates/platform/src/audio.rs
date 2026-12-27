@@ -34,15 +34,9 @@ pub struct Sound {
     pub device: String,
     pub devices: Vec<Device>,
     pub sessions: Vec<Session>,
-    /// The microphone for calls, empty when there is none, and all of them; the list only while somebody looks.
+    /// The microphone for calls, empty when there is none.
     pub mic: String,
     pub mic_muted: bool,
-    pub mics: Vec<Device>,
-    /// What Discord listens to and plays through right now, which need not be what Windows would give it.
-    pub call_in: Vec<String>,
-    pub call_out: Vec<String>,
-    /// The microphone and the output that Windows gives to Discord alone; empty: those of everything.
-    pub call_own: [String; 2],
 }
 #[derive(Clone, Debug)]
 pub enum Cmd {
@@ -52,8 +46,6 @@ pub enum Cmd {
     Step(i32),
     ToggleMute,
     Device(String),
-    /// Give a program that is recording or playing a device of its own; an empty one takes it back. `true`: a microphone.
-    Give(String, bool, String),
     Session(String, f32),
     SessionMute(String, bool),
     /// Mute the microphone that a program uses, or the usual one, for every program.
@@ -77,83 +69,6 @@ unsafe trait IPolicyConfig: IUnknown {
     fn SetDefaultEndpoint(&self, id: PCWSTR, role: ERole) -> HRESULT;
 }
 const POLICY: GUID = GUID::from_u128(0x870af99c_171d_4f9e_af0d_e63df40c2bc9);
-
-/// What the volume mixer of Windows uses to give one app another device. `IInspectable` and nineteen more come first.
-#[interface("ab3d4648-e242-459f-b02f-541c70306324")]
-unsafe trait IAppDevices: IUnknown {
-    fn a0(&self) -> HRESULT;
-    fn a1(&self) -> HRESULT;
-    fn a2(&self) -> HRESULT;
-    fn b0(&self) -> HRESULT;
-    fn b1(&self) -> HRESULT;
-    fn b2(&self) -> HRESULT;
-    fn b3(&self) -> HRESULT;
-    fn b4(&self) -> HRESULT;
-    fn b5(&self) -> HRESULT;
-    fn b6(&self) -> HRESULT;
-    fn b7(&self) -> HRESULT;
-    fn b8(&self) -> HRESULT;
-    fn b9(&self) -> HRESULT;
-    fn c0(&self) -> HRESULT;
-    fn c1(&self) -> HRESULT;
-    fn c2(&self) -> HRESULT;
-    fn c3(&self) -> HRESULT;
-    fn c4(&self) -> HRESULT;
-    fn c5(&self) -> HRESULT;
-    fn c6(&self) -> HRESULT;
-    fn c7(&self) -> HRESULT;
-    fn c8(&self) -> HRESULT;
-    fn SetPersistedDefaultAudioEndpoint(&self, pid: u32, flow: EDataFlow, role: ERole, id: *mut std::ffi::c_void) -> HRESULT;
-    fn GetPersistedDefaultAudioEndpoint(&self, pid: u32, flow: EDataFlow, role: ERole, id: *mut *mut std::ffi::c_void) -> HRESULT;
-}
-fn app_devices() -> Result<IAppDevices> {
-    unsafe { windows::Win32::System::WinRT::RoGetActivationFactory(h!("Windows.Media.Internal.AudioPolicyConfig")) }
-}
-/// Devices go by a longer name there.
-fn long_id(id: &str, input: bool) -> String {
-    let kind = if input { "{2eef81be-33fa-4800-9670-1cd474972c3f}" } else { "{e6327cad-dcec-4949-ae8a-991e976a79d2}" };
-    format!(r"\\?\SWD#MMDEVAPI#{id}#{kind}")
-}
-fn short_id(long: &str) -> String {
-    long.strip_prefix(r"\\?\SWD#MMDEVAPI#").and_then(|s| s.rsplit_once('#')).map_or(String::new(), |s| s.0.to_string())
-}
-fn flow(input: bool) -> EDataFlow {
-    if input { eCapture } else { eRender }
-}
-/// The device of its own that a program has.
-fn given(all: &IAppDevices, pid: u32, input: bool) -> Result<String> {
-    unsafe {
-        let mut id = HSTRING::new();
-        all.GetPersistedDefaultAudioEndpoint(pid, flow(input), eMultimedia, &mut id as *mut HSTRING as _).ok()?;
-        Ok(short_id(&id.to_string()))
-    }
-}
-fn give(all: &IAppDevices, pid: u32, input: bool, id: &str) -> Result<()> {
-    unsafe {
-        let id = if id.is_empty() { HSTRING::new() } else { HSTRING::from(long_id(id, input)) };
-        let raw = std::mem::transmute_copy::<HSTRING, *mut std::ffi::c_void>(&id);
-        let mut r = Ok(());
-        // Calls ask for the last one, but not every version of Windows has it here.
-        for role in [eConsole, eMultimedia] {
-            r = r.and(all.SetPersistedDefaultAudioEndpoint(pid, flow(input), role, raw).ok());
-        }
-        let _ = all.SetPersistedDefaultAudioEndpoint(pid, flow(input), eCommunications, raw);
-        r
-    }
-}
-/// The processes of a program that have to do with sound at the moment.
-fn processes(e: &IMMDeviceEnumerator, whose: &dyn Fn(&str) -> bool) -> Vec<u32> {
-    let mut out = vec![];
-    unsafe {
-        let Ok(all) = e.EnumAudioEndpoints(eAll, DEVICE_STATE_ACTIVE) else { return out };
-        for d in (0..all.GetCount().unwrap_or(0)).filter_map(|i| all.Item(i).ok()) {
-            out.extend(controls(&d).unwrap_or_default().iter().filter(|c| whose(&c.2)).filter_map(|c| c.0.GetProcessId().ok()));
-        }
-    }
-    out.sort();
-    out.dedup();
-    out
-}
 
 #[implement(IAudioEndpointVolumeCallback, IMMNotificationClient, IAudioSessionNotification, IAudioSessionEvents)]
 struct Listener(Box<dyn Fn()>);
@@ -439,13 +354,6 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                         }
                     }
                 }
-                Cmd::Give(exe, input, id) => {
-                    if let Ok(all) = app_devices() {
-                        for pid in processes(&e, &|p| p.eq_ignore_ascii_case(exe)) {
-                            let _ = give(&all, pid, *input, id);
-                        }
-                    }
-                }
                 Cmd::Watch(w) => watch = *w,
                 _ => {}
             }
@@ -456,14 +364,6 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
             }
             if !silenced.is_empty() {
                 now.mic_muted = silenced.iter().all(|v| v.GetMute().is_ok_and(|m| m.as_bool()));
-            }
-            if watch {
-                now.mics = devices(&e, eCapture).unwrap_or_default();
-                let of = |flow| in_use(&e, flow, &smooth_core::tasks::discord).iter().filter_map(|d| d.GetId().ok()).map(take).collect();
-                (now.call_in, now.call_out) = (of(eCapture), of(eRender));
-                if let (Some(pid), Ok(all)) = (processes(&e, &smooth_core::tasks::discord).first(), app_devices()) {
-                    now.call_own = [true, false].map(|input| given(&all, *pid, input).unwrap_or_default());
-                }
             }
             if let Some((d, v, _)) = &open {
                 now.volume = v.GetMasterVolumeLevelScalar().unwrap_or(0.0);
@@ -710,42 +610,6 @@ fn fft(re: &mut [f32], im: &mut [f32]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    /// Needs Windows 11.
-    #[test]
-    #[ignore]
-    fn windows_gives_apps_devices_of_their_own() {
-        crate::util::thread("test", || {});
-        unsafe {
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-        }
-        let all = app_devices().expect("not there");
-        // What it says to each question, so that one run tells everything.
-        let mut said = vec![];
-        let mut good = 0;
-        let mut pids = vec![("own", std::process::id())];
-        pids.extend(crate::wins::shell_pid().map(|p| ("shell", p)));
-        for (who, pid) in pids {
-            for input in [true, false] {
-                for role in [eConsole, eMultimedia, eCommunications] {
-                    let mut id = HSTRING::new();
-                    let r = unsafe { all.GetPersistedDefaultAudioEndpoint(pid, flow(input), role, &mut id as *mut HSTRING as _) };
-                    good += r.is_ok() as usize;
-                    said.push(format!("{who} {} {}: {:x} {id:?}", if input { "in" } else { "out" }, role.0, r.0));
-                }
-                said.push(format!("{who} set: {:?}", give(&all, pid, input, "").map_err(|e| e.code().0)));
-            }
-        }
-        let ends = enumerator().map(|e| [eRender, eCapture].map(|f| devices(&e, f).map_or(-1, |d| d.len() as i32)));
-        said.push(format!("devices {ends:?}"));
-        println!("{}", said.join("; "));
-        assert!(good > 0, "{}", said.join("; "));
-    }
-    #[test]
-    fn long_names_of_devices() {
-        let id = "{0.0.1.00000000}.{0f0f0f0f-1111-2222-3333-444444444444}";
-        assert_eq!(short_id(&long_id(id, true)), id);
-        assert_eq!(short_id(""), "");
-    }
     #[test]
     fn a_tone_lights_up_its_band() {
         for (hz, band) in [(90.0, 0), (250.0, 1), (700.0, 2), (2000.0, 3), (6000.0, 4)] {

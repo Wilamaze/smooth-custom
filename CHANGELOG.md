@@ -3,6 +3,24 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 2.3.1
+
+### New
+
+- Everything that plays is listed in the home panel: an app, a video and a stream one below the other, each with its own pause button where Windows allows it.
+- A click on a song or video goes to the exact tab it plays in, not just to the browser.
+- Themes of your own have a small X to delete them.
+
+### Fixed
+
+- Mute and Deafen arrive in Discord also when its window is minimized and somebody clicks quickly. Smooth gives Discord time between two presses and looks whether each one worked.
+- Add your own makes a new theme every time, up to twelve. The frame around the chosen one is not cut off any more.
+- Highlights under the pointer have the corners of the style. In Mosaic they are square now.
+
+### Gone
+
+- The microphone and speakers in the Discord panel. Discord did not follow them. If you chose one there, set Discord back to Default in Windows under Settings → System → Sound → Volume mixer.
+
 ## 2.3.0
 
 ### New

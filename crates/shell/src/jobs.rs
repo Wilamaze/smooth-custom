@@ -74,6 +74,8 @@ pub enum Msg {
     /// The picture behind the panels, and where it is from; and the choice of a new one.
     Picture(String, Option<Pixels>),
     ChosenPicture(String),
+    /// The tab in which something played was not to be found.
+    NoTab(String),
     /// From a file; `None` when there were none in it.
     Settings(Option<Box<smooth_core::config::Config>>),
     ChosenIcon(String, String),

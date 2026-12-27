@@ -26,6 +26,13 @@ pub struct At {
 }
 
 impl App {
+    /// To the window of a player, or start it.
+    pub fn to_player(&mut self, app: &str) {
+        if let Some(a) = crate::views::home::player_target(&self.st, app) {
+            let at = self.keyboard();
+            self.act(a, at);
+        }
+    }
     pub fn show_desktop(&mut self) {
         self.close(false);
         if !taskbar::toggle_desktop() {
@@ -186,6 +193,23 @@ impl App {
                     }
                 }
                 let _ = self.to.media.send(c);
+            }
+            Act::GoTo(i) => {
+                let Some(t) = &self.st.track else { return };
+                let Some((app, title)) = (if i == 0 { Some((t.app.clone(), t.title.clone())) } else { t.others.get(i - 1).map(|o| (o.app.clone(), o.title.clone())) }) else { return };
+                if smooth_platform::tabs::browser(&app) {
+                    self.expect();
+                    self.close(false);
+                    wins::let_forward();
+                    let link = self.link.clone();
+                    util::thread("tab", move || {
+                        if !smooth_platform::tabs::go(&app, &title) {
+                            link.send(crate::jobs::Msg::NoTab(app));
+                        }
+                    });
+                } else {
+                    self.to_player(&app);
+                }
             }
             Act::Timer(s) => self.timer(s, false),
             Act::Focus => self.timer(self.st.cfg.home.focus_minutes * 60, true),
@@ -355,13 +379,6 @@ impl App {
             Act::AllNotes => {
                 self.st.all_notes ^= true;
                 self.dirty |= topic::ALL;
-            }
-            Act::CallDevice(input, id) => {
-                if let Some(c) = &mut self.st.call {
-                    c.asked[!input as usize] = Some((Instant::now(), id.clone()));
-                    let _ = self.to.audio.send(audio::Cmd::Give(c.exe.clone(), input, id));
-                }
-                self.dirty |= topic::SOUND | topic::CALL;
             }
             Act::CallOpen => {
                 if let Some(id) = self.st.call_app() {
@@ -571,32 +588,21 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Act::ThemeDelete(i) => {
+                let at = self.st.part;
                 self.set_field(None);
                 self.st.mix = None;
-                self.set(|c| drop((i < c.look.themes.len()).then(|| c.look.themes.remove(i))));
+                self.set(|c| c.look.remove_theme(at, i));
                 self.dirty |= topic::VIEW;
             }
             Act::Mix(m) => self.mix(m),
             Act::MixNew => {
+                self.set_field(None);
                 let at = self.st.part;
                 // It begins with the colours there are, written out, so that it stays the same whatever Windows does.
-                let (top, low) = (self.st.ink_color(Ink::Back).0.hex(), self.st.ink_color(Ink::Fade).0.hex());
-                let accent = self.st.ink_color(Ink::Accent).0.hex();
-                self.set(|c| {
-                    let m = c.look.colors_mut(at);
-                    (m.back, m.fade) = (top, low);
-                    c.look.set_accent(at, accent);
-                    let name = (1..).map(|n| format!("My theme {n}")).find(|n| !c.look.themes.iter().any(|t| t.name == *n)).unwrap_or_default();
-                    let colors = c.look.as_theme(at);
-                    c.look.themes.push(smooth_core::config::SavedTheme { name, colors });
-                    // Of two that are alike the first one would be the chosen one.
-                    let last = c.look.themes.len() - 1;
-                    if c.look.theme(at) != Some(last) {
-                        c.look.themes.pop();
-                    }
-                });
-                let i = self.st.cfg.look.theme(at);
-                self.mix(i.map(Mix::Theme));
+                let now = [Ink::Back, Ink::Fade, Ink::Accent].map(|i| self.st.ink_color(i).0);
+                let mut new = None;
+                self.set(|c| new = c.look.add_theme(at, (now[0], now[1]), now[2]));
+                self.mix(new.map(Mix::Theme));
             }
             Act::Accent(hex) => {
                 self.set_field(None);

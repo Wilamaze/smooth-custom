@@ -271,8 +271,18 @@ impl<'a, 'p> Ui<'a, 'p> {
     pub fn on_text(&self) -> Color {
         self.c.solid.alpha(1.0)
     }
+    /// Corners of what is highlighted: as round as the view says, unless the style is not round at all.
+    pub fn lit_round(&self, q: f32) -> f32 {
+        match self.d {
+            Design::Mosaic => 0.0,
+            _ if self.k <= 0.02 => 0.0,
+            Design::Equalizer | Design::List => q.min(9.0),
+            _ => q,
+        }
+    }
     /// Make an area clickable.
     pub fn spot(&mut self, r: Rect, label: &str, glow: f32, act: Act) -> &mut Spot {
+        let glow = self.lit_round(glow);
         self.out.spots.push(Spot {
             r,
             act,

@@ -5,7 +5,7 @@ use smooth_compose::painter::Shared;
 use smooth_compose::Align;
 use smooth_core::agents::Phase;
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, Count, Detail, DiskShows, Edge, Island};
+use smooth_core::config::{Ai, Count, Design, Detail, DiskShows, Edge, Island};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, span, tr, weekday_short};
@@ -461,8 +461,8 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             f.add(74.0, |ui, r| {
                 let r = r.inset(0.0, 5.0);
                 match &st.wallpaper {
-                    Some(b) => ui.p.image(b, r, r.h / 2.0, 1.0),
-                    None => ui.p.fill(r, r.h / 2.0, c.track),
+                    Some(b) => ui.p.image(b, r, ui.lit_round(r.h / 2.0), 1.0),
+                    None => ui.p.fill(r, ui.lit_round(r.h / 2.0), c.track),
                 }
             });
             f.gap(5.0);
@@ -489,7 +489,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let icon = st.cfg.bar.icon_size;
     let slot = st.cfg.bar.slot();
     // An icon that grows says enough; only without that there is a highlight behind it.
-    let glow = (st.cfg.bar.swell() == 0.0 || st.cfg.bar.magnify_bar || !st.look.animations).then_some(11.0);
+    let glow = (st.cfg.bar.swell() == 0.0 || st.cfg.bar.magnify_bar || !st.look.animations).then_some(if matches!(st.design(&What::Island(Island::Apps)), Design::Mosaic) { 0.0 } else { 11.0 });
     let more = f.h - H;
     // Everything stands on the side of the screen's edge; what is new above it is for the icons to grow into.
     let bottom = st.cfg.bar.edge == Edge::Bottom;
@@ -639,7 +639,7 @@ fn call(f: &mut Flow, st: &State) {
     f.add(26.0, |ui, r| {
         let b = r.center(24.0, 30.0);
         ui.p.icon(if st.cfg.bar.edge == Edge::Bottom { g::UP } else { g::DOWN }, b, 10.0, c.dim);
-        ui.spot(b, "Volume and devices", 12.0, Act::Toggle(What::Widget(Island::Call)));
+        ui.spot(b, "Volume of Discord", 12.0, Act::Toggle(What::Widget(Island::Call)));
     });
     f.gap(7.0);
 }
@@ -722,7 +722,7 @@ fn pill(f: &mut Flow, st: &State) {
             f.add(30.0, |ui, r| {
                 let r = r.center(30.0, 30.0);
                 match &st.cover {
-                    Some(k) => ui.p.image(&k.1, r, 9.0, 1.0),
+                    Some(k) => ui.p.image(&k.1, r, ui.lit_round(9.0), 1.0),
                     None => ui.picture(&IconRef::App(t.app.clone()), r),
                 }
             });
@@ -782,7 +782,7 @@ fn pill(f: &mut Flow, st: &State) {
             f.gap(16.0);
             f.add(32.0, |ui, r| match smooth_core::color::Color::parse(&n.body) {
                 _ if !n.aumid.is_empty() || n.face.is_some() => ui.sender(n, r.center(34.0, 34.0)),
-                Some(picked) => ui.p.fill(r.center(30.0, 30.0), 9.0, picked),
+                Some(picked) => ui.p.fill(r.center(30.0, 30.0), ui.lit_round(9.0), picked),
                 None if n.app == smooth_core::APP => super::welcome::mark(ui, r.center(26.0, 26.0)),
                 None => ui.p.icon(g::BELL, r, 20.0, c.dim),
             });
@@ -806,11 +806,11 @@ fn pill(f: &mut Flow, st: &State) {
                 let r = r.center(place.w, place.h);
                 match item.face().and_then(|p| st.icon(&format!("{}{p}", crate::icons::BIG))) {
                     Some(b) if !shot.away => {
-                        ui.p.image(&b, r, SHOT_ROUND, 1.0);
-                        ui.p.stroke(r, SHOT_ROUND, 1.0, c.line);
+                        ui.p.image(&b, r, ui.lit_round(SHOT_ROUND), 1.0);
+                        ui.p.stroke(r, ui.lit_round(SHOT_ROUND), 1.0, c.line);
                     }
                     // Its place, until it is there.
-                    _ => ui.p.fill(r, SHOT_ROUND, c.track),
+                    _ => ui.p.fill(r, ui.lit_round(SHOT_ROUND), c.track),
                 }
             });
             f.gap(11.0);
@@ -898,7 +898,7 @@ pub fn code(ui: &mut Ui) {
     let mut x = row.cx() - total / 2.0;
     for (i, ch) in k.digits.chars().enumerate() {
         let r = rect(x, row.y, w, row.h);
-        ui.p.fill(r, 13.0, if k.copied { c.good.alpha(0.22) } else { c.card });
+        ui.p.fill(r, ui.lit_round(13.0), if k.copied { c.good.alpha(0.22) } else { c.card });
         ui.center(&ch.to_string(), r, 28.0, 600, if k.copied { c.good } else { c.text });
         x += w + if i + 1 == half { mid } else { gap };
     }

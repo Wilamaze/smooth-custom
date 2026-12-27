@@ -1,7 +1,7 @@
 //! The looks of the panels. A style decides the shapes: how tiles, sliders and lists are drawn and laid out. The colours
 //! are a matter of their own and go with any style. Every kind of panel can have its own of both.
 use crate::color::{rgb, Color, Palette};
-use crate::config::{Colors, Design, Look, Part, Theme};
+use crate::config::{Colors, Design, Look, Part, SavedTheme, Theme, THEMES_KEPT};
 
 impl Design {
     pub fn name(self) -> &'static str {
@@ -149,6 +149,44 @@ impl Look {
         let now = self.as_theme(at);
         self.themes.iter().position(|t| Colors { accent: String::new(), ..t.colors.clone() } == Colors { accent: String::new(), ..now.clone() } && (t.colors.accent.is_empty() || t.colors.accent == now.accent))
     }
+    /// Keep the colours there are as a theme of one's own, to be changed from there. One that looks like another would be
+    /// hard to tell apart, so it begins with another hue then. The number of the new one, or `None` when there are enough.
+    pub fn add_theme(&mut self, at: Option<Part>, (top, low): (Color, Color), accent: Color) -> Option<usize> {
+        let last = self.themes.len();
+        if last >= THEMES_KEPT {
+            return None;
+        }
+        let name = (1..).map(|n| format!("My theme {n}")).find(|n| !self.themes.iter().any(|t| t.name == *n))?;
+        self.set_accent(at, accent.hex());
+        for k in 0..=2 * THEMES_KEPT {
+            let turn = |c: Color, least: f32| {
+                let (h, s, v) = c.hsv();
+                if k == 0 { c } else { Color::from_hsv((h + 50.0 * k as f32).rem_euclid(360.0), s.max(0.5), v.max(least)) }.hex()
+            };
+            let m = self.colors_mut(at);
+            (m.back, m.fade) = (turn(top, 0.3), turn(low, 0.18));
+            if self.theme(at).is_none() {
+                break;
+            }
+        }
+        let colors = self.as_theme(at);
+        self.themes.push(SavedTheme { name, colors });
+        Some(last)
+    }
+    /// Without the one that is worn there are the plain colours again.
+    pub fn remove_theme(&mut self, at: Option<Part>, i: usize) {
+        if i >= self.themes.len() {
+            return;
+        }
+        let worn = self.theme(at) == Some(i);
+        let t = self.themes.remove(i);
+        if worn {
+            if self.accent_of(at) == t.colors.accent {
+                self.set_accent(at, String::new());
+            }
+            self.wear_preset(at, 0);
+        }
+    }
     /// From dark to light and back again to the colours there were.
     pub fn flip(&mut self, dark: bool) {
         let c = &mut self.colors;
@@ -242,7 +280,6 @@ impl Colors {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::SavedTheme;
     #[test]
     fn plain_ones_can_be_read() {
         for dark in [true, false] {
@@ -313,6 +350,26 @@ mod tests {
         assert_eq!((l.preset(Some(Part::Home), true), l.preset(None, true)), (Some(1), Some(2)));
         l.set_accent(Some(Part::Home), "#ff0000".into());
         assert_eq!((l.accent_of(Some(Part::Home)).as_str(), l.accent_of(None).as_str(), l.accent_of(Some(Part::Bar)).as_str()), ("#ff0000", "#afd033", "#afd033"));
+    }
+    #[test]
+    fn many_themes_of_ones_own() {
+        let mut l = Look::default();
+        let blue = rgb(0x7aa2f7);
+        for i in 0..THEMES_KEPT {
+            // Each time from the colours there are, without changing anything.
+            let p = l.colors.on(true, blue, 0.62);
+            assert_eq!(l.add_theme(None, (p.tint.0.alpha(1.0), p.tint.1.alpha(1.0)), blue), Some(i));
+            assert_eq!(l.theme(None), Some(i), "{:?}", l.themes);
+        }
+        assert_eq!(l.add_theme(None, (blue, blue), blue), None);
+        // One that is not worn goes without a change to the others.
+        let now = l.colors.clone();
+        l.remove_theme(None, 2);
+        assert_eq!((l.themes.len(), &l.colors), (THEMES_KEPT - 1, &now));
+        let i = l.theme(None).unwrap();
+        l.remove_theme(None, i);
+        assert_eq!((l.preset(None, true), l.accent.as_str(), l.theme(None)), (Some(0), "", None));
+        l.remove_theme(None, 99);
     }
     #[test]
     fn round_and_round() {

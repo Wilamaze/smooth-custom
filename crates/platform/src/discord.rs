@@ -37,6 +37,103 @@ impl Voice {
     }
 }
 
+/// How soon after one press the next may follow. A window that is not on the screen does things late, and what comes too
+/// soon is lost.
+const GAP: [u64; 2] = [350, 1200];
+/// When a press that shows no effect counts as lost.
+const LOST: [u64; 2] = [1500, 4000];
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Stand {
+    v: Voice,
+    /// The microphone was off before the sound was.
+    silent: bool,
+}
+impl Stand {
+    fn after(self, c: Cmd) -> Stand {
+        Stand { v: self.v.after(c, self.silent), silent: if c == Cmd::Deafen && !self.v.deaf { self.v.muted } else { self.silent } }
+    }
+    fn same(self, o: Voice) -> bool {
+        (self.v.muted, self.v.deaf) == (o.muted, o.deaf)
+    }
+}
+/// Brings Discord to where somebody wants it. Clicks only say what is wanted; the buttons are pressed one at a time, and
+/// whether each press did something is looked at where that can be seen. All times are in milliseconds.
+#[derive(Debug, Default)]
+struct Hand {
+    want: Stand,
+    /// How it is, as far as is known.
+    is: Stand,
+    /// What was read last, since when, and what it was before the last press.
+    read: Voice,
+    since: u64,
+    before: Voice,
+    pressed: Option<u64>,
+    /// The last press has not been seen to work yet.
+    open: bool,
+    tries: u8,
+    /// The window has been seen to tell about a press while it was not on the screen. Only then its silence says something.
+    tells: bool,
+}
+impl Hand {
+    fn click(&mut self, c: Cmd) {
+        self.want = self.want.after(c);
+        self.tries = 0;
+    }
+    /// What the buttons say. `shown`: they can be seen on the screen.
+    fn see(&mut self, v: Voice, shown: bool, now: u64) {
+        if (v.muted, v.deaf) != (self.read.muted, self.read.deaf) {
+            self.since = now;
+        }
+        self.read = v;
+        (self.want.v.connected, self.is.v.connected) = (v.connected, v.connected);
+        let moved = (v.muted, v.deaf) != (self.before.muted, self.before.deaf);
+        let ago = self.pressed.map_or(u64::MAX, |p| now.saturating_sub(p));
+        if !self.open {
+            // Somebody has pressed them in Discord.
+            // Hidden, what comes late from an earlier press looks the same for a while.
+            if !self.is.same(v) && if shown { ago >= LOST[0] } else { ago >= LOST[1] && now - self.since >= 3000 } {
+                if self.want.same(self.is.v) {
+                    self.want.v = v;
+                }
+                self.is.v = v;
+            }
+        } else if self.is.same(v) && (moved || ago >= LOST[!shown as usize]) {
+            self.tells |= !shown && moved;
+            (self.open, self.tries) = (false, 0);
+        } else if ago >= LOST[!shown as usize] && !self.is.same(v) && (shown || self.tells) {
+            self.open = false;
+            self.is.v = v;
+            self.tries += 1;
+            if self.tries > 2 {
+                // It does not want to. Then what it shows is right.
+                (self.want.v, self.tries) = (v, 0);
+            }
+        }
+    }
+    /// The button to press now, if any.
+    fn due(&self, shown: bool, now: u64) -> Option<Cmd> {
+        if self.want.same(self.is.v) || self.pressed.is_some_and(|p| now < p + GAP[!shown as usize]) || self.open && !shown && self.tells {
+            return None;
+        }
+        // The microphone brings back both.
+        let both = self.is.v.deaf && !self.want.v.deaf && !self.want.v.muted;
+        Some(if self.want.v.deaf != self.is.v.deaf && !both { Cmd::Deafen } else { Cmd::Mute })
+    }
+    fn press(&mut self, c: Cmd, now: u64) {
+        (self.before, self.pressed, self.open) = (self.read, Some(now), true);
+        self.is = self.is.after(c);
+    }
+    /// The first look, or one after nothing could be found.
+    fn begin(&mut self, v: Voice) {
+        *self = Hand { want: Stand { v, ..self.want }, is: Stand { v, ..self.is }, read: v, before: v, ..Default::default() };
+    }
+    /// Something is still to be done or to be looked at.
+    fn busy(&self) -> bool {
+        self.open || !self.want.same(self.is.v)
+    }
+}
+
 /// What the buttons are called: while off, and while on. Some versions keep the name and say that it is on.
 const MUTE: [&str; 2] = ["Mute", "Unmute"];
 const DEAFEN: [&str; 2] = ["Deafen", "Undeafen"];
@@ -75,7 +172,7 @@ fn windows_of(exe: &str) -> Vec<HWND> {
     s.1
 }
 /// The page in a window begins to describe itself once somebody asks for it in this way.
-unsafe extern "system" fn wake(h: HWND, _: LPARAM) -> BOOL {
+pub(crate) unsafe extern "system" fn wake(h: HWND, _: LPARAM) -> BOOL {
     unsafe {
         let _ = SendMessageTimeoutW(h, WM_GETOBJECT, WPARAM(0), LPARAM(1), SMTO_ABORTIFHUNG, 200, None);
         true.into()
@@ -106,7 +203,7 @@ fn find(a: &IUIAutomation, exe: &str) -> Option<Buttons> {
     }
     None
 }
-fn pattern<T: Interface>(e: &IUIAutomationElement, id: UIA_PATTERN_ID) -> Option<T> {
+pub(crate) fn pattern<T: Interface>(e: &IUIAutomationElement, id: UIA_PATTERN_ID) -> Option<T> {
     unsafe { e.GetCurrentPattern(id).ok()?.cast().ok() }
 }
 /// Words that only stand there cannot be pressed.
@@ -141,8 +238,17 @@ fn read(b: &Buttons) -> Result<Voice> {
     let connected = b.leave.as_ref().is_some_and(|e| unsafe { e.CurrentName() }.is_ok_and(|n| n.to_string().eq_ignore_ascii_case(LEAVE)));
     Ok(Voice { muted: on(&b.mute, MUTE)?, deaf: on(&b.deafen, DEAFEN)?, connected })
 }
-fn hidden(w: HWND) -> bool {
-    unsafe { !IsWindowVisible(w).as_bool() || IsIconic(w).as_bool() }
+/// Whether the button can be seen: not in a window that is minimized, closed to the tray, or behind others. Those do not
+/// draw, and so they do not say how it is now either.
+fn shown(b: &Buttons) -> bool {
+    unsafe {
+        if !IsWindowVisible(b.window).as_bool() || IsIconic(b.window).as_bool() {
+            return false;
+        }
+        let Ok(r) = b.mute.CurrentBoundingRectangle() else { return false };
+        let at = WindowFromPoint(POINT { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 });
+        r.right > r.left && GetAncestor(at, GA_ROOT) == b.window
+    }
 }
 
 /// Tells how the buttons stand, `None` while they cannot be found. Runs until the sender is dropped.
@@ -152,16 +258,14 @@ pub fn start(exe: String, post: Post<Option<Voice>>) -> Sender<Cmd> {
         let Ok(a) = (unsafe { CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_INPROC_SERVER) }) else { return };
         let mut buttons: Option<Buttons> = None;
         let mut told: Option<Option<Voice>> = None;
-        // After a press: what it should be like, and until when to believe that more than what is read.
-        let mut hoped: Option<(Voice, Instant)> = None;
-        // Whether the microphone was off before the sound was.
-        let mut silent = false;
+        let mut hand: Option<Hand> = None;
+        let start = Instant::now();
         let (mut looked, mut tries) = (None::<Instant>, 0u32);
-        let mut cmd: Option<Cmd> = None;
+        let mut clicks: Vec<Cmd> = vec![];
         loop {
             // It takes a moment until the page describes itself; later on there is no need to hurry.
             let pause = Duration::from_millis(if tries < 8 { 900 } else { 8_000 });
-            if buttons.is_none() && (cmd.is_some() || looked.is_none_or(|t| t.elapsed() >= pause)) {
+            if buttons.is_none() && (!clicks.is_empty() || looked.is_none_or(|t| t.elapsed() >= pause)) {
                 buttons = find(&a, &exe);
                 (looked, tries) = (Some(Instant::now()), tries + 1);
             }
@@ -173,41 +277,52 @@ pub fn start(exe: String, post: Post<Option<Voice>>) -> Sender<Cmd> {
                 looked = Some(Instant::now());
                 now = buttons.as_ref().and_then(|b| read(b).ok());
             }
-            if let (Some(c), Some(b), Some(v)) = (cmd.take(), &buttons, now) {
-                let v = hoped.map_or(v, |h| h.0);
-                let e = if c == Cmd::Mute { &b.mute } else { &b.deafen };
-                let next = v.after(c, silent);
-                if c == Cmd::Deafen && !v.deaf {
-                    silent = v.muted;
+            let time = |t: Instant| t.duration_since(start).as_millis() as u64;
+            match now {
+                None => {
+                    clicks.clear();
+                    hand = None;
                 }
-                if press(e).is_ok() {
-                    // A window that is not on the screen does not keep its description up to date.
-                    let trust = if hidden(b.window) { Duration::from_secs(3600) } else { Duration::from_millis(1200) };
-                    hoped = Some((next, Instant::now() + trust));
-                } else {
-                    buttons = None;
+                Some(v) => {
+                    let seen = buttons.as_ref().is_some_and(shown);
+                    let hand = hand.get_or_insert_with(|| {
+                        let mut h = Hand::default();
+                        h.begin(v);
+                        h
+                    });
+                    hand.see(v, seen, time(Instant::now()));
+                    clicks.drain(..).for_each(|c| hand.click(c));
+                    // The pill shows it at once, whatever it takes to get there.
+                    if told != Some(Some(hand.want.v)) {
+                        told = Some(Some(hand.want.v));
+                        post(Some(hand.want.v));
+                    }
+                    if let Some(c) = hand.due(seen, time(Instant::now())) {
+                        // The page may have put a new button in the place of the old one.
+                        if let Some(b) = (!seen).then(|| find(&a, &exe)).flatten() {
+                            buttons = Some(b);
+                        }
+                        if let Some(b) = &buttons {
+                            if press(if c == Cmd::Mute { &b.mute } else { &b.deafen }).is_ok() {
+                                hand.press(c, time(Instant::now()));
+                            } else {
+                                buttons = None;
+                            }
+                        }
+                    }
                 }
             }
-            if let (Some(v), Some((h, until))) = (now, &mut hoped) {
-                // On the screen again: what is read counts, after a moment.
-                if buttons.as_ref().is_some_and(|b| !hidden(b.window)) {
-                    *until = (*until).min(Instant::now() + Duration::from_millis(1200));
-                }
-                h.connected = v.connected;
-                if v == *h || Instant::now() >= *until {
-                    hoped = None;
-                }
+            if now.is_none() && told != Some(None) {
+                told = Some(None);
+                post(None);
             }
-            let tell = now.map(|v| hoped.map_or(v, |h| h.0));
-            if told != Some(tell) {
-                told = Some(tell);
-                post(tell);
-            }
-            cmd = match rx.recv_timeout(Duration::from_millis(if hoped.is_some() { 300 } else { 1000 })) {
-                Ok(c) => Some(c),
-                Err(RecvTimeoutError::Timeout) => None,
+            let busy = hand.as_ref().is_some_and(Hand::busy);
+            match rx.recv_timeout(Duration::from_millis(if busy { 120 } else { 1000 })) {
+                Ok(c) => clicks.push(c),
+                Err(RecvTimeoutError::Timeout) => {}
                 Err(_) => return,
-            };
+            }
+            clicks.extend(rx.try_iter());
         }
     });
     tx
@@ -216,6 +331,11 @@ pub fn start(exe: String, post: Post<Option<Voice>>) -> Sender<Cmd> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn title(w: HWND) -> String {
+        let mut b = [0u16; 200];
+        let n = unsafe { GetWindowTextW(w, &mut b) };
+        String::from_utf16_lossy(&b[..n as usize])
+    }
     #[test]
     fn finds_the_two_that_belong_together() {
         let p = |v: &[&str]| pair(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
@@ -239,6 +359,96 @@ mod tests {
         assert_eq!(v(true, true).after(Cmd::Mute, false), v(false, false));
     }
 
+    /// A Discord that loses what comes too soon after a press, and tells about itself late or not at all.
+    struct Fake {
+        is: Stand,
+        said: Vec<(u64, Voice)>,
+        last: Option<u64>,
+        needs: u64,
+        late: Option<u64>,
+    }
+    impl Fake {
+        fn press(&mut self, c: Cmd, now: u64) {
+            if self.last.is_none_or(|l| now >= l + self.needs) {
+                self.is = self.is.after(c);
+                if let Some(late) = self.late {
+                    self.said.push((now + late, self.is.v));
+                }
+            }
+            self.last = Some(now);
+        }
+        fn says(&self, now: u64) -> Voice {
+            self.said.iter().rev().find(|s| s.0 <= now).unwrap().1
+        }
+    }
+    #[test]
+    fn quick_clicks_all_arrive() {
+        let mut n = 5u32;
+        let mut next = |m: u32| {
+            n = n.wrapping_mul(1664525).wrapping_add(1013904223);
+            (n >> 8) % m
+        };
+        for i in 0..3000 {
+            // On the screen, minimized with a late description, and minimized without any.
+            let (shown, needs, late) = [(true, 300, Some(60)), (true, 300, Some(900)), (false, 1000, Some(700)), (false, 1000, Some(2500)), (false, 1000, None)][i % 5];
+            let begin = Stand { v: Voice { connected: true, muted: next(2) == 0, deaf: false }, silent: false };
+            let mut d = Fake { is: begin, said: vec![(0, begin.v)], last: None, needs, late };
+            let mut h = Hand::default();
+            h.begin(begin.v);
+            let mut wanted = begin;
+            let mut clicks: Vec<(u64, Cmd)> = (0..1 + next(7)).map(|_| (500 + next(1500) as u64, if next(3) == 0 { Cmd::Deafen } else { Cmd::Mute })).collect();
+            clicks.sort_by_key(|c| c.0);
+            for t in (0..40_000).step_by(120) {
+                h.see(d.says(t), shown, t);
+                while clicks.first().is_some_and(|c| c.0 <= t) {
+                    let c = clicks.remove(0).1;
+                    wanted = wanted.after(c);
+                    h.click(c);
+                }
+                assert!(h.want.same(wanted.v), "{i}: the pill jumped at {t}");
+                if let Some(c) = h.due(shown, t) {
+                    d.press(c, t);
+                    h.press(c, t);
+                }
+            }
+            assert!(d.is.same(wanted.v), "{i}: wanted {wanted:?}, is {:?}", d.is);
+            assert!(!h.busy() || late.is_none());
+        }
+    }
+    #[test]
+    fn a_lost_press_is_repeated_but_not_for_ever() {
+        let v = |muted| Voice { muted, deaf: false, connected: true };
+        let mut h = Hand::default();
+        h.begin(v(false));
+        h.click(Cmd::Mute);
+        let mut n = 0;
+        for t in (0..20_000).step_by(120) {
+            h.see(v(false), true, t);
+            if let Some(c) = h.due(true, t) {
+                h.press(c, t);
+                n += 1;
+            }
+        }
+        assert_eq!((n, h.want.v, h.busy()), (3, v(false), false));
+        // One that never says anything is not pressed again: that could undo it.
+        h.click(Cmd::Mute);
+        n = 0;
+        for t in (20_000..60_000).step_by(120) {
+            h.see(v(false), false, t);
+            if let Some(c) = h.due(false, t) {
+                h.press(c, t);
+                n += 1;
+            }
+        }
+        assert_eq!((n, h.want.v), (1, v(true)));
+        // Back on the screen, and it did work.
+        h.see(v(true), true, 61_000);
+        assert!(!h.busy());
+        // Pressed in Discord itself.
+        h.see(v(false), true, 70_000);
+        assert_eq!(h.want.v, v(false));
+    }
+
     /// Needs Edge, which shows pages the way Discord does. Two buttons like those of Discord have to be found, pressed and read.
     #[test]
     #[ignore]
@@ -249,7 +459,11 @@ mod tests {
         std::fs::write(&page, r#"<!doctype html><title>Page</title><p>Mute</p><button aria-label="Mute">x</button><p>some</p><button aria-label="Disconnect" onclick="this.remove()">z</button>
             <div><button role="switch" aria-label="Mute" aria-checked="false" onclick="t(this)">m</button>
             <button role="switch" aria-label="Deafen" aria-checked="false" onclick="t(this)">d</button></div>
-            <script>function t(b){b.setAttribute('aria-checked', b.getAttribute('aria-checked') != 'true')}</script>"#).unwrap();
+            <script>
+            // Like Discord it puts a new button in the place of the old one, and its title says how it really is.
+            function t(b){let n = b.cloneNode(true); n.setAttribute('aria-checked', b.getAttribute('aria-checked') != 'true'); b.replaceWith(n); say()}
+            function say(){document.title = 'Page ' + [...document.querySelectorAll('[role=switch]')].map(b => b.getAttribute('aria-checked') == 'true' ? 1 : 0).join('')}
+            say()</script>"#).unwrap();
         let edge = [r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe", r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"].into_iter().find(|p| std::path::Path::new(p).exists()).expect("no Edge");
         let mut run = std::process::Command::new(edge)
             .args([format!("--app=file:///{}", page.display().to_string().replace('\\', "/")), format!("--user-data-dir={}", dir.join("user").display()), "--no-first-run".into(), "--no-default-browser-check".into()])
@@ -281,6 +495,28 @@ mod tests {
         }
         to.send(Cmd::Mute).unwrap();
         expect(Voice { connected: true, ..Default::default() });
+        // Not on the screen, and by somebody in a hurry.
+        let window = *windows_of(edge).iter().find(|w| title(**w).starts_with("Page ")).expect("no page");
+        let mut told = Voice { connected: true, ..Default::default() };
+        for (round, clicks) in [1, 2, 3, 5, 4, 1].into_iter().enumerate() {
+            unsafe {
+                let _ = ShowWindow(window, if round % 3 == 2 { SW_SHOWNOACTIVATE } else { SW_SHOWMINNOACTIVE });
+            }
+            std::thread::sleep(Duration::from_millis(1500));
+            for _ in 0..clicks {
+                to.send(Cmd::Mute).unwrap();
+                told.muted ^= true;
+                std::thread::sleep(Duration::from_millis(90));
+            }
+            std::thread::sleep(Duration::from_secs(10));
+            let mut last = None;
+            while let Ok(v) = rx.try_recv() {
+                last = v.or(last);
+            }
+            let is = title(window);
+            assert!(is.starts_with(&format!("Page {}0", told.muted as u8)), "round {round}: {clicks} clicks, wanted {told:?}, the pill says {last:?}, the page {is}");
+            assert!(last.is_none_or(|l| l.muted == told.muted), "round {round}: the pill says {last:?} instead of {told:?}");
+        }
         drop(to);
         let _ = run.kill();
         let _ = std::fs::remove_dir_all(&dir);

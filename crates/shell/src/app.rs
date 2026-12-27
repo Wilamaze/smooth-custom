@@ -1039,8 +1039,17 @@ impl App {
                     }
                     None => st.cover = None,
                 }
+                let (new, n) = (st.track.as_ref().map(|t| &t.title) != t.as_ref().map(|t| &t.title), st.track.as_ref().map_or(0, |t| t.others.len()));
                 st.track = t;
                 self.dirty |= topic::MEDIA;
+                if self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home) {
+                    if n != self.st.track.as_ref().map_or(0, |t| t.others.len()) {
+                        self.dirty |= topic::ALL;
+                    }
+                    if new {
+                        let _ = self.to.media.send(media::Cmd::Look);
+                    }
+                }
                 self.has_moved();
             }
             Msg::Levels(v) => {
@@ -1322,6 +1331,7 @@ impl App {
             }
             Msg::ChosenPicture(p) => self.set(move |c| c.look.picture = p),
             Msg::Settings(Some(c)) => self.adopt(*c),
+            Msg::NoTab(app) => self.to_player(&app),
             Msg::Settings(None) => self.say("There are no settings of Smooth in that file", ""),
         }
     }
@@ -1898,6 +1908,8 @@ impl App {
             }
             What::Clips => self.open_clips(),
             What::Home => {
+                // Whether the tabs that played before are still there.
+                let _ = self.to.media.send(media::Cmd::Look);
                 self.st.day = self.st.today();
                 self.st.now = util::local_now();
                 // For the volume of the player.

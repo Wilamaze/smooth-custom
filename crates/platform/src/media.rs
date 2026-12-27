@@ -31,6 +31,19 @@ pub struct Track {
     pub start: f64,
     /// How many apps offer something to play.
     pub sources: usize,
+    /// Everything else that plays or waits.
+    pub others: Vec<Source>,
+}
+/// Something that plays, or waits to go on.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Source {
+    pub key: u64,
+    pub app: String,
+    pub title: String,
+    pub artist: String,
+    pub playing: bool,
+    /// It can be started and stopped from here. A tab cannot, when Windows knows only the last one of a browser.
+    pub can: bool,
 }
 impl Track {
     pub fn now(&self) -> f64 {
@@ -51,6 +64,7 @@ impl PartialEq for Track {
         same_cover
             && (&self.app, &self.title, &self.artist, self.playing, self.duration, self.can_next, self.can_prev, self.can_seek, self.sources)
                 == (&o.app, &o.title, &o.artist, o.playing, o.duration, o.can_next, o.can_prev, o.can_seek, o.sources)
+            && self.others == o.others
             && (self.now() - o.now()).abs() < 1.5
     }
 }
@@ -70,6 +84,11 @@ pub enum Cmd {
     /// Follow the next app that has something to play.
     Other,
     Players,
+    /// The title of any of them changed.
+    Titles,
+    /// Somebody looks at the list: are the tabs from before still there?
+    Look,
+    Tab(u64, bool),
     Preview(u64, Button),
 }
 
@@ -97,16 +116,25 @@ struct Transport {
     app: String,
     session: Session,
     token: i64,
+    titles: i64,
 }
 impl Transport {
     fn new(key: u64, session: Session, tx: &Sender<Cmd>) -> Result<Self> {
         let app = session.SourceAppUserModelId()?.to_string();
-        let tx = tx.clone();
+        let (tx, tx2) = (tx.clone(), tx.clone());
+        let titles = session.MediaPropertiesChanged(&TypedEventHandler::new(move |_, _| {
+            let _ = tx2.send(Cmd::Titles);
+            Ok(())
+        }))?;
         let token = session.PlaybackInfoChanged(&TypedEventHandler::new(move |_, _| {
             let _ = tx.send(Cmd::Players);
             Ok(())
         }))?;
-        Ok(Self { key, app, session, token })
+        Ok(Self { key, app, session, token, titles })
+    }
+    fn title(&self) -> (String, String) {
+        let p = self.session.TryGetMediaPropertiesAsync().and_then(|a| a.join());
+        p.map(|p| (p.Title().map(|t| t.to_string()).unwrap_or_default(), p.Artist().map(|t| t.to_string()).unwrap_or_default())).unwrap_or_default()
     }
 
     fn state(&self) -> Result<Player> {
@@ -152,6 +180,53 @@ impl Transport {
 impl Drop for Transport {
     fn drop(&mut self) {
         let _ = self.session.RemovePlaybackInfoChanged(self.token);
+        let _ = self.session.RemoveMediaPropertiesChanged(self.titles);
+    }
+}
+
+/// Windows knows only one player of each browser: the tab that was started last. This remembers the ones before.
+#[derive(Default)]
+struct Before {
+    now: Vec<Source>,
+    tabs: Vec<(Source, bool, Instant)>,
+    next: u64,
+}
+impl Before {
+    const KEPT: usize = 5;
+    fn update(&mut self, new: Vec<Source>) {
+        for was in &self.now {
+            let gone = !new.iter().any(|n| n.app == was.app && n.title == was.title);
+            // Without the browser there are no tabs.
+            if gone && was.playing && !was.title.is_empty() && crate::tabs::browser(&was.app) && new.iter().any(|n| n.app == was.app) {
+                self.next += 1;
+                self.tabs.push((Source { key: self.next | 1 << 63, playing: false, can: false, ..was.clone() }, false, Instant::now()));
+            }
+        }
+        let known = |t: &Source| new.iter().any(|n| n.app == t.app) && !new.iter().any(|n| n.app == t.app && n.title == t.title);
+        self.tabs.retain(|t| known(&t.0) && t.2.elapsed() < Duration::from_secs(6 * 3600));
+        let mut i = 0;
+        while i < self.tabs.len() {
+            // The same one twice: the later one counts.
+            let (a, b) = (self.tabs[i].0.app.clone(), self.tabs[i].0.title.clone());
+            if self.tabs[i + 1..].iter().any(|t| t.0.app == a && t.0.title == b) || self.tabs.len() > Self::KEPT && i == 0 {
+                self.tabs.remove(i);
+            } else {
+                i += 1;
+            }
+        }
+        self.now = new;
+    }
+    fn found(&mut self, key: u64, there: bool) {
+        if there {
+            self.tabs.iter_mut().filter(|t| t.0.key == key).for_each(|t| t.1 = true);
+        } else {
+            self.tabs.retain(|t| t.0.key != key);
+        }
+    }
+    /// All but the one that is shown large.
+    fn others(&self, current: Option<u64>) -> Vec<Source> {
+        let tabs = self.tabs.iter().rev().filter(|t| t.1).map(|t| t.0.clone());
+        self.now.iter().filter(|s| Some(s.key) != current && !s.title.is_empty()).cloned().chain(tabs).collect()
     }
 }
 
@@ -200,7 +275,7 @@ impl Drop for Watch {
     }
 }
 
-fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), sources: usize) -> Result<Track> {
+fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), sources: usize, others: Vec<Source>) -> Result<Track> {
     let i = s.GetPlaybackInfo()?;
     let c = i.Controls()?;
     let t = s.GetTimelineProperties()?;
@@ -225,6 +300,7 @@ fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), sources: usiz
         can_seek: c.IsPlaybackPositionEnabled()? && end > 0.0,
         start,
         sources,
+        others,
     })
 }
 
@@ -253,6 +329,7 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
         let mut sequence = 0;
         let mut all: Vec<Session> = vec![];
         let mut check: Option<Instant> = None;
+        let mut before = Before::default();
         loop {
             if check.is_some_and(|t| Instant::now() >= t) {
                 (check, last) = (None, None);
@@ -280,9 +357,31 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                     post_players(players.clone());
                 }
             }
+            match cmd {
+                Cmd::Look => {
+                    let ask: Vec<Source> = before.tabs.iter().map(|t| t.0.clone()).collect();
+                    let tx = own.clone();
+                    if !ask.is_empty() {
+                        crate::util::thread("tabs", move || {
+                            for s in ask {
+                                let _ = tx.send(Cmd::Tab(s.key, crate::tabs::there(&s.app, &s.title)));
+                            }
+                        });
+                    }
+                }
+                Cmd::Tab(key, there) => before.found(key, there),
+                Cmd::Sessions | Cmd::Players | Cmd::Titles | Cmd::Song => {
+                    let new = transports.iter().map(|p| {
+                        let ((title, artist), state) = (p.title(), p.state().ok());
+                        Source { key: p.key, app: p.app.clone(), title, artist, playing: state.as_ref().is_some_and(|s| s.playing), can: state.is_some_and(|s| s.can_play_pause) }
+                    });
+                    before.update(new.collect());
+                }
+                _ => {}
+            }
             let name = |s: &Session| s.SourceAppUserModelId().map(|h| h.to_string()).unwrap_or_default();
             if cmd == Cmd::Other && all.len() > 1 {
-                let at = watch.as_ref().and_then(|w| all.iter().position(|s| name(s) == name(&w.session))).unwrap_or(0);
+                let at = watch.as_ref().and_then(|w| all.iter().position(|s| *s == w.session)).unwrap_or(0);
                 picked = Some(name(&all[(at + 1) % all.len()]));
             }
             if matches!(cmd, Cmd::Sessions | Cmd::Other) || watch.is_none() {
@@ -322,7 +421,10 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
             } else {
                 song = Default::default();
             }
-            let now = watch.as_ref().and_then(|w| read(&w.session, &song, all.len()).ok()).filter(|t| !t.title.is_empty());
+            let now = watch.as_ref().and_then(|w| {
+                let key = transports.iter().find(|t| t.session == w.session).map(|t| t.key);
+                read(&w.session, &song, all.len(), before.others(key)).ok()
+            }).filter(|t| !t.title.is_empty());
             if now != last {
                 last = now.clone();
                 post(now);
@@ -346,4 +448,43 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
         }
     });
     tx
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn remembers_the_tabs_before() {
+        let s = |key, app: &str, title: &str, playing| Source { key, app: app.into(), title: title.into(), artist: String::new(), playing, can: true };
+        let titles = |b: &Before, k| b.others(Some(k)).into_iter().map(|s| s.title).collect::<Vec<_>>();
+        let mut b = Before::default();
+        b.update(vec![s(1, "Apple", "Song", true), s(2, "MSEdge", "Video", true)]);
+        assert_eq!(titles(&b, 1), ["Video"]);
+        // Something is started in another tab. The first one is there once it was looked for.
+        b.update(vec![s(1, "Apple", "Song", true), s(2, "MSEdge", "Stream", true)]);
+        assert_eq!(titles(&b, 1), ["Stream"]);
+        let key = b.tabs[0].0.key;
+        b.found(key, true);
+        assert_eq!(titles(&b, 1), ["Stream", "Video"]);
+        assert_eq!(titles(&b, 2), ["Song", "Video"]);
+        // The next song of a player that is no browser is not another player.
+        b.update(vec![s(3, "Apple", "Next song", true), s(4, "MSEdge", "Stream", true)]);
+        assert_eq!(titles(&b, 3), ["Stream", "Video"]);
+        // Back to the first: then it is not a second time in the list, and the other one takes its place.
+        b.update(vec![s(4, "MSEdge", "Video", true)]);
+        let key = b.tabs[0].0.key;
+        assert!(titles(&b, 4).is_empty());
+        b.found(key, true);
+        assert_eq!(titles(&b, 4), ["Stream"]);
+        // It was closed; the browser was closed.
+        b.found(key, false);
+        assert!(titles(&b, 4).is_empty());
+        b.update(vec![s(4, "MSEdge", "A", true)]);
+        b.update(vec![]);
+        assert!(b.tabs.is_empty());
+        for i in 0..20 {
+            b.update(vec![s(4, "MSEdge", &i.to_string(), true)]);
+        }
+        assert!(b.tabs.len() <= Before::KEPT + 1);
+    }
 }

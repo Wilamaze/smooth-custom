@@ -20,7 +20,7 @@ fn columns(w: f32) -> usize {
 /// How high the themes are.
 pub fn height(st: &State, w: f32) -> f32 {
     let n = PRESETS.len() + st.cfg.look.themes.len() + (st.cfg.look.themes.len() < THEMES_KEPT) as usize;
-    n.div_ceil(columns(w)) as f32 * (TILE + GAP) - GAP
+    n.div_ceil(columns(w - 6.0)) as f32 * (TILE + GAP) - GAP + 3.0
 }
 /// How high the wheel is with everything that goes with it.
 pub fn mixer_height(m: Mix) -> f32 {
@@ -43,7 +43,7 @@ fn wheel() -> Rc<Bitmap> {
 }
 
 /// A theme as a picture: its background, a line of text and its accent.
-fn tile(ui: &mut Ui, r: Rect, name: &str, t: &Colors, dark: bool, on: bool, act: Act) {
+fn tile(ui: &mut Ui, r: Rect, name: &str, t: &Colors, dark: bool, on: bool, own: bool, act: Act) {
     let (st, c) = (ui.st, ui.c);
     let q = rect(r.x, r.y, r.w, TILE - 24.0);
     let round = ui.round().clamp(0.0, 16.0);
@@ -55,9 +55,12 @@ fn tile(ui: &mut Ui, r: Rect, name: &str, t: &Colors, dark: bool, on: bool, act:
     ui.p.fill(rect(q.x + 30.0, q.bottom() - 19.0, (q.w - 44.0).max(6.0), 4.0), 2.0, p.text.alpha(0.85));
     if on {
         ui.p.stroke(rect(q.x - 1.5, q.y - 1.5, q.w + 3.0, q.h + 3.0), round + 1.5, 2.2, c.accent);
-        let b = rect(q.right() - 26.0, q.y + 7.0, 19.0, 19.0);
-        ui.p.circle(b.cx(), b.cy(), 9.5, c.accent);
-        ui.p.icon(g::CHECK, b, 9.5, c.on_accent);
+        // In the corner of one's own there is the button to delete it.
+        if !own {
+            let b = rect(q.right() - 26.0, q.y + 7.0, 19.0, 19.0);
+            ui.p.circle(b.cx(), b.cy(), 9.5, c.accent);
+            ui.p.icon(g::CHECK, b, 9.5, c.on_accent);
+        }
     }
     ui.center(name, rect(r.x, q.bottom() + 5.0, r.w, 17.0), 12.0, if on { 600 } else { 400 }, if on { c.text } else { c.dim });
     let s = ui.spot(rect(r.x, r.y, r.w, TILE), name, round, act);
@@ -66,13 +69,15 @@ fn tile(ui: &mut Ui, r: Rect, name: &str, t: &Colors, dark: bool, on: bool, act:
 }
 
 /// The themes. The last place is for a new one.
-pub fn page(ui: &mut Ui, mut a: Rect) {
+pub fn page(ui: &mut Ui, a: Rect) {
     let (st, c) = (ui.st, ui.c);
+    // Room for the frame around the chosen one, which would be cut off at the edge.
+    let mut a = rect(a.x + 3.0, a.y + 3.0, a.w - 6.0, a.h - 3.0);
     let (look, at) = (&st.cfg.look, st.part);
     let worn = look.theme(at);
     let now = look.preset(at, st.dark).filter(|_| worn.is_none());
     let mut cells = vec![];
-    while a.h > 1.0 {
+    while a.h > TILE / 2.0 {
         cells.extend(a.cut_top(TILE).columns(columns(a.w), GAP));
         a.cut_top(GAP);
     }
@@ -80,15 +85,19 @@ pub fn page(ui: &mut Ui, mut a: Rect) {
     for (i, p) in PRESETS.iter().enumerate() {
         let Some(r) = cells.next() else { return };
         let t = Colors { back: p.back.into(), fade: p.fade.into(), accent: p.accent.into(), ..Default::default() };
-        tile(ui, r, p.name, &t, i != 1, now == Some(i), Act::Preset(i));
+        tile(ui, r, p.name, &t, i != 1, now == Some(i), false, Act::Preset(i));
     }
     for (i, t) in look.themes.iter().enumerate() {
         let Some(r) = cells.next() else { return };
         let on = worn == Some(i);
-        tile(ui, r, &t.name, &t.colors, st.dark, on, Act::Theme(i));
+        tile(ui, r, &t.name, &t.colors, st.dark, on, true, Act::Theme(i));
+        let b = rect(r.right() - 27.0, r.y + 6.0, 21.0, 21.0);
+        ui.p.circle(b.cx(), b.cy(), 10.5, c.solid.alpha(0.75));
+        ui.p.icon(g::CLOSE, b, 8.5, c.text);
+        ui.spot(b, &format!("Delete {}", t.name), 10.5, Act::ThemeDelete(i)).tip = Some("Delete".into());
         if on {
-            let b = rect(r.x + 6.0, r.y + 6.0, 22.0, 22.0);
-            ui.p.circle(b.cx(), b.cy(), 11.0, c.solid.alpha(0.75));
+            let b = rect(r.x + 6.0, r.y + 6.0, 21.0, 21.0);
+            ui.p.circle(b.cx(), b.cy(), 10.5, c.solid.alpha(0.75));
             ui.p.icon(g::EDIT, b, 10.5, c.text);
             let open = st.mix == Some(Mix::Theme(i));
             let s = ui.spot(b, "Change this theme", 11.0, Act::Mix((!open).then_some(Mix::Theme(i))));

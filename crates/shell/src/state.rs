@@ -229,6 +229,8 @@ pub enum Act {
     ShowDesktop,
     CloseWindow(isize),
     Media(os::media::Cmd),
+    /// To where something plays, down to the tab: 0 is what is shown large, then come the others.
+    GoTo(usize),
     Timer(i64),
     Focus,
     TimerPause,
@@ -314,8 +316,6 @@ pub enum Act {
     /// Another microphone.
     /// All the notifications in the home panel, or only the last ones.
     AllNotes,
-    /// Give the call a microphone (`true`) or an output of its own. Empty: that of the PC.
-    CallDevice(bool, String),
     /// The websites of a space; `None` goes back to all spaces.
     Sites(Option<usize>),
     SiteDelete(usize),
@@ -435,8 +435,6 @@ pub struct Call {
     /// We have muted what comes from Discord, or the microphone. Both are undone when the call is over.
     pub deaf: bool,
     pub muted: bool,
-    /// The microphone and the output somebody has just chosen for it. Empty: that of the PC.
-    pub asked: [Option<(Instant, String)>; 2],
 }
 
 /// The weather map.

@@ -35,7 +35,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
-            Island::Call => (330.0, call_height(st).min(max)),
+            Island::Call => (330.0, (PAD * 2.0 + 30.0 + 44.0 + 12.0 + 34.0).min(max)),
             Island::Downloads => (340.0, PAD * 2.0 + 30.0 + st.downloads.len().clamp(1, 5) as f32 * 68.0 + 6.0 + 34.0),
             Island::Apps => {
                 let n = st.tasks_on(ctx.monitor).len().saturating_sub(ctx.apps).max(1);
@@ -188,35 +188,6 @@ pub fn draw(ui: &mut Ui, w: &What) {
     }
 }
 
-/// The microphones and the outputs one can choose from.
-fn devices(st: &State) -> [&[smooth_platform::audio::Device]; 2] {
-    [&st.sound.mics, &st.sound.devices]
-}
-/// How long Discord may take to change over.
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(3000);
-/// Which microphone (0) or output (1) the call has, empty when it is that of the PC, and whether Discord insists on it.
-fn chosen(st: &State, i: usize) -> (String, bool) {
-    let s = &st.sound;
-    let (used, usual) = if i == 0 { (&s.call_in, &s.mic) } else { (&s.call_out, &s.device) };
-    let own = &s.call_own[i];
-    let asked = st.call.as_ref().and_then(|c| c.asked[i].as_ref());
-    if let Some((_, id)) = asked.filter(|a| a.0.elapsed() < CHANGE) {
-        return (id.clone(), false);
-    }
-    let want = if own.is_empty() { usual } else { own };
-    match used.first() {
-        // It takes something else than Windows gives it.
-        Some(other) if !used.contains(want) => (other.clone(), true),
-        _ => (own.clone(), false),
-    }
-}
-/// Room to say so.
-const OWN: f32 = 96.0;
-const DEVICES: usize = 6;
-fn call_height(st: &State) -> f32 {
-    let lists: f32 = devices(st).map(|d| 34.0 + (1 + d.len().min(DEVICES)) as f32 * 38.0).iter().sum();
-    PAD * 2.0 + 30.0 + 44.0 + 12.0 + 40.0 + lists + if (0..2).any(|i| chosen(st, i).1) { OWN } else { 0.0 }
-}
 fn call(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
     let Some(call) = &st.call else { return };
@@ -241,25 +212,6 @@ fn call(ui: &mut Ui, mut a: Rect) {
     match st.call_sound() {
         Some(s) => ui.slider(r, if s.muted { 0.0 } else { s.volume }, Some(if s.muted { g::MUTE } else { g::VOLUME[2] }), "Volume of Discord", Slide::App(s.exe.clone())),
         None => ui.text("Its volume can be set once somebody speaks", r.inset(4.0, 0.0), 12.5, 400, c.faint),
-    }
-    let mut insists = false;
-    for (i, (all, name)) in devices(st).into_iter().zip(["Microphone in Discord", "Sound of Discord"]).enumerate() {
-        let (now, own) = chosen(st, i);
-        insists |= own;
-        a.cut_top(6.0);
-        ui.text(name, a.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
-        let usual = if i == 0 { &st.sound.mic } else { &st.sound.device };
-        let same = all.iter().find(|d| d.id == *usual).map_or("Same as the PC".into(), |d| format!("Same as the PC: {}", d.name));
-        for (label, id) in std::iter::once((same.as_str(), "")).chain(all.iter().take(DEVICES).map(|d| (d.name.as_str(), d.id.as_str()))) {
-            let r = a.cut_top(38.0).inset(0.0, 1.0);
-            super::quick::choice(ui, r, label, id == now, Act::CallDevice(i == 0, id.into()));
-        }
-    }
-    if insists {
-        a.cut_top(8.0);
-        let mut a = a.cut_top(OWN - 8.0).inset(4.0, 0.0);
-        ui.para("Discord is set to one fixed device. Choose Default there once, and it can be changed here from then on", a.cut_top(46.0), 12.0, c.dim);
-        ui.button(a.cut_top(34.0), None, "Open Discord's voice settings", Kind::Normal, Act::Url("discord://-/settings/voice".into()));
     }
 }
 
