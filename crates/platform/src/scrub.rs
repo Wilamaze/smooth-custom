@@ -18,8 +18,9 @@ pub fn needed(app: &str) -> bool {
 const PROGRAM: &str = "AppleMusic";
 /// What the slider is called in the window, and in the small player.
 const NAMES: [&str; 2] = ["LCDScrubber", "Scrubber"];
-/// How long the player gets to go where the slider is.
+/// How long the player gets to go where the slider is, and how often it is looked at when that was not enough.
 const SETTLE: Duration = Duration::from_millis(700);
+const LOOKS: u32 = 5;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Refused {
@@ -95,10 +96,21 @@ fn seek_in(program: &str, at: f64, duration: f64) -> std::result::Result<(), Ref
                 if ends.1 <= ends.0 || duration <= 0.0 {
                     return Err(E_FAIL.into());
                 }
-                let was = time(s.CurrentValue()?, duration, ends);
+                let before = s.CurrentValue()?;
                 s.SetValue(place(at, duration, ends))?;
-                std::thread::sleep(SETTLE);
-                Ok(stayed(at, time(s.CurrentValue()?, duration, ends), was))
+                let mut now = before;
+                for _ in 0..LOOKS {
+                    std::thread::sleep(SETTLE);
+                    now = s.CurrentValue()?;
+                    if stayed(at, time(now, duration, ends), time(before, duration, ends)) {
+                        return Ok(true);
+                    }
+                    if now != before {
+                        break;
+                    }
+                }
+                // A window that is not on the screen may not say anything new. That is no refusal: Windows tells how it went.
+                Ok(now == before && IsIconic(w).as_bool())
             }
         })();
         match moved {
