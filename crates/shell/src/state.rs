@@ -46,7 +46,6 @@ pub enum What {
     Notes,
     Spaces,
     /// What is playing, large.
-    Music,
     /// The windows of one app.
     Windows(String),
     /// One of them, taken from there by the pointer.
@@ -65,8 +64,6 @@ pub enum Quick {
     Bluetooth,
     Sound,
     Power,
-    /// The page with the looks.
-    Look,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -128,6 +125,8 @@ pub enum Field {
     Limits,
     Name,
     Font,
+    /// The keys that mute in Discord.
+    CallKeys,
     Filter,
     /// The search in what was copied.
     Clips,
@@ -142,6 +141,8 @@ pub enum Field {
     Line,
     /// The name of a new space.
     Space,
+    /// The address of a website.
+    Site,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -152,6 +153,8 @@ pub enum Slide {
     Seek,
     Tint,
     IconSize,
+    /// How large icons get under the pointer.
+    Magnify,
     /// The time on the weather map.
     Hour,
     /// How much of the picture behind the panels shows.
@@ -241,6 +244,8 @@ pub enum Act {
     Day(Date),
     Month,
     /// Show the lists in the home panel, or only their names.
+    /// The music large, or small again.
+    BigMusic,
     Lists,
     EventDelete(usize),
     Field(Field),
@@ -268,7 +273,7 @@ pub enum Act {
     Copy(String),
     Town(Town),
     /// The page with the looks is about this one.
-    Part(Part),
+    Part(Option<Part>),
     /// Choose a picture to put behind the panels.
     Picture,
     /// The other half of the small tiles.
@@ -291,6 +296,20 @@ pub enum Act {
     /// Closer or further away.
     MapZoom(isize),
     MapPlay,
+    /// Bring the program of the call forward.
+    CallOpen,
+    CallMic,
+    /// Everything one hears from it, on or off.
+    CallSound,
+    /// Another microphone.
+    Input(String),
+    /// The websites of a space; `None` goes back to all spaces.
+    Sites(Option<usize>),
+    SiteDelete(usize),
+    /// Take hold of the map.
+    MapGrab,
+    /// Back to the town.
+    MapHome,
     /// Ask for the map again.
     MapAgain,
     Set(Change),
@@ -355,23 +374,49 @@ pub enum To {
     Spaces,
 }
 
+/// A call in Discord, as far as Windows knows: the program uses the microphone.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Call {
+    pub exe: String,
+    pub since: Instant,
+    /// Muted with Discord's own keys, if we have pressed them right.
+    pub quiet: bool,
+    /// We have muted what comes from Discord, or the microphone. Both are undone when the call is over.
+    pub deaf: bool,
+    pub muted: bool,
+}
+
 /// The weather map.
 #[derive(Clone, Default)]
 pub struct Map {
     pub view: Option<map::View>,
+    /// The outlines, and what they were made for.
     pub base: Rc<map::Base>,
+    pub drawn: Option<map::View>,
     /// The forecast by zoom, and when it came.
-    pub known: HashMap<usize, (Instant, Rc<map::Forecast>)>,
+    pub known: HashMap<usize, Known>,
+    /// Where somebody has moved it.
+    pub middle: Option<(f64, f64)>,
     pub failed: bool,
     /// Hours from now.
     pub hour: f32,
     pub playing: bool,
 }
 impl Map {
-    /// The forecast for what is looked at.
+    /// The forecast for what is looked at, or for a place not far from it.
     pub fn forecast(&self) -> Option<&Rc<map::Forecast>> {
-        self.known.get(&self.view?.zoom).map(|k| &k.1)
+        self.known.get(&self.view?.zoom).map(|k| &k.forecast)
     }
+    /// The one there is belongs to just this piece of the world.
+    pub fn fits(&self) -> bool {
+        self.view.is_some_and(|v| self.known.get(&v.zoom).is_some_and(|k| k.view == v))
+    }
+}
+#[derive(Clone)]
+pub struct Known {
+    pub when: Instant,
+    pub view: map::View,
+    pub forecast: Rc<map::Forecast>,
 }
 
 /// What is known about new versions.
@@ -473,6 +518,10 @@ pub struct State {
     pub mode: Option<os::power::Mode>,
     pub plans: Vec<os::power::Plan>,
     pub in_use: os::privacy::InUse,
+    pub call: Option<Call>,
+    pub downloads: Vec<smooth_core::downloads::Download>,
+    /// The space whose websites are being looked at.
+    pub sites: Option<usize>,
 
     pub stats: os::stats::Stats,
     pub cpu: VecDeque<f32>,
@@ -487,6 +536,13 @@ pub struct State {
     pub code: Option<Code>,
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
+    /// How loud the player is, when it is that and not the computer that has been turned.
+    pub turned: Option<f32>,
+    /// Since when we listen to who makes a sound, and a turn of the wheel that waits for the answer: app, steps, screen, place.
+    pub heard: Instant,
+    pub notch: Option<(String, i32, isize, smooth_core::Rect)>,
+    /// The music in the home panel is the large one.
+    pub big_music: bool,
     pub tray: Vec<os::tray::Icon>,
 
     pub weather: Option<Weather>,
@@ -508,9 +564,14 @@ pub struct State {
     /// The design that is being drawn as a preview, whatever the settings say.
     pub trying: std::cell::Cell<Option<Design>>,
     /// Which panel the page with the looks is about.
-    pub part: Part,
+    /// What the look is being chosen for; `None` is everything.
+    pub part: Option<Part>,
     /// Whether the small tiles in quick settings show their other half.
     pub tiles: bool,
+    /// The pointer goes along the letters of Start.
+    pub sliding: bool,
+    /// The screen on which the pointer is over the apps, and the app it is on, if any.
+    pub over: Option<(isize, Option<String>)>,
     /// Sums and what they came to.
     pub tape: Vec<(String, String)>,
     pub notes_kept: Vec<Note>,
@@ -566,7 +627,7 @@ impl What {
         match self {
             What::Island(_) | What::Tip(_) => Part::Bar,
             What::Quick(_) => Part::Quick,
-            What::Home | What::Music | What::Code | What::Shot | What::Update => Part::Home,
+            What::Home | What::Code | What::Shot | What::Update => Part::Home,
             What::Start => Part::Start,
             What::Weather | What::Map => Part::Weather,
             What::Switcher => Part::Switcher,
@@ -629,6 +690,9 @@ impl State {
             mode: None,
             plans: vec![],
             in_use: Default::default(),
+            call: None,
+            downloads: vec![],
+            sites: None,
             stats: Default::default(),
             cpu: Default::default(),
             traffic: Default::default(),
@@ -639,6 +703,10 @@ impl State {
             code: None,
             shot: None,
             volume_until: None,
+            turned: None,
+            heard: Instant::now(),
+            notch: None,
+            big_music: false,
             tray: vec![],
             weather: None,
             map: Map::default(),
@@ -656,8 +724,10 @@ impl State {
             wallpapers: vec![],
             picture: None,
             trying: Default::default(),
-            part: Part::Quick,
+            part: None,
             tiles: false,
+            over: None,
+            sliding: false,
             tape: vec![],
             notes_kept: vec![],
             note: None,
@@ -767,6 +837,39 @@ impl State {
         } else {
             own
         }
+    }
+    /// Whether the others in the call hear nothing.
+    pub fn call_muted(&self) -> bool {
+        if self.cfg.bar.call_keys.is_empty() { self.sound.mic_muted } else { self.call.as_ref().is_some_and(|c| c.quiet) }
+    }
+    /// What the program of the call is to the mixer.
+    pub fn call_sound(&self) -> Option<&os::audio::Session> {
+        let c = self.call.as_ref()?;
+        self.sound.sessions.iter().find(|s| s.exe.eq_ignore_ascii_case(&c.exe)).or_else(|| self.sound.sessions.iter().find(|s| smooth_core::tasks::discord(&s.exe)))
+    }
+    /// The app the call is in.
+    pub fn call_app(&self) -> Option<String> {
+        let c = self.call.as_ref()?;
+        let win = self.wins.iter().find(|w| w.exe.eq_ignore_ascii_case(&c.exe)).and_then(|w| self.owner.get(&w.hwnd));
+        let stem = c.exe.rsplit('\\').next().unwrap_or("").to_lowercase();
+        let named = || self.apps.iter().find(|a| a.target.eq_ignore_ascii_case(&c.exe) || format!("{}.exe", a.name.to_lowercase().replace(' ', "")) == stem);
+        win.cloned().or_else(|| named().map(|a| a.id.clone()))
+    }
+    /// The programs of an app that make a sound.
+    pub fn sounds_of(&self, id: &str) -> Vec<String> {
+        let all: Vec<&str> = self.sound.sessions.iter().map(|s| s.exe.as_str()).collect();
+        let mut exes: Vec<&str> = self.wins.iter().filter(|w| self.owner.get(&w.hwnd).is_some_and(|o| o == id)).map(|w| w.exe.as_str()).collect();
+        exes.extend(self.app(id).map(|a| a.target.as_str()));
+        // Some apps go by the path of their program.
+        exes.push(id);
+        smooth_core::tasks::sounds_of(id, &self.app_name(id), &exes, &all).into_iter().map(|i| all[i].to_string()).collect()
+    }
+    /// What the player of the song is to the mixer.
+    pub fn player_sound(&self) -> Option<&os::audio::Session> {
+        let t = self.track.as_ref()?;
+        let all: Vec<&str> = self.sound.sessions.iter().map(|s| s.exe.as_str()).collect();
+        let found = smooth_core::tasks::sounds_from(&t.app, &all).into_iter().map(|i| &self.sound.sessions[i]);
+        found.max_by_key(|s| s.playing)
     }
     pub fn pill(&self) -> Pill {
         let now = Instant::now();

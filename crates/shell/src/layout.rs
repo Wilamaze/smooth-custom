@@ -20,13 +20,14 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let mid = order.iter().position(|i| *i == Island::Pill).unwrap_or(0);
     let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
     // Keep the user's position in the order even when all favourite apps are closed.
-    items.retain(|i| i.kind != Island::Tray || i.w > 0.0);
+    items.retain(|i| !matches!(i.kind, Island::Tray | Island::Call | Island::Downloads) || i.w > 0.0);
     // The apps take what the others leave.
     let n = st.tasks_on(ctx.monitor).len();
     loop {
         let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + GAP).sum();
-        let (least, room) = (10.0 + bar::SLOT, ctx.w - MARGIN * 2.0 - others);
-        ctx.apps = fit_apps(n, bar::SLOT, least, room);
+        let slot = st.cfg.bar.slot();
+        let (least, room) = (10.0 + slot, ctx.w - MARGIN * 2.0 - others);
+        ctx.apps = fit_apps(n, slot, least, room);
         if ctx.apps >= n.min(4) && room >= least {
             break;
         }
@@ -149,6 +150,38 @@ mod tests {
         assert!(width > 42.0 && width <= ctx.w * 0.2);
     }
 
+    #[test]
+    fn the_bar_stays_while_its_icons_grow() {
+        let sh = shared();
+        for (by, size) in [(0.1, 20.0), (0.45, 26.0), (1.0, 32.0)] {
+            let (mut ctx, mut st) = screen(1920.0, 1080.0);
+            (st.cfg.bar.magnify_by, st.cfg.bar.icon_size) = (by, size);
+            st.tasks = ["a", "b", "c"].map(|id| smooth_core::tasks::Task { id: id.into(), windows: vec![], pinned: true }).to_vec();
+            let rest = islands(&st, &sh, &mut ctx, None);
+            st.over = Some((ctx.monitor, Some("a".into())));
+            assert_eq!(islands(&st, &sh, &mut ctx, None), rest);
+            // Two neighbours do not touch, even with the pointer between them.
+            assert!(st.cfg.bar.slot() >= size + st.cfg.bar.swell() * 0.5, "{by} {size}");
+            assert!(bar::rise(&st) < st.cfg.bar.swell());
+            st.cfg.bar.magnify = false;
+            assert_eq!(bar::rise(&st), 0.0);
+        }
+    }
+    #[test]
+    fn a_call_and_downloads_only_take_space_while_there_are_any() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        let has = |v: &[(Island, Rect)], i| v.iter().any(|x| x.0 == i);
+        let v = islands(&st, &sh, &mut ctx, None);
+        assert!(!has(&v, Island::Call) && !has(&v, Island::Downloads));
+        st.call = Some(crate::state::Call { exe: "discord.exe".into(), since: std::time::Instant::now(), quiet: false, deaf: false, muted: false });
+        st.downloads = vec![smooth_core::downloads::Download { name: "a".into(), have: 1, total: Some(2), speed: 1.0, done: false, place: String::new() }];
+        let v = islands(&st, &sh, &mut ctx, None);
+        assert!(has(&v, Island::Call) && has(&v, Island::Downloads));
+        for w in v.windows(2) {
+            assert!(w[0].1.right() <= w[1].1.x, "{v:?}");
+        }
+    }
     #[test]
     fn neighbours_make_room_for_an_open_panel() {
         let sh = shared();

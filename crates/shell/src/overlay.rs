@@ -56,7 +56,7 @@ pub fn grows_from(st: &State, w: &What) -> Option<Island> {
 /// The island that normally expands, even when the panel is set to float.
 pub fn panel_owner(w: &What) -> Option<Island> {
     match w {
-        What::Home | What::Start | What::Code | What::Clips | What::Shot | What::Update | What::Calc | What::Notes | What::Spaces | What::Music => Some(Island::Pill),
+        What::Home | What::Start | What::Code | What::Clips | What::Shot | What::Update | What::Calc | What::Notes | What::Spaces => Some(Island::Pill),
         What::Quick(_) => Some(Island::Status),
         _ => None,
     }
@@ -150,6 +150,10 @@ pub struct Overlay {
     lens: Lens,
     thumbs: Thumbs,
     thumbs_at: Option<Instant>,
+    /// A panel that has just opened: the point it comes out of, how long that takes, and when it began.
+    opened: Option<((f32, f32), Duration, Instant)>,
+    /// How long pictures take to appear on glass that is already there.
+    soft: Duration,
     thumbs_for: Vec<(isize, Rect)>,
     strip: Option<Strip>,
     strip_at: Option<Instant>,
@@ -219,6 +223,8 @@ impl Overlay {
             lens: Lens::new(gfx)?,
             thumbs: Thumbs::new(show),
             thumbs_at: None,
+            opened: None,
+            soft: Duration::ZERO,
             thumbs_for: vec![],
             strip: None,
             strip_at: None,
@@ -410,7 +416,6 @@ impl Overlay {
 
         // What floats: at most one popover, one sheet, one menu, one tooltip.
         let floating = |p: &Option<Panel>, sheet: bool| p.clone().filter(|p| grown.is_none() && in_the_middle(&p.what) == sheet);
-        let apps = places.iter().find(|i| i.0 == Island::Apps && st.cfg.bar.magnify).map(|i| i.1);
         let rect_of = |p: &Panel| {
             let s = views::size(st, &sh, cx.ctx, &p.what);
             match &p.what {
@@ -420,8 +425,7 @@ impl Overlay {
                 },
                 w if in_the_middle(w) => layout::middle(cx.ctx, s),
                 What::Menu(_) => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
-                // Magnified apps reach above the bar.
-                What::Tip(_) => layout::above(st, cx.ctx, p.from, s, if apps.is_some_and(|a| a.contains(p.from.cx(), p.from.cy())) { 19.0 } else { 9.0 }),
+                What::Tip(_) => layout::above(st, cx.ctx, p.from, s, 9.0),
                 w if st.cfg.bar.floating_panels && panel_owner(w).is_some() => layout::popover(st, cx.ctx, p.from, s),
                 _ => layout::above(st, cx.ctx, p.from, s, 10.0),
             }
@@ -446,7 +450,11 @@ impl Overlay {
                         _ => (p.from.cx(), if bottom { r.bottom() } else { r.y }),
                     };
                     let time = if p.what == What::Switcher { motion.popover().mul_f32(0.6) } else { motion.popover() };
-                    s.glass.pop_in((at.0 * self.scale, at.1 * self.scale), time)?;
+                    let at = (at.0 * self.scale, at.1 * self.scale);
+                    s.glass.pop_in(at, time)?;
+                    if matches!(p.what, What::Switcher | What::Windows(_)) {
+                        self.opened = Some((at, time, Instant::now()));
+                    }
                     *slot = Some(s);
                 }
                 (Some(_), None) => {
@@ -570,10 +578,14 @@ impl Overlay {
         let there = self.pop.as_ref().map_or(Duration::ZERO, |s| s.glass.left(now));
         // While going from window to window the pictures are what one looks at.
         let going = self.sheet.as_ref().is_some_and(|s| s.what == What::Switcher) && self.thumbs.any(&list);
-        let delay = if going { Duration::ZERO } else if self.sheet.is_some() { motion.content_out() / 2 } else { motion.popover().max(there) };
+        self.soft = motion.content_out();
+        // One that opens brings its pictures along.
+        let opens = Thumbs::soft() && self.opened.is_some_and(|o| now < o.2 + o.1 / 2);
+        let delay = if going || opens { Duration::ZERO } else if self.sheet.is_some() { motion.content_out() / 2 } else { motion.popover().max(there) };
         match plan_thumbs(&list, self.thumbs.shows(&list), self.thumbs_at, &self.thumbs_for, now, delay) {
             ThumbPlan::Clear => {
-                self.thumbs.clear();
+                // As long as the glass takes to go.
+                self.thumbs.leave(now, motion.popover().mul_f32(0.8));
                 self.thumbs_at = None;
                 self.thumbs_for.clear();
             }
@@ -620,7 +632,7 @@ impl Overlay {
             v.push((0, y, self.m.w, y + strip, 0));
         }
         let resting: Vec<Rect> = self.bar.iter().filter(|b| self.side.shows(b.0) && matches!(b.1.what, What::Island(_))).map(|b| self.to_the_edge(st, b.0, b.1.rect)).collect();
-        for r in resting {
+        for r in resting.into_iter().chain(self.out_of_the_bar(st)) {
             let r = px(r, k);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, 0));
         }
@@ -639,6 +651,12 @@ impl Overlay {
         }
     }
 
+    /// Where the icon under the pointer is larger than the bar is high. It can be clicked there, too.
+    fn out_of_the_bar(&self, st: &State) -> Option<Rect> {
+        let by = views::bar::rise(st);
+        let r = self.island(Island::Apps).filter(|_| by > 0.0 && st.over.as_ref().is_some_and(|o| o.0 == self.m.id) && self.side.shows(Island::Apps))?;
+        Some(if st.cfg.bar.edge == Edge::Bottom { rect(r.x, r.y - by, r.w, by) } else { rect(r.x, r.bottom(), r.w, by) })
+    }
     /// The part between the middle of an island and the edge of the screen. It belongs to the island
     /// too: the edge is easy to hit, and the pointer is there when it has called the bar. The button for the
     /// desktop has all of its corner.
@@ -700,7 +718,8 @@ impl Overlay {
             let f = self.surface(s)?;
             let below = || {
                 let What::Island(i) = f.what else { return None };
-                self.to_the_edge(st, i, f.rect).contains(x, y).then(|| ((x - f.rect.x).min(f.rect.w - 1.0), f.rect.h / 2.0))
+                let out = i == Island::Apps && self.out_of_the_bar(st).is_some_and(|r| r.contains(x, y));
+                (out || self.to_the_edge(st, i, f.rect).contains(x, y)).then(|| ((x - f.rect.x).min(f.rect.w - 1.0), f.rect.h / 2.0))
             };
             let (lx, ly) = f.local(x, y).or_else(below)?;
             Some((s, f.page.hit(lx, ly)))
@@ -924,9 +943,18 @@ impl Overlay {
             self.thumbs_at = None;
             self.thumbs_for.clear();
             let list = self.wanted_pictures();
+            let fresh = !self.thumbs.any(&list);
             self.thumbs.show(&list, 9.0 * self.scale);
+            let opened = self.opened.take().filter(|o| now < o.2 + o.1 / 2);
+            if fresh {
+                match opened {
+                    Some((at, time, _)) => self.thumbs.enter(Some(at), time),
+                    None => self.thumbs.enter(None, self.soft),
+                }
+            }
         }
         soon(self.thumbs_at);
+        soon(self.thumbs.tick(now));
         let panels = &self.panels;
         self.fading_drags.retain(|(v, t)| {
             if now >= *t {

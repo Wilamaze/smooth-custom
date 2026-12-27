@@ -85,6 +85,7 @@ pub mod g {
     pub const PICKER: char = '\u{EF3C}';
     pub const ACCESS: char = '\u{E776}';
     pub const GROW: char = '\u{E740}';
+    pub const SHRINK: char = '\u{E73F}';
     pub const EDIT: char = '\u{E70F}';
     pub const KEY: char = '\u{E8D7}';
     pub const STOP: char = '\u{E71A}';
@@ -145,6 +146,8 @@ pub enum Drawn {
     Dot(Color),
     /// The mark of Start.
     Mark,
+    /// A letter in a round of its own.
+    Bubble(char),
 }
 impl PartialEq for Drawn {
     fn eq(&self, o: &Self) -> bool {
@@ -153,6 +156,7 @@ impl PartialEq for Drawn {
             (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
             (Drawn::Dot(a), Drawn::Dot(b)) => a == b,
             (Drawn::Mark, Drawn::Mark) => true,
+            (Drawn::Bubble(a), Drawn::Bubble(b)) => a == b,
             _ => false,
         }
     }
@@ -526,6 +530,10 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
         Drawn::Icon(b, o) => p.image_fit(b, r, *o),
         Drawn::Letter(n) => letter(p, c, n, r),
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
+        Drawn::Bubble(l) => {
+            p.fill(r, r.h / 2.0, c.accent);
+            p.text(&l.to_string(), r, Ui::style(24.0, 600, c.on_accent, Align::Center));
+        }
         // Four drops around a point.
         Drawn::Mark => {
             for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {

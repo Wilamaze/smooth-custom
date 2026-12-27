@@ -118,7 +118,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         }
     }
     let commands: [(&'static str, char, Act); 18] = [
-        ("Look", g::BRUSH, Act::Open(What::Quick(Quick::Look))),
+        ("Look", g::BRUSH, Act::Open(What::Settings(Page::Look))),
         ("Notes", g::EDIT, Act::Open(What::Notes)),
         ("Calculator", g::CALC, Act::Open(What::Calc)),
         ("Spaces", g::WINDOW, Act::Open(What::Spaces)),

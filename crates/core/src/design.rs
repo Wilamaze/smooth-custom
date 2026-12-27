@@ -6,20 +6,20 @@ use crate::config::Design;
 impl Design {
     pub fn name(self) -> &'static str {
         match self {
-            Design::Ink => "Ink",
-            Design::Frost => "Frost",
-            Design::Steps => "Steps",
+            Design::Ink => "Black",
+            Design::Frost => "Glass",
+            Design::Steps => "Bars",
             Design::Dials => "Dials",
-            Design::Blocks => "Blocks",
-            Design::Wire => "Wire",
-            Design::Paper => "Paper",
-            Design::Aura => "Aura",
+            Design::Blocks => "Bold",
+            Design::Wire => "Outline",
+            Design::Paper => "Warm",
+            Design::Aura => "Tinted",
         }
     }
     pub fn about(self) -> &'static str {
         match self {
             Design::Ink => "Solid black and quiet cards",
-            Design::Frost => "The glass from before 2.0",
+            Design::Frost => "See-through glass, like Windows",
             Design::Steps => "Charcoal, with tall sliders in steps",
             Design::Dials => "Round gauges to turn",
             Design::Blocks => "Big numbers on big colours",

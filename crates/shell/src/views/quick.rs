@@ -16,11 +16,11 @@ const TALL: f32 = 224.0;
 const DIALS: f32 = 128.0;
 const BIG: f32 = 104.0;
 
-fn tray(st: &State) -> Vec<usize> {
+pub(super) fn tray(st: &State) -> Vec<usize> {
     st.tray.iter().enumerate().filter(|(_, i)| i.available()).map(|(i, _)| i).collect()
 }
 
-fn tray_label(st: &State, i: usize) -> String {
+pub(super) fn tray_label(st: &State, i: usize) -> String {
     let tip = &st.tray[i].tip;
     if tip.is_empty() {
         tr("App in the background").to_string()
@@ -68,7 +68,6 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
             };
             PAD * 2.0 + top + 2.0 * 66.0 + 8.0 + 20.0 + if n > 0.0 { 28.0 + n * 42.0 + 8.0 } else { 0.0 } + 36.0
         }
-        Quick::Look => PAD * 2.0 + 48.0 + super::look::HEIGHT,
         Quick::Wifi | Quick::Bluetooth => 440.0,
         Quick::Tray => (PAD * 2.0 + 48.0 + tray(st).len().max(1) as f32 * 46.0).min(500.0),
         Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)).min(620.0),
@@ -90,11 +89,6 @@ pub fn draw(ui: &mut Ui, q: Quick) {
             } else {
                 ui.out.body = Some((a, n as f32 * 46.0));
             }
-        }
-        Quick::Look => {
-            let mut a = a;
-            head(ui, &mut a, "Look", None);
-            super::look::page(ui, a);
         }
         Quick::Wifi => wifi(ui, a),
         Quick::Bluetooth => bluetooth(ui, a),
@@ -399,7 +393,7 @@ fn shortcuts(ui: &mut Ui, mut a: Rect) {
         (g::ACCESS, tr("Accessibility"), None, Act::Url("ms-settings:easeofaccess".into())),
     ];
     let more: [(char, &str, Option<bool>, Act); 8] = [
-        (g::BRUSH, "Look", None, Act::Open(What::Quick(Quick::Look))),
+        (g::BRUSH, "Look", None, Act::Open(What::Settings(Page::Look))),
         (g::EDIT, "Notes", None, Act::Open(What::Notes)),
         (g::CALC, "Calculator", None, Act::Open(What::Calc)),
         (g::WINDOW, "Spaces", None, Act::Open(What::Spaces)),
@@ -508,7 +502,7 @@ fn power(ui: &mut Ui, mut a: Rect) {
     ui.button(a.cut_top(36.0), None, tr("Power settings"), Kind::Normal, Act::Url("ms-settings:powersleep".into()));
 }
 
-fn choice(ui: &mut Ui, r: Rect, label: &str, on: bool, act: Act) {
+pub(super) fn choice(ui: &mut Ui, r: Rect, label: &str, on: bool, act: Act) {
     let c = ui.c;
     ui.p.fill(r, 12.0, if on { c.accent.alpha(0.22) } else { c.card });
     let mut a = r.inset(14.0, 0.0);

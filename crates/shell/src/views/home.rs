@@ -40,12 +40,26 @@ fn agenda_height(st: &State) -> f32 {
     }
 }
 
+/// How high the music is, and whether everything on it is below the cover.
+fn music(st: &State, ctx: Ctx) -> (f32, bool) {
+    if !st.big_music {
+        return (116.0, false);
+    }
+    // All the rest stays; the cover takes what is left, as long as that is worth it.
+    let left = ctx.h - 24.0 - rest(st) - 10.0;
+    if left >= UNDER + 190.0 { (left.min(UNDER + 264.0).floor(), true) } else { (244.0, false) }
+}
+/// What there is under a large cover.
+const UNDER: f32 = 14.0 + 12.0 + 24.0 + 19.0 + 8.0 + 16.0 + 16.0 + 36.0 + 10.0 + 34.0 + 12.0;
+
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
+    let y = rest(st) + if st.cfg.home.media && st.track.is_some() { music(st, ctx).0 + 10.0 } else { 0.0 };
+    (W, y.min(ctx.h - 24.0))
+}
+/// The height of all but the music.
+fn rest(st: &State) -> f32 {
     let h = &st.cfg.home;
     let mut y = PAD + 50.0 + 12.0;
-    if h.media && st.track.is_some() {
-        y += 116.0 + 10.0;
-    }
     if h.timer {
         y += 52.0 + 10.0;
     }
@@ -55,7 +69,7 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     if h.calendar {
         y += 34.0 + 22.0 + weeks(st) as f32 * 40.0 + 8.0 + agenda_height(st) + 8.0 + 40.0 + PAD - 4.0;
     }
-    (W, y.min(ctx.h - 24.0))
+    y
 }
 
 pub fn draw(ui: &mut Ui) {
@@ -76,7 +90,13 @@ pub fn draw(ui: &mut Ui) {
     title(ui, head);
 
     if h.media && st.track.is_some() {
-        media(ui, a.cut_top(116.0));
+        let (high, below) = music(st, ui.ctx);
+        let r = a.cut_top(high);
+        if st.big_music {
+            large(ui, r, below);
+        } else {
+            media(ui, r);
+        }
         a.cut_top(10.0);
     }
     if h.timer {
@@ -227,7 +247,7 @@ fn media(ui: &mut Ui, r: Rect) {
     a.cut_left(14.0);
     let mut top = a.cut_top(40.0);
     let b = top.cut_right(30.0);
-    ui.icon_button(rect(b.x, b.y, 28.0, 28.0), g::GROW, "Full size", Act::Open(What::Music));
+    ui.icon_button(rect(b.x, b.y, 28.0, 28.0), g::GROW, "Larger", Act::BigMusic);
     if t.sources > 1 {
         let b = top.cut_right(30.0);
         ui.icon_button(rect(b.x, b.y, 28.0, 28.0), g::CAST, tr("Another player"), Act::Media(smooth_platform::media::Cmd::Other));
@@ -282,57 +302,71 @@ fn on_color(c: &Palette, bg: Color) -> Palette {
     Palette { dark: !dark, text: ink, dim: ink.alpha(0.72), faint: ink.alpha(0.5), track: ink.alpha(0.2), solid: bg, ..*c }
 }
 
-/// How large the panel is that shows nothing but the music.
-pub const MUSIC: (f32, f32) = (372.0, 542.0);
-pub fn music(ui: &mut Ui) {
+/// The music with a large cover and the volume of the player. `below`: everything else is under the cover, not beside it.
+fn large(ui: &mut Ui, r: Rect, below: bool) {
+    use smooth_platform::media::Cmd;
     let (st, tint) = (ui.st, music_color(ui.st));
-    let all = ui.p.area();
-    let mut a = all.inset(20.0, 18.0);
-    let Some(t) = &st.track else { return ui.empty(a, g::PLAY, "Nothing is playing", "") };
-    if ui.d == Design::Blocks {
+    let Some(t) = &st.track else { return };
+    let old = ui.c;
+    let full = ui.d == Design::Blocks;
+    if full {
         ui.c = on_color(&ui.c, tint);
         (ui.c.accent, ui.c.on_accent) = (ui.c.text, tint);
-        ui.p.fill(all, 28.0, tint);
     }
     let c = ui.c;
-    let ink = if ui.d == Design::Blocks { c.text } else { tint };
-    let mut head = a.cut_top(32.0);
-    a.cut_top(8.0);
-    ui.icon_button(head.cut_left(32.0).center(30.0, 30.0), g::BACK, tr("Back"), Act::Open(What::Home));
-    ui.icon_button(head.cut_right(32.0).center(30.0, 30.0), g::CLOSE, tr("Close"), Act::Close);
-    if t.sources > 1 {
-        ui.icon_button(head.cut_right(32.0).center(30.0, 30.0), g::CAST, tr("Another player"), Act::Media(smooth_platform::media::Cmd::Other));
+    let ink = if full { c.text } else { tint };
+    match ui.d {
+        Design::Frost | Design::Aura => ui.p.fill_gradient(r, 20.0, &[(0.0, tint.alpha(0.26)), (1.0, tint.alpha(0.07))], false),
+        Design::Blocks => ui.p.fill(r, 22.0, tint),
+        _ => ui.card(r),
     }
-    ui.center(&st.app_name(&t.app), head, 12.5, 600, c.dim);
+    let mut a = r.inset(14.0, 14.0);
     let v = if t.duration > 0.0 { (t.now() / t.duration) as f32 } else { 0.0 };
-    let place = a.cut_top(284.0);
-    a.cut_top(14.0);
-    let (r, q) = match ui.d {
-        Design::Dials => (place.center(248.0, 248.0), 124.0),
-        d => (place.center(284.0, 284.0), d.round() + 6.0),
-    };
-    if ui.d == Design::Dials {
-        ui.p.ring(place.cx(), place.cy(), 137.0, 7.0, v, ink, c.track);
+    let place = if below { a.cut_top(r.h - UNDER) } else { a.cut_left(r.h - 28.0) };
+    let side = place.h.min(place.w);
+    let round = ui.d == Design::Dials;
+    let (pic, q) = if round { (place.center(side - 26.0, side - 26.0), (side - 26.0) / 2.0) } else { (place.center(side, side), ui.d.round()) };
+    if round {
+        ui.p.ring(place.cx(), place.cy(), side / 2.0 - 4.0, 6.0, v, ink, c.track);
     }
     match &st.cover {
-        Some(k) => ui.p.image(&k.1, r, q, 1.0),
+        Some(k) => ui.p.image(&k.1, pic, q, 1.0),
         None => {
-            ui.p.fill(r, q, c.track);
-            ui.picture(&IconRef::App(t.app.clone()), r.center(80.0, 80.0));
+            ui.p.fill(pic, q, c.track);
+            ui.picture(&IconRef::App(t.app.clone()), pic.center(72.0, 72.0));
         }
     }
     if let Some(act) = player_target(st, &t.app) {
-        ui.spot(r, tr("Open"), q, act).detail = t.title.clone();
+        ui.spot(pic, tr("Open"), q, act).detail = t.title.clone();
     }
-    ui.center(&t.title, a.cut_top(26.0), 18.0, 600, c.text);
-    ui.center(if t.artist.is_empty() { tr("Unknown artist") } else { &t.artist }, a.cut_top(20.0), 13.0, 400, c.dim);
-    a.cut_top(6.0);
+    // Out of the way of the words: in the corner, beside the cover when that leaves room for it.
+    let corner = rect(r.right() - 40.0, r.y + 10.0, 30.0, 30.0);
+    ui.icon_button(corner, g::SHRINK, "Smaller", Act::BigMusic);
+    if t.sources > 1 {
+        let b = if below { rect(r.x + 10.0, r.y + 10.0, 30.0, 30.0) } else { corner.offset(-32.0, 0.0) };
+        ui.icon_button(b, g::CAST, tr("Another player"), Act::Media(Cmd::Other));
+    }
+    let artist = if t.artist.is_empty() { tr("Unknown artist") } else { &t.artist };
+    if below {
+        a.cut_top(12.0);
+        ui.center(&t.title, a.cut_top(24.0), 16.5, 600, c.text);
+        ui.center(artist, a.cut_top(19.0), 12.5, 400, c.dim);
+        a.cut_top(8.0);
+    } else {
+        a.cut_left(16.0);
+        a.cut_top(30.0);
+        ui.text(&t.title, a.cut_top(24.0), 15.5, 600, c.text);
+        ui.text(artist, a.cut_top(19.0), 12.5, 400, c.dim);
+        a.cut_top((a.h - 112.0).max(0.0));
+    }
     let line = a.cut_top(16.0);
+    let times = a.cut_top(16.0);
     if t.duration > 0.0 {
         if ui.d == Design::Steps {
-            for i in 0..48 {
-                let x = line.x + line.w * i as f32 / 48.0;
-                ui.p.fill(rect(x, line.y + 1.0, 3.6, 14.0), 1.8, if (i as f32 + 0.5) / 48.0 < v { ink } else { c.track });
+            let n = (line.w / 8.0).floor();
+            for i in 0..n as usize {
+                let x = line.x + line.w * i as f32 / n;
+                ui.p.fill(rect(x, line.y + 2.0, 3.6, 12.0), 1.8, if (i as f32 + 0.5) / n < v { ink } else { c.track });
             }
         } else {
             let bar = rect(line.x, line.cy() - 2.5, line.w, 5.0);
@@ -346,15 +380,18 @@ pub fn music(ui: &mut Ui) {
             let s = ui.spot(line, tr("Position"), 0.0, Act::Slide(Slide::Seek));
             (s.role, s.glow, s.value) = (Role::Slider, None, v);
         }
-        let times = a.cut_top(16.0);
-        ui.text(&countdown(t.now() as i64), times, 11.5, 400, c.dim);
-        ui.right(&countdown(t.duration as i64), times, 11.5, 400, c.dim);
+        ui.text(&countdown(t.now() as i64), times, 11.0, 400, c.dim);
+        ui.right(&countdown(t.duration as i64), times, 11.0, 400, c.dim);
     }
-    use smooth_platform::media::Cmd;
-    transport_keys(ui, a.cut_top(38.0), t.playing, t.can_prev.then_some(Cmd::Prev), Some(Cmd::Toggle), t.can_next.then_some(Cmd::Next));
+    transport_keys(ui, a.cut_top(36.0), t.playing, t.can_prev.then_some(Cmd::Prev), Some(Cmd::Toggle), t.can_next.then_some(Cmd::Next));
     a.cut_top(10.0);
-    let volume = if st.sound.muted { 0.0 } else { st.sound.volume };
-    ui.slider(a.cut_top(36.0), volume, Some(super::bar::volume_glyph(st)), tr("Volume"), Slide::Volume);
+    // Only this player, unless it plays where Windows cannot turn it alone.
+    let (v, name, slide) = match st.player_sound() {
+        Some(s) => (if s.muted { 0.0 } else { s.volume }, format!("Volume of {}", st.app_name(&s.exe)), Slide::App(s.exe.clone())),
+        None => (if st.sound.muted { 0.0 } else { st.sound.volume }, tr("Volume").to_string(), Slide::Volume),
+    };
+    ui.slider(a.cut_top(34.0), v, Some(super::bar::volume_glyph(st)), &name, slide);
+    ui.c = old;
 }
 
 pub(super) fn transport_keys(

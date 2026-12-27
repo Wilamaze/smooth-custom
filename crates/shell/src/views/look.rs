@@ -1,33 +1,36 @@
-//! The page where the look of every panel is chosen. What it shows are the real panels, only smaller.
+//! Where the look of every panel is chosen, in the settings. What it shows is the real panel, only smaller.
 use crate::render;
 use crate::state::*;
 use crate::ui::*;
-use smooth_core::config::{Design, Part, Theme};
-use smooth_core::i18n::tr;
+use smooth_compose::painter::Painter;
+use smooth_core::config::{Design, Island, Part};
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
 
-const STAGE: f32 = 292.0;
-/// Below the title of the page.
-pub const HEIGHT: f32 = 2.0 * 52.0 + 6.0 + 10.0 + STAGE + 10.0 + 44.0 + 10.0 + 40.0 + 10.0 + 44.0;
+const CHIP: f32 = 50.0;
+const TILE: f32 = 70.0;
+const GAP: f32 = 8.0;
+const STAGE: f32 = 4.0 * TILE + 3.0 * GAP;
+pub const HEIGHT: f32 = 2.0 * CHIP + 6.0 + 10.0 + STAGE + 10.0 + 34.0;
 
-fn part(p: Part) -> (char, &'static str) {
+/// `None` is all of them together.
+fn part(p: Option<Part>) -> (char, &'static str) {
+    let Some(p) = p else { return (g::BRUSH, "Everything") };
     match p {
-        Part::Bar => (g::SCREEN, tr("Bar")),
-        Part::Quick => (g::VOLUME[2], "Quick"),
-        Part::Home => (g::HOME, tr("Home")),
-        Part::Start => (g::APPS, tr("Start")),
-        Part::Weather => (g::SUN, tr("Weather")),
-        Part::Switcher => (g::WINDOW, "Alt+Tab"),
-        Part::Tools => (g::EDIT, "Tools"),
-        Part::Widgets => (g::CPU, "Widgets"),
-        Part::Settings => (g::SETTINGS, tr("Settings")),
+        Part::Bar => (g::SCREEN, "Bar"),
+        Part::Quick => (g::VOLUME[2], "Quick Settings"),
+        Part::Home => (g::HOME, "Home"),
+        Part::Start => (g::APPS, "Start Menu"),
+        Part::Weather => (g::SUN, "Weather"),
+        Part::Switcher => (g::WINDOW, "App Switcher"),
+        Part::Tools => (g::EDIT, "Notes and Tools"),
+        Part::Widgets => (g::CPU, "Bar Widgets"),
+        Part::Settings => (g::SETTINGS, "Settings and Menus"),
     }
 }
 /// Something that has this look, to be shown.
-fn sample(st: &State, p: Part) -> Vec<What> {
-    use smooth_core::config::Island;
-    match p {
+fn sample(st: &State, p: Option<Part>) -> Vec<What> {
+    match p.unwrap_or(Part::Quick) {
         Part::Bar => vec![What::Island(Island::Status), What::Island(Island::Pill), What::Island(Island::Memory)],
         Part::Quick => vec![What::Quick(Quick::Main)],
         Part::Home => vec![What::Home],
@@ -40,7 +43,7 @@ fn sample(st: &State, p: Part) -> Vec<What> {
 }
 
 /// Draw it in that design, as large as it fits into `a`.
-fn preview(ui: &mut Ui, a: Rect, p: Part, d: Design) {
+fn preview(ui: &mut Ui, a: Rect, p: Option<Part>, d: Design) {
     let (st, ctx) = (ui.st, ui.ctx);
     let old = st.trying.replace(Some(d));
     let all = sample(st, p);
@@ -59,92 +62,105 @@ fn preview(ui: &mut Ui, a: Rect, p: Part, d: Design) {
     st.trying.set(old);
 }
 
+/// What a design is like at a glance: its glass, a switch that is on and one that is off, and a slider.
+fn glance(p: &mut Painter, st: &State, ctx: Ctx, r: Rect, d: Design) {
+    const K: f32 = 0.5;
+    p.scaled(r.x, r.y, K, (r.w / K, r.h / K), |p| {
+        let a = p.area();
+        let mut ui = Ui::with(p, st, ctx, d);
+        ui.p.fill_gradient(a, 20.0, &[(0.0, ui.c.tint.0), (1.0, ui.c.tint.1)], false);
+        ui.p.stroke(a, 20.0, 2.0, ui.c.rim);
+        let mut q = a.inset(10.0, 10.0);
+        let line = q.cut_bottom(28.0);
+        q.cut_bottom(9.0);
+        let (c, round) = (ui.c, ui.d.round() * 0.8);
+        for (i, r) in q.columns(2, 8.0).into_iter().enumerate() {
+            if i == 0 {
+                ui.p.fill(r, round, c.accent);
+            } else {
+                ui.plate(r, round, c.card);
+            }
+            ui.p.circle(r.x + 15.0, r.cy(), 6.0, if i == 0 { c.on_accent } else { c.dim });
+        }
+        ui.slider(line, 0.62, None, "", Slide::Tint);
+    });
+}
+
 pub fn page(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
     let look = &st.cfg.look;
-    let (at, now) = (st.part, look.of(st.part));
-    let mut kinds = Part::ALL.iter();
-    for n in [5, 4] {
-        for r in a.cut_top(52.0).columns(n, 6.0) {
-            let Some(&p) = kinds.next() else { break };
+    let at = st.part;
+    let now = at.map_or(look.design, |p| look.of(p));
+    let give = |d: Design| {
+        Act::Set(Rc::new(move |c| match at {
+            Some(p) => c.look.give(p, d),
+            None => c.look.everywhere(d),
+        }))
+    };
+    let mut kinds = std::iter::once(None).chain(Part::ALL.iter().map(|p| Some(*p)));
+    for row in 0..2 {
+        for r in a.cut_top(CHIP).columns(5, 6.0) {
+            let Some(p) = kinds.next() else { break };
             let (glyph, name) = part(p);
             let on = p == at;
             if on {
                 ui.p.fill(r, 12.0, c.raised);
             }
-            ui.p.icon(glyph, rect(r.x, r.y + 6.0, r.w, 22.0), 15.0, if on { c.text } else { c.dim });
-            ui.center(name, rect(r.x + 2.0, r.y + 29.0, r.w - 4.0, 16.0), 11.0, if on { 600 } else { 400 }, if on { c.text } else { c.dim });
+            ui.p.icon(glyph, rect(r.x, r.y + 6.0, r.w, 20.0), 14.0, if on { c.accent } else { c.dim });
+            ui.center(name, rect(r.x + 2.0, r.y + 28.0, r.w - 4.0, 16.0), 11.0, if on { 600 } else { 400 }, if on { c.text } else { c.dim });
             ui.spot(r, name, 12.0, Act::Part(p)).role = Role::Radio(on);
             // It has one of its own.
-            if look.parts.contains_key(p.key()) {
+            if p.is_some_and(|p| look.parts.contains_key(p.key())) {
                 ui.p.circle(r.right() - 9.0, r.y + 9.0, 2.5, c.accent);
             }
         }
-        a.cut_top(if n == 5 { 6.0 } else { 10.0 });
+        a.cut_top(if row == 0 { 6.0 } else { 10.0 });
     }
 
-    let stage = a.cut_top(STAGE);
+    let mut all = a.cut_top(STAGE);
     a.cut_top(10.0);
-    ui.card(stage);
-    let show = rect(stage.x, stage.y + 12.0, stage.w, 206.0);
-    ui.p.clip(stage.inset(1.0, 0.0));
-    for by in [-1, 1] {
-        let side = rect(show.cx() + by as f32 * 188.0 - 60.0, show.y + 26.0, 120.0, show.h - 52.0);
-        preview(ui, side, at, now.step(by));
-    }
-    // The ones at the sides are further away.
-    ui.p.fill(stage, ui.d.round(), c.solid.alpha(0.55));
-    preview(ui, rect(show.cx() - 112.0, show.y, 224.0, show.h), at, now);
+    let stage = all.cut_left((all.w * 0.46).round());
+    all.cut_left(10.0);
+    ui.p.fill(stage, 16.0, c.track);
+    ui.p.clip(stage);
+    preview(ui, stage.inset(16.0, 16.0), at, now);
     ui.p.unclip();
-    for (by, glyph, name) in [(-1, g::LEFT, tr("Earlier")), (1, g::RIGHT, tr("Later"))] {
-        let x = if by < 0 { stage.x + 12.0 } else { stage.right() - 46.0 };
-        let b = rect(x, show.cy() - 17.0, 34.0, 34.0);
-        ui.p.circle(b.cx(), b.cy(), 17.0, c.solid.mix(c.text, 0.2).alpha(1.0));
-        ui.p.icon(glyph, b, 12.0, c.text);
-        let d = now.step(by);
-        ui.spot(b, &format!("{name}: {}", d.name()), 17.0, Act::Set(Rc::new(move |c| c.look.give(at, d))));
-    }
-    ui.center(now.name(), rect(stage.x, show.bottom() + 8.0, stage.w, 22.0), 16.0, 600, c.text);
-    ui.center(now.about(), rect(stage.x, show.bottom() + 29.0, stage.w, 18.0), 12.5, 400, c.dim);
-    let n = Design::ALL.len() as f32;
-    let mut x = stage.cx() - (n * 13.0 + 8.0) / 2.0;
-    for &d in Design::ALL {
-        let w = if d == now { 18.0 } else { 6.0 };
-        let r = rect(x, stage.bottom() - 17.0, w, 6.0);
-        ui.p.fill(r, 3.0, if d == now { c.text } else { c.faint });
-        ui.spot(r.inset(-3.0, -6.0), d.name(), 6.0, Act::Set(Rc::new(move |c| c.look.give(at, d)))).role = Role::Radio(d == now);
-        x += w + 7.0;
-    }
-
-    let same = look.parts.is_empty() && look.design == now;
-    let r = a.cut_top(44.0);
-    a.cut_top(10.0);
-    if same {
-        ui.card(r);
-        ui.center(&format!("Every panel is \u{201c}{}\u{201d}", now.name()), r, 13.0, 400, c.dim);
-    } else {
-        ui.button(r, Some(g::COPY), &format!("Use \u{201c}{}\u{201d} for every panel", now.name()), Kind::Primary, Act::Set(Rc::new(move |c| c.look.everywhere(now))));
+    let mut designs = Design::ALL.iter();
+    for _ in 0..4 {
+        for r in all.cut_top(TILE).columns(2, GAP) {
+            let Some(&d) = designs.next() else { break };
+            let on = d == now;
+            ui.p.fill(r, 14.0, if on { c.raised } else { c.card });
+            if on {
+                ui.p.stroke(r.inset(1.0, 1.0), 13.0, 2.0, c.accent);
+            }
+            let mut q = r.inset(9.0, 9.0);
+            let pic = q.cut_left((q.w * 0.48).min(72.0).round());
+            glance(ui.p, st, ui.ctx, pic, d);
+            q.cut_left(10.0);
+            ui.text(d.name(), q, 13.0, if on { 600 } else { 400 }, c.text);
+            let s = ui.spot(r, d.name(), 14.0, give(d));
+            (s.role, s.detail) = (Role::Radio(on), d.about().into());
+        }
+        all.cut_top(GAP);
     }
 
-    // Colours, as in the settings.
-    let r = a.cut_top(40.0);
-    a.cut_top(10.0);
-    let choices = super::settings::ACCENTS;
-    for (r, hex) in r.columns(choices.len(), 0.0).into_iter().zip(choices) {
-        super::settings::swatch(ui, r.center(30.0, 30.0), hex);
+    let mut r = a.cut_top(34.0);
+    let own = at.filter(|p| look.parts.contains_key(p.key()));
+    let button = match (own, at) {
+        (Some(p), _) => Some(("Same as the others", Act::Set(Rc::new(move |c: &mut smooth_core::config::Config| c.look.give(p, c.look.design))) as Act)),
+        (None, None) if !look.parts.is_empty() => Some(("Same for everything", give(now))),
+        _ => None,
+    };
+    if let Some((label, act)) = button {
+        let w = ui.p.measure(label, 13.0, 600) + 32.0;
+        ui.button(r.cut_right(w).center(w, 32.0), None, label, Kind::Normal, act);
+        r.cut_right(10.0);
     }
-
-    let mut r = a.cut_top(44.0);
-    let theme = r.cut_right(150.0).center(150.0, 36.0);
-    r.cut_right(8.0);
-    let set = |t: Theme| Act::Set(Rc::new(move |c| c.look.theme = t));
-    ui.segments(theme, &[(tr("Dark").into(), c.dark, set(Theme::Dark)), (tr("Light").into(), !c.dark, set(Theme::Light))]);
-    if look.picture.is_empty() {
-        ui.button(r.center(r.w, 36.0), Some(g::PICTURE), "Picture behind", Kind::Normal, Act::Picture);
-    } else {
-        let off = r.cut_right(36.0).center(36.0, 36.0);
-        r.cut_right(4.0);
-        ui.slider(r.center(r.w, 28.0), look.picture_strength, None, "How much of the picture shows", Slide::Picture);
-        ui.icon_button(off, g::CLOSE, tr("Remove"), Act::Set(Rc::new(|c| c.look.picture.clear())));
-    }
+    let own = look.parts.len();
+    let words = match at {
+        None if own > 0 => format!("{}. {own} of the panels {} a look of {} own", now.about(), if own == 1 { "has" } else { "have" }, if own == 1 { "its" } else { "their" }),
+        _ => now.about().to_string(),
+    };
+    ui.text(&words, r.inset(4.0, 0.0), 12.5, 400, c.dim);
 }

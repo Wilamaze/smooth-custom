@@ -1,6 +1,7 @@
 //! Live pictures of other windows, drawn by the window manager on top of everything else in ours.
 use smooth_shapes::{rect, Rect};
 use std::ffi::c_void;
+use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::DirectComposition::*;
@@ -54,6 +55,9 @@ pub struct Thumbs {
     shown: Vec<Pic>,
     /// The last list applied on the current tree, including windows DWM refused to register.
     wanted: Vec<(isize, Rect)>,
+    /// The point they came out of, and when they will have faded away.
+    centre: Option<(f32, f32)>,
+    gone: Option<Instant>,
 }
 
 struct Pic {
@@ -91,9 +95,21 @@ fn settled(tree_valid: bool, wanted: &[(isize, Rect)], list: &[(isize, Rect)]) -
     tree_valid && wanted == list
 }
 
+const PIECES: usize = 12;
+/// The curve that glass comes and goes by (`glass::ease`), as this compositor knows only polynomials.
+fn eased(t: f32) -> f32 {
+    let (mut a, mut b) = (0.0f32, 1.0f32);
+    for _ in 0..24 {
+        let u = (a + b) / 2.0;
+        let x = 3.0 * (1.0 - u) * (1.0 - u) * u * 0.16 + 3.0 * (1.0 - u) * u * u * 0.3 + u * u * u;
+        if x < t { a = u } else { b = u }
+    }
+    1.0 - (1.0 - (a + b) / 2.0).powi(3)
+}
+
 impl Thumbs {
     pub fn new(win: isize) -> Thumbs {
-        Thumbs { win: HWND(win as _), tree: None, shown: vec![], wanted: vec![] }
+        Thumbs { win: HWND(win as _), tree: None, shown: vec![], wanted: vec![], centre: None, gone: None }
     }
     /// Whether the composition device, if created, is still valid.
     pub fn healthy(&self) -> bool {
@@ -124,6 +140,9 @@ impl Thumbs {
         }
         if self.wanted == list {
             return;
+        }
+        if self.gone.take().is_some() {
+            self.steady();
         }
         self.apply(list, radius, true);
         let mut rebuilt = false;
@@ -168,6 +187,9 @@ impl Thumbs {
     }
     pub fn clear(&mut self) {
         self.wanted.clear();
+        if self.gone.take().is_some() {
+            self.steady();
+        }
         if self.shown.is_empty() {
             if !self.healthy() {
                 self.tree = None;
@@ -182,6 +204,74 @@ impl Thumbs {
                 self.tree = None;
             }
         }
+    }
+    /// Whether they can come and go softly. Without that they had better wait until the glass is there.
+    pub fn soft() -> bool {
+        shared().is_some()
+    }
+    /// They have just been shown: let them come in like the glass they lie on, out of the point `from`.
+    pub fn enter(&mut self, from: Option<(f32, f32)>, time: Duration) {
+        self.centre = from;
+        self.play((0.0, 1.0), from.map(|c| (c, 0.93, 1.0)), time);
+    }
+    /// They fade together with the glass, and are taken away in `tick`.
+    pub fn leave(&mut self, now: Instant, time: Duration) {
+        if self.gone.is_some() {
+            return;
+        }
+        self.wanted.clear();
+        if self.shown.is_empty() || time.is_zero() || self.shown.iter().any(|p| p.page.is_none()) || !self.play((1.0, 0.0), self.centre.map(|c| (c, 1.0, 0.96)), time) {
+            return self.clear();
+        }
+        self.gone = Some(now + time);
+    }
+    /// When there is something to do again.
+    pub fn tick(&mut self, now: Instant) -> Option<Instant> {
+        if self.gone.is_some_and(|t| now >= t) {
+            self.clear();
+        }
+        self.gone
+    }
+    /// All of them as they are, without any movement.
+    fn steady(&self) {
+        if let Some(t) = &self.tree {
+            unsafe {
+                let _ = t.host.SetEffect(None);
+                let _ = t.host.SetTransform2(&Matrix3x2::identity());
+            }
+        }
+    }
+    fn play(&self, fade: (f32, f32), zoom: Option<((f32, f32), f32, f32)>, time: Duration) -> bool {
+        let Some(t) = self.tree.as_ref().filter(|_| !time.is_zero()) else { return false };
+        let curve = |from: f32, to: f32| -> Result<IDCompositionAnimation> {
+            unsafe {
+                let (a, s) = (t.dev.CreateAnimation()?, time.as_secs_f32());
+                let at = |i: usize| from + (to - from) * eased(i as f32 / PIECES as f32);
+                let piece = s / PIECES as f32;
+                for i in 0..PIECES {
+                    a.AddCubic((i as f32 * piece) as f64, at(i), (at(i + 1) - at(i)) / piece, 0.0, 0.0)?;
+                }
+                a.End(s as f64, to)?;
+                Ok(a)
+            }
+        };
+        (|| -> Result<()> {
+            unsafe {
+                let g = t.dev.CreateEffectGroup()?;
+                g.SetOpacity(&curve(fade.0, fade.1)?)?;
+                t.host.SetEffect(&g)?;
+                if let Some(((x, y), from, to)) = zoom {
+                    let k = t.dev.CreateScaleTransform()?;
+                    k.SetCenterX2(x)?;
+                    k.SetCenterY2(y)?;
+                    k.SetScaleX(&curve(from, to)?)?;
+                    k.SetScaleY(&curve(from, to)?)?;
+                    t.host.SetTransform(&k)?;
+                }
+                t.dev.Commit()
+            }
+        })()
+        .is_ok()
     }
     fn drop_pic(&self, p: Pic) {
         unsafe {
@@ -293,6 +383,74 @@ impl Drop for Thumbs {
 mod tests {
     use super::*;
 
+    /// Needs a real screen. What is seen there has to be the window behind the picture, after it has come in, and gone
+    /// when it has left.
+    #[test]
+    #[ignore]
+    fn pictures_come_and_go_on_a_real_screen() {
+        use windows::Win32::Graphics::Gdi::*;
+        use windows::Win32::UI::WindowsAndMessaging::*;
+        unsafe extern "system" fn plain(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+            unsafe { DefWindowProcW(h, m, w, l) }
+        }
+        let wait = |ms: u64| {
+            let until = Instant::now() + Duration::from_millis(ms);
+            while Instant::now() < until {
+                unsafe {
+                    let mut m = MSG::default();
+                    while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+                        DispatchMessageW(&m);
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        unsafe {
+            let here = HINSTANCE(GetModuleHandleW(None).unwrap().0);
+            let class = |name: PCWSTR, brush| RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(plain), hInstance: here, lpszClassName: name, hbrBackground: brush, ..Default::default() });
+            class(w!("PicturesRed"), CreateSolidBrush(COLORREF(0x0000ff)));
+            class(w!("PicturesHost"), HBRUSH::default());
+            let red = CreateWindowExW(Default::default(), w!("PicturesRed"), w!("red"), WS_POPUP | WS_VISIBLE, 500, 60, 400, 250, None, None, Some(here), None).unwrap();
+            let host = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST | WS_EX_TOOLWINDOW, w!("PicturesHost"), w!("host"), WS_POPUP | WS_VISIBLE, 40, 60, 420, 270, None, None, Some(here), None).unwrap();
+            wait(300);
+            let seen = || {
+                let dc = GetDC(None);
+                let c = GetPixel(dc, 40 + 210, 60 + 135).0;
+                ReleaseDC(None, dc);
+                (c & 255) > 200 && (c >> 8 & 255) < 60 && (c >> 16 & 255) < 60
+            };
+            assert!(!seen(), "red before there is a picture");
+            let mut t = Thumbs::new(host.0 as isize);
+            let list = [(red.0 as isize, rect(10.0, 10.0, 400.0, 250.0))];
+            t.show(&list, 9.0);
+            println!("soft: {}, round: {}", Thumbs::soft(), t.shown[0].page.is_some());
+            t.enter(Some((210.0, 135.0)), Duration::from_millis(140));
+            wait(500);
+            assert!(seen(), "no picture after coming in");
+            t.leave(Instant::now(), Duration::from_millis(100));
+            wait(300);
+            assert!(!seen(), "still there after leaving");
+            assert_eq!(t.tick(Instant::now()), None);
+            assert!(t.shown.is_empty());
+            // And back while it is on its way out.
+            t.show(&list, 9.0);
+            t.leave(Instant::now(), Duration::from_millis(400));
+            wait(60);
+            t.show(&list, 9.0);
+            wait(300);
+            assert!(seen(), "gone although it was asked for again");
+            t.clear();
+            let _ = (DestroyWindow(host), DestroyWindow(red));
+        }
+    }
+    #[test]
+    fn eases_like_the_glass() {
+        assert!(eased(0.0) < 0.001 && eased(1.0) > 0.999);
+        let all: Vec<f32> = (0..=PIECES).map(|i| eased(i as f32 / PIECES as f32)).collect();
+        assert!(all.windows(2).all(|w| w[0] <= w[1]));
+        // Most of the way in the first third.
+        assert!(eased(0.33) > 0.85, "{}", eased(0.33));
+    }
     #[test]
     fn commit_failure_rebuilds_once_then_falls_back_to_plain() {
         assert_eq!(after_commit(true, false), Recovery::Done);

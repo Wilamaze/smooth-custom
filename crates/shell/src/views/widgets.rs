@@ -34,6 +34,8 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
+            Island::Call => (330.0, (PAD * 2.0 + 30.0 + 44.0 + 12.0 + 40.0 + devices(st).map(|d| 34.0 + d.len().min(4) as f32 * 42.0).iter().sum::<f32>()).min(max)),
+            Island::Downloads => (340.0, PAD * 2.0 + 30.0 + st.downloads.len().clamp(1, 5) as f32 * 68.0 + 6.0 + 34.0),
             Island::Apps => {
                 let n = st.tasks_on(ctx.monitor).len().saturating_sub(ctx.apps).max(1);
                 (n.min(5) as f32 * 84.0 + 24.0, (n.div_ceil(5) as f32 * 86.0 + 24.0).min(max))
@@ -131,6 +133,30 @@ pub fn draw(ui: &mut Ui, w: &What) {
             ui.button(a.cut_top(34.0), None, tr("Free up space"), Kind::Normal, Act::Url("ms-settings:storagesense".into()));
         }
         Island::Ai => limits(ui, a),
+        Island::Call => call(ui, a),
+        Island::Downloads => {
+            title(ui, &mut a, "Downloads", "");
+            for d in st.downloads.iter().take(5) {
+                let r = a.cut_top(68.0).inset(0.0, 3.0);
+                ui.card(r);
+                ui.spot(r, &format!("{}, {}", d.name, so_far(d)), ui.d.round(), Act::Url(d.place.clone()));
+                let mut q = r.inset(12.0, 0.0);
+                let ring = q.cut_left(38.0);
+                progress(ui, ring, 16.0, 3.4, d);
+                match d.part() {
+                    Some(v) if !d.done => ui.center(&format!("{:.0}", v * 100.0), ring, 11.0, 600, c.text),
+                    _ => ui.p.icon(if d.done { g::CHECK } else { g::DOWNLOAD }, ring, 13.0, if d.done { c.good } else { c.text }),
+                }
+                q.cut_left(12.0);
+                ui.text(&d.name, rect(q.x, r.y + 12.0, q.w, 20.0), 13.0, 600, c.text);
+                let words = if d.speed > 0.0 && !d.done { format!("{}  \u{b7}  {}", so_far(d), speed(d.speed)) } else { so_far(d) };
+                ui.text(&words, rect(q.x, r.y + 32.0, q.w, 18.0), 12.0, 400, c.dim);
+            }
+            a.cut_top(6.0);
+            let place = st.downloads.first().map_or(String::new(), |d| d.place.clone());
+            let label = if place.starts_with("steam:") { "Open Steam" } else { "Open the folder" };
+            ui.button(a.cut_top(34.0), Some(g::FOLDER), label, Kind::Normal, Act::Url(place));
+        }
         Island::Github => github(ui, a),
         Island::ScreenTime => screen(ui, a),
         Island::Wallpaper => {
@@ -158,6 +184,46 @@ pub fn draw(ui: &mut Ui, w: &What) {
             }
         }
         _ => {}
+    }
+}
+
+/// The microphones and the outputs one can choose from. With only one there is no choice.
+fn devices(st: &State) -> [&[smooth_platform::audio::Device]; 2] {
+    [&st.sound.mics, &st.sound.devices]
+}
+fn call(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let Some(call) = &st.call else { return };
+    title(ui, &mut a, "Discord", &smooth_core::date::countdown(call.since.elapsed().as_secs() as i64));
+    let (muted, deaf) = (st.call_muted(), call.deaf);
+    for (r, (glyph, off, label, act)) in a.cut_top(44.0).columns(3, 8.0).into_iter().zip([
+        (g::MIC, muted, if muted { "Unmute" } else { "Mute" }, Act::CallMic),
+        (g::HEADPHONES, deaf, if deaf { "Hear" } else { "Silence" }, Act::CallSound),
+        (g::WINDOW, false, "Open", Act::CallOpen),
+    ]) {
+        ui.plate(r, ui.d.round() * 0.8, if off { c.bad.alpha(0.2) } else { c.card });
+        let w = 24.0 + ui.p.measure(label, 12.5, 600);
+        let mut q = r.center(w.min(r.w - 12.0), r.h);
+        crossed(ui, q.cut_left(18.0), glyph, 14.0, off);
+        q.cut_left(6.0);
+        ui.text(label, q, 12.5, 600, c.text);
+        ui.spot(r, label, ui.d.round() * 0.8, act).role = Role::Toggle(off);
+    }
+    a.cut_top(12.0);
+    let r = a.cut_top(34.0);
+    a.cut_top(6.0);
+    match st.call_sound() {
+        Some(s) => ui.slider(r, if s.muted { 0.0 } else { s.volume }, Some(if s.muted { g::MUTE } else { g::VOLUME[2] }), "Volume of Discord", Slide::App(s.exe.clone())),
+        None => ui.text("Its volume can be set once somebody speaks", r.inset(4.0, 0.0), 12.5, 400, c.faint),
+    }
+    let now = [&st.sound.mic, &st.sound.device];
+    for (i, (all, name)) in devices(st).into_iter().zip(["Speak into", tr("Play through")]).enumerate() {
+        a.cut_top(6.0);
+        ui.text(name, a.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
+        for d in all.iter().take(4) {
+            let r = a.cut_top(42.0).inset(0.0, 1.0);
+            super::quick::choice(ui, r, &d.name, d.id == *now[i], if i == 0 { Act::Input(d.id.clone()) } else { Act::Output(d.id.clone()) });
+        }
     }
 }
 

@@ -267,6 +267,10 @@ impl App {
                 self.st.month ^= true;
                 self.dirty |= topic::VIEW;
             }
+            Act::BigMusic => {
+                self.st.big_music ^= true;
+                self.dirty |= topic::MEDIA | topic::VIEW;
+            }
             Act::Lists => {
                 self.set_field(None);
                 self.set(|c| c.home.lists ^= true);
@@ -330,6 +334,18 @@ impl App {
                 let _ = self.to.audio.send(audio::Cmd::Device(id));
                 self.dirty |= topic::SOUND;
             }
+            Act::Input(id) => {
+                self.st.sound.mic.clone_from(&id);
+                let _ = self.to.audio.send(audio::Cmd::Device(id));
+                self.dirty |= topic::SOUND;
+            }
+            Act::CallOpen => {
+                if let Some(id) = self.st.call_app() {
+                    self.show(&id);
+                }
+            }
+            Act::CallMic => self.call_mic(),
+            Act::CallSound => self.call_sound(),
             Act::Mixer => {
                 self.st.mixer ^= true;
                 let _ = self.to.audio.send(audio::Cmd::Watch(self.st.mixer));
@@ -443,6 +459,17 @@ impl App {
                     self.spaces_changed();
                 }
             }
+            Act::Sites(i) => {
+                self.st.sites = i;
+                self.set_field(Some(if i.is_some() { Field::Site } else { Field::Space }));
+                self.dirty |= topic::VIEW;
+            }
+            Act::SiteDelete(k) => {
+                if let Some(s) = self.st.sites.and_then(|i| self.st.spaces.get_mut(i)).filter(|s| k < s.sites.len()) {
+                    s.sites.remove(k);
+                    self.spaces_changed();
+                }
+            }
             Act::SpaceQuiet(i) => {
                 if let Some(s) = self.st.spaces.get_mut(i) {
                     s.quiet ^= true;
@@ -462,6 +489,8 @@ impl App {
                     self.later(Tick::Play, 0);
                 }
             }
+            Act::MapGrab => {}
+            Act::MapHome => self.map_home(),
             Act::MapAgain => {
                 self.st.map.failed = false;
                 self.dirty |= topic::WEATHER;
@@ -535,7 +564,20 @@ impl App {
         }
     }
     /// Scroll the apps to one of the letters beside them.
-    fn go_to_letter(&mut self, i: usize, monitor: isize) {
+    pub fn letters_done(&mut self, n: usize, slot: Slot) {
+        self.st.sliding = false;
+        self.reletter(n, slot);
+    }
+    /// The pointer is held on the letters: go to the one it is next to.
+    pub fn along_letters(&mut self, n: usize, slot: Slot, y: f32) {
+        let Some(s) = self.screens[n].surface(slot) else { return };
+        let near = s.page.out.spots.iter().filter_map(|p| if let Act::Letter(i) = p.act { Some((i, (s.rect.y + p.r.cy() - y).abs())) } else { None });
+        let Some((i, _)) = near.min_by(|a, b| a.1.total_cmp(&b.1)) else { return };
+        if i != self.st.letter {
+            self.go_to_letter(i, self.screens[n].m.id);
+        }
+    }
+    pub fn go_to_letter(&mut self, i: usize, monitor: isize) {
         let Some((_, y)) = crate::views::start::letters(&self.st).get(i).copied() else { return };
         let Some((n, slot)) = self.front().filter(|(n, _)| self.screens[*n].m.id == monitor) else { return };
         let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.scroll_to(cx, &s.what.clone(), y - 4.0));
@@ -669,6 +711,7 @@ impl App {
             Field::Search | Field::Filter | Field::Clips | Field::Settings | Field::NoteFind | Field::Line => {}
             Field::Calc => self.calc_done(),
             Field::Space => self.space_save(),
+            Field::Site => self.site_add(),
             Field::Book => {
                 let name = smooth_core::notes::book_name(&text);
                 if !name.is_empty() {
@@ -751,7 +794,7 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Name | Field::Font | Field::Github => self.set_field(None),
+            Field::Name | Field::Font | Field::Github | Field::CallKeys => self.set_field(None),
             Field::Folder => self.set_field(Some(Field::Search)),
         }
     }
@@ -762,6 +805,15 @@ impl App {
         match f {
             Field::Name => self.set(|c| c.general.name = t),
             Field::Font => self.set(|c| c.look.font = t),
+            Field::CallKeys => {
+                if t.is_empty() || smooth_platform::keys::combination(&t).is_some() {
+                    self.set(|c| c.bar.call_keys = t);
+                } else {
+                    let old = self.st.cfg.bar.call_keys.clone();
+                    self.st.drafts.insert(f, TextBox::new(&old));
+                    self.say("Those keys do not work here", "Write them like Ctrl+Shift+M or F13");
+                }
+            }
             Field::Folder => {
                 let i = self.st.folder.unwrap_or(usize::MAX);
                 match self.st.cfg.search.folders.get(i).map(|f| f.name.clone()) {

@@ -130,6 +130,55 @@ pub struct Shortcut {
     pub file: String,
 }
 
+/// The folder a program lives in, with all that belongs to it. Nothing for folders that many programs share.
+fn home(exe: &str) -> Option<String> {
+    let dir = &exe[..exe.rfind('\\')?];
+    let last = dir.rsplit('\\').next().unwrap_or("");
+    let shared = ["program files", "program files (x86)", "windowsapps", "programs", "local", "roaming", "common", "desktop", "downloads", "documents", "games", "bin", "system32", "syswow64", "windows"];
+    let own = dir.matches('\\').count() >= 2 && !shared.contains(&last) && !dir.starts_with("c:\\windows\\");
+    own.then(|| format!("{dir}\\"))
+}
+/// Which of the programs that make a sound belong to an app: the one that has the window, or else a helper from the same
+/// folder or package, or one that is called the same. `exes`: whatever is known to be part of the app.
+pub fn sounds_of(id: &str, name: &str, exes: &[&str], playing: &[&str]) -> Vec<usize> {
+    let low = |s: &str| s.to_lowercase().replace('/', "\\");
+    let (exes, playing): (Vec<_>, Vec<_>) = (exes.iter().filter(|e| !e.is_empty()).map(|e| low(e)).collect(), playing.iter().map(|e| low(e)).collect());
+    let found = |f: &dyn Fn(&str) -> bool| playing.iter().enumerate().filter(|p| !p.1.is_empty() && f(p.1)).map(|p| p.0).collect::<Vec<_>>();
+    let same = found(&|p| exes.iter().any(|e| e == p));
+    if !same.is_empty() {
+        return same;
+    }
+    // The games in the folder of a shop are not the shop.
+    let game = |p: &str| p.contains("\\steamapps\\");
+    let near = found(&|p| exes.iter().any(|e| game(e) == game(p) && (home(e).is_some_and(|h| p.starts_with(&h)) || home(p).is_some_and(|h| e.starts_with(&h)))));
+    if !near.is_empty() {
+        return near;
+    }
+    if let Some((package, _)) = low(id).split_once('!').and_then(|(family, _)| family.rsplit_once('_')) {
+        let part = format!("\\windowsapps\\{package}_");
+        let own = found(&|p| p.contains(&part));
+        if !own.is_empty() {
+            return own;
+        }
+    }
+    let plain = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
+    let name = plain(name);
+    let stem = |p: &str| plain(p.rsplit('\\').next().unwrap_or(p).trim_end_matches(".exe"));
+    found(&|p| name.len() > 2 && stem(p) == name)
+}
+/// Whether a program that uses the microphone is Discord, in any of its versions.
+pub fn discord(exe: &str) -> bool {
+    let low = exe.to_lowercase();
+    let stem = low.rsplit(['\\', '/']).next().unwrap_or("").trim_end_matches(".exe");
+    ["discord", "discordptb", "discordcanary", "discorddevelopment", "vesktop"].contains(&stem)
+}
+/// The programs behind what the media controls call `source`.
+pub fn sounds_from(source: &str, playing: &[&str]) -> Vec<usize> {
+    let source = source.to_lowercase();
+    let stem = |p: &str| p.to_lowercase().rsplit(['\\', '/']).next().unwrap_or("").trim_end_matches(".exe").to_string();
+    playing.iter().enumerate().filter(|p| stem(p.1).len() > 2 && source.contains(&stem(p.1))).map(|p| p.0).collect()
+}
+
 /// The pins, with those that cannot be started exchanged for the app they stand for. That is a helper pinned
 /// from its window, or a name that only the shortcut on the taskbar uses. If the program is in no list of apps, it
 /// goes by its path, and if there is more to it than the program, by the shortcut. A pin that nobody recognises
@@ -170,6 +219,30 @@ mod tests {
     }
     fn ids(t: &[Task]) -> String {
         t.iter().map(|t| t.id.as_str()).collect()
+    }
+    #[test]
+    fn finds_who_makes_the_sound() {
+        let all = [
+            r"C:\Users\me\AppData\Local\Discord\app-1.0.9\Discord.exe",
+            r"C:\Program Files (x86)\Steam\steamwebhelper.exe",
+            r"C:\Program Files (x86)\Steam\steamapps\common\Hades\x64\Hades.exe",
+            r"C:\Program Files\WindowsApps\SpotifyAB.SpotifyMusic_1.2_x64__zpdnekdrzrea0\Spotify.exe",
+            r"C:\Windows\System32\svchost.exe",
+            "",
+        ];
+        let of = |id: &str, name: &str, exe: &str| sounds_of(id, name, &[exe], &all);
+        assert_eq!(of("discord", "Discord", r"c:\users\me\appdata\local\discord\app-1.0.9\discord.exe"), [0]);
+        assert_eq!(of("steam", "Steam", r"C:\Program Files (x86)\Steam\bin\cef\win64\steamwebhelper.exe"), [1]);
+        assert_eq!(of("steam:1", "Hades", r"C:\Program Files (x86)\Steam\steamapps\common\Hades\Launcher.exe"), [2]);
+        assert_eq!(of("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify", "Spotify", ""), [3]);
+        assert_eq!(of("x", "Discord", ""), [0]);
+        // Being next to each other in Program Files or Windows says nothing.
+        assert!(of("n", "Notepad", r"C:\Windows\System32\notepad.exe").is_empty());
+        assert!(of("e", "File Explorer", r"C:\Windows\explorer.exe").is_empty());
+        assert!(of("t", "Tool", r"C:\Program Files (x86)\tool.exe").is_empty());
+        assert_eq!(sounds_from("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify", &all), [3]);
+        assert_eq!(sounds_from("Discord.exe", &all), [0]);
+        assert!(sounds_from("Chrome", &all).is_empty());
     }
     #[test]
     fn steam_shortcuts_can_have_different_titles() {

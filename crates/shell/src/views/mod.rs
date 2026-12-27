@@ -47,6 +47,8 @@ pub mod topic {
     pub const PLAYERS: u32 = 1 << 24;
     /// Something has another size. Nobody paints for this alone, only what is larger or smaller than before.
     pub const SIZE: u32 = 1 << 25;
+    pub const CALL: u32 = 1 << 26;
+    pub const DOWNLOADS: u32 = 1 << 27;
     pub const ALL: u32 = u32::MAX;
 }
 
@@ -64,7 +66,6 @@ pub fn title(st: &State, w: &What) -> String {
         What::Weather | What::Map => tr("Weather").into(),
         What::Calc => "Calculator".into(),
         What::Notes => "Notes".into(),
-        What::Music => tr("Music").into(),
         What::Spaces => "Spaces".into(),
         What::Windows(id) => st.app_name(id),
         What::Carried(w) => st.wins.iter().find(|x| x.hwnd == *w).map_or(String::new(), |x| x.title.clone()),
@@ -93,6 +94,8 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Github) | What::Widget(I::Github) => GITHUB,
         What::Island(I::ScreenTime) | What::Widget(I::ScreenTime) => SCREEN | ICONS | VIEW,
         What::Island(I::Wallpaper) | What::Widget(I::Wallpaper) => WALL | ICONS,
+        What::Island(I::Call) | What::Widget(I::Call) => CALL | SOUND | TIMER | ICONS,
+        What::Island(I::Downloads) | What::Widget(I::Downloads) => DOWNLOADS,
         What::Widget(_) => VIEW,
         What::Home => MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
         What::Start => SEARCH | ICONS | APPS | EDIT | VIEW,
@@ -104,7 +107,6 @@ pub fn topics(w: &What) -> u32 {
         What::Quick(_) => SOUND | NET | POWER | TRAY | ICONS | VIEW | EDIT | TIMER,
         What::Weather | What::Map => WEATHER | VIEW,
         What::Calc => EDIT | VIEW,
-        What::Music => MEDIA | SOUND | ICONS | CLOCK,
         What::Notes | What::Spaces => LISTS | EDIT | VIEW | ICONS,
         What::Windows(_) => APPS | ICONS | PLAYERS | MEDIA,
         What::Carried(_) => APPS | ICONS,
@@ -161,6 +163,7 @@ pub fn key(st: &State, w: &What) -> Key {
         What::Start => (format!("start{}", st.draft(Field::Search).is_empty()), format!("{:?}{}", st.folder, st.picking)),
         What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
         What::Notes => (format!("notes{:?}", st.note), String::new()),
+        What::Spaces => (format!("spaces{:?}", st.sites), String::new()),
         What::Settings(p) => ("settings".into(), format!("{p:?} {}", settings::query(st).join(" "))),
         w => (format!("{w:?}"), String::new()),
     };
@@ -172,7 +175,6 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
     match w {
         What::Island(i) => bar::size(st, sh, ctx, *i),
         What::Home => home::size(st, ctx),
-        What::Music => home::MUSIC,
         What::Start => start::size(st, ctx),
         What::Code => bar::CODE_SIZE,
         What::Clips => clips::size(ctx),
@@ -220,7 +222,6 @@ pub fn draw(ui: &mut Ui, w: &What) {
     match w {
         What::Island(i) => bar::draw(ui, *i),
         What::Home => home::draw(ui),
-        What::Music => home::music(ui),
         What::Start => start::draw(ui),
         What::Code => bar::code(ui),
         What::Clips => clips::draw(ui),

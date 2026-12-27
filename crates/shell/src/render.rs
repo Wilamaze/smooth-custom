@@ -205,8 +205,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "sound" => What::Quick(Quick::Sound),
         "power" => What::Quick(Quick::Power),
         "weather" => What::Weather,
-        "look" => What::Quick(Quick::Look),
-        "music" => What::Music,
+        "look" => What::Settings(Page::Look),
+        "music" => {
+            st.big_music = true;
+            What::Home
+        }
         "calc" => {
             st.tape = [("125 ÷ 4", "31.25"), ("31.25 × 2", "62.5")].map(|t| (t.0.into(), t.1.into())).to_vec();
             st.drafts.insert(Field::Calc, TextBox::new("48 × 1.2 + 6"));
@@ -229,14 +232,15 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
             What::Notes
         }
-        "spaces" => {
+        "spaces" | "sites" => {
+            st.sites = (name == "sites").then_some(1);
             let ids: Vec<String> = st.pins().to_vec();
             let seat = |i: usize| smooth_core::spaces::Seat { app: ids[i % ids.len().max(1)].clone(), screen: 0, at: (0.0, 0.0, 0.5, 1.0), full: false };
-            let space = |name: &str, n: usize, quiet| smooth_core::spaces::Space { name: name.into(), seats: (0..n).map(seat).collect(), quiet };
+            let space = |name: &str, n: usize, quiet| smooth_core::spaces::Space { name: name.into(), seats: (0..n).map(seat).collect(), quiet, sites: if quiet { vec!["https://youtube.com".into(), "https://www.wikipedia.org/wiki/Rust".into()] } else { vec![] } };
             (st.last, st.spaces) = (Some(space("", 4, false)), vec![space("Work", 3, false), space("Gaming", 2, true), space("Study", 4, true)]);
             What::Spaces
         }
-        "map" | "map-temperature" | "map-wind" | "map-loading" | "map-failed" => {
+        "map" | "map-temperature" | "map-wind" | "map-loading" | "map-moved" | "map-failed" => {
             let w = &mut st.cfg.weather;
             w.layer = match name {
                 "map-temperature" => Layer::Temperature,
@@ -244,9 +248,18 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 _ => Layer::Rain,
             };
             let v = crate::views::map::view(w.town.as_ref()?, w.zoom, Ctx { apps: 0, monitor: 0, w: 1600.0, h: 900.0 });
-            let known = if name.contains('-') && w.layer == Layer::Rain { None } else { Some((v.zoom, (Instant::now(), Rc::new(sample_map(st.now))))) };
-            st.map = Map { view: Some(v), base: Rc::new(map::Base::new(&v, crate::views::map::ROUND)), known: known.into_iter().collect(), failed: name == "map-failed", hour: 5.0, playing: false };
+            let known = if matches!(name, "map-loading" | "map-failed") { None } else { Some((v.zoom, Known { when: Instant::now(), view: v, forecast: Rc::new(sample_map(st.now)) })) };
+            let v = if name == "map-moved" { v.pulled(150.0, -70.0) } else { v };
+            st.map = Map { view: Some(v), drawn: Some(v), base: Rc::new(map::Base::new(&v, crate::views::map::ROUND)), known: known.into_iter().collect(), middle: (v.home != (v.lat, v.lon)).then_some((v.lat, v.lon)), failed: name == "map-failed", hour: 5.0, playing: false };
             What::Map
+        }
+        "bar-busy" => {
+            busy(st);
+            return Some(vec![]);
+        }
+        "call" | "downloads" => {
+            busy(st);
+            What::Widget(if name == "call" { Island::Call } else { Island::Downloads })
         }
         "menu" => What::Menu(Menu::App("Notes".into())),
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
@@ -635,6 +648,9 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         device: "a".into(),
         devices: vec![dev("a", "Headphones", true), dev("b", "Desk speakers", false)],
         sessions: vec![ses(r"C:\Windows\explorer.exe", 0.8, false), ses(r"C:\Windows\notepad.exe", 0.4, true), ses("", 0.5, false)],
+        mic: "c".into(),
+        mic_muted: false,
+        mics: vec![dev("c", "Headset microphone", false), dev("d", "Webcam", false)],
     };
     let wifi = |s: &str, signal, secure, known, connected| os::net::Wifi { ssid: s.into(), signal, secure, known, connected, profile: String::new() };
     let bt = |n: &str, connected, battery| os::net::Bluetooth { name: n.into(), connected, battery };
@@ -721,6 +737,17 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.wallpapers = os::wallpaper::choices(12);
     st.towns = vec![];
     st
+}
+
+/// A call and two downloads.
+fn busy(st: &mut State) {
+    st.cfg.bar.settle();
+    let ago = Instant::now().checked_sub(Duration::from_secs(754)).unwrap_or_else(Instant::now);
+    st.call = Some(Call { exe: "Notes".into(), since: ago, quiet: false, deaf: false, muted: false });
+    st.sound.mic_muted = true;
+    st.sound.sessions.push(os::audio::Session { exe: "Notes".into(), volume: 0.55, muted: false, playing: true });
+    let one = |name: &str, have, total, speed, done| smooth_core::downloads::Download { name: name.into(), have, total, speed, done, place: "C:\\".into() };
+    st.downloads = vec![one("Hades II", 7_300_000_000, Some(17_800_000_000), 41e6, false), one("lecture-07.mp4", 245_000_000, None, 12e6, false), one("notes.pdf", 1_200_000, None, 0.0, true)];
 }
 
 /// Weather that somebody made up: a front that comes in from the west.

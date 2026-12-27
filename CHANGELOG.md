@@ -3,6 +3,27 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 2.1.0
+
+### New
+
+- Icons grow out of the bar under the pointer, without a background behind them. A dot shows that an app is open, and it stretches into a bar while you point at it. Settings → Bar → Magnifying goes from off to twice the size.
+- Styles are chosen in Settings → Appearance now, with a picture of the real panel next to them. The settings stay open while you try them. Win+Alt+L goes straight there.
+- During a call in Discord the bar shows how long it has lasted, with buttons to mute your microphone or only Discord. The arrow leads to its volume and to other microphones and speakers. What was muted here is on again after the call.
+- A ring on the bar while something downloads, from your browser or Steam. Click it for names, sizes and speed.
+- Websites in spaces: the link next to a space holds addresses that open with it.
+- Hold the letters in Start and slide along them. The letter you are at is shown large.
+- Pull the weather map to look around. The pin takes you back to your town.
+
+### Better
+
+- Music grows inside the home panel, and your stash, to-dos, notifications and calendar stay below it.
+- The mouse wheel over an app changes only that app, also when another part of it makes the sound, and tells you when it is not playing anything. Over the pill it changes only the player while music plays. Over the clock it is still the whole PC.
+- The volume below the large cover is that of the player.
+- Alt+Tab: the pictures of the windows come and go together with the panel.
+- Tray icons are chosen in Settings → Bar, without leaving the settings.
+- Clearer names. Styles: Ink is now Black, Frost is Glass, Steps is Bars, Blocks is Bold, Wire is Outline, Paper is Warm and Aura is Tinted. Your choices are kept.
+
 ## 2.0.0
 
 A new look for everything, and new tools on the bar.

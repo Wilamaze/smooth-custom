@@ -19,6 +19,27 @@ pub struct Space {
     /// Do not disturb while it is on.
     #[serde(default)]
     pub quiet: bool,
+    /// Websites that open with it.
+    #[serde(default)]
+    pub sites: Vec<String>,
+}
+/// Websites in one space.
+pub const SITES: usize = 12;
+
+/// What somebody typed as the address of a website, if it is one. Nothing but the web: no files, and nothing that starts a program.
+pub fn site(typed: &str) -> Option<String> {
+    let t = typed.trim();
+    let low = t.to_lowercase();
+    let full = if low.starts_with("https://") || low.starts_with("http://") { t.to_string() } else if t.contains("://") { return None } else { format!("https://{t}") };
+    let host = full.split_once("://")?.1.split(['/', '?', '#']).next()?;
+    let name = host.split(':').next()?;
+    let fine = !name.is_empty() && !host.contains('@') && (name.contains('.') || name.eq_ignore_ascii_case("localhost")) && !name.starts_with('.') && !name.ends_with('.');
+    (fine && full.len() < 2000 && !full.chars().any(|c| c.is_whitespace() || c.is_control() || "\"<>\\^`{|}".contains(c))).then_some(full)
+}
+/// Short enough to be read.
+pub fn site_name(url: &str) -> &str {
+    let s = url.split_once("://").map_or(url, |x| x.1);
+    s.strip_prefix("www.").unwrap_or(s).trim_end_matches('/')
 }
 pub const MOST: usize = 9;
 
@@ -112,6 +133,16 @@ impl Tiling {
 mod tests {
     use super::*;
     #[test]
+    fn only_websites_are_websites() {
+        assert_eq!(site(" youtube.com ").as_deref(), Some("https://youtube.com"));
+        assert_eq!(site("http://a.b/c?d=e#f").as_deref(), Some("http://a.b/c?d=e#f"));
+        assert_eq!(site("localhost:8080/x").as_deref(), Some("https://localhost:8080/x"));
+        for t in ["", "calc", "file:///c:/a.exe", "steam://run/1", "javascript:alert(1)", "C:\\a.exe", "a b.com", "https://", "https://me@evil.com", "\\\\server.com\\x", "ms-settings:a.b", ".com", "a.com\" --flag"] {
+            assert_eq!(site(t), None, "{t}");
+        }
+        assert_eq!(site_name("https://www.youtube.com/"), "youtube.com");
+    }
+    #[test]
     fn tiles_fill_the_screen_without_touching() {
         let a = rect(100.0, 0.0, 1920.0, 1040.0);
         for t in Tiling::ALL {
@@ -135,7 +166,7 @@ mod tests {
         let odd = Seat { at: (f32::NAN, 5.0, 9.0, -1.0), ..s.clone() };
         let r = odd.on(rect(0.0, 0.0, 1000.0, 1000.0));
         assert!(r.x >= 0.0 && r.right() <= 1000.0 && r.bottom() <= 1000.0 && r.h > 50.0);
-        let t = Space { name: "x".into(), seats: vec![s.clone(), s.clone()], quiet: false };
+        let t = Space { name: "x".into(), seats: vec![s.clone(), s.clone()], quiet: false, sites: vec![] };
         assert_eq!(t.apps(), ["a"]);
         assert_eq!(serde_json::from_str::<Space>(&serde_json::to_string(&t).unwrap()).unwrap(), t);
     }

@@ -185,6 +185,11 @@ fn rail(ui: &mut Ui, r: Rect, all: &[(char, f32)]) {
         let on = i == ui.st.letter.min(all.len() - 1);
         let q = a.cut_top(line);
         let mark = q.center(20.0, line.min(18.0));
+        if on && ui.st.sliding {
+            // Beside the finger, large enough to read while it moves.
+            let b = rect(r.x - 66.0, (q.cy() - 26.0).clamp(r.y, (r.bottom() - 52.0).max(r.y)), 52.0, 52.0);
+            ui.out.sprites.push(Sprite { key: "bubble".into(), r: b, draw: Drawn::Bubble(*l), magnify: false });
+        }
         if on {
             ui.out.ring = Some((mark, mark.h / 2.0));
         }

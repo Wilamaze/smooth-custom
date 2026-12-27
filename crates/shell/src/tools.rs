@@ -6,7 +6,8 @@ use crate::state::*;
 use crate::views::topic;
 use smooth_core::edit::TextBox;
 use smooth_core::notes::{self, Kind, Note};
-use smooth_core::spaces::{Seat, Space, MOST};
+use smooth_core::config::Island;
+use smooth_core::spaces::{site, Seat, Space, MOST, SITES};
 use smooth_core::store;
 use smooth_core::Rect;
 use smooth_platform::{audio, util, wins};
@@ -280,8 +281,24 @@ impl App {
         self.st.drafts.insert(Field::Space, TextBox::default());
         match self.st.spaces.iter_mut().find(|s| s.name == name) {
             Some(s) => s.seats = seats,
-            None => self.st.spaces.push(Space { name, seats, quiet: false }),
+            None => self.st.spaces.push(Space { name, seats, ..Default::default() }),
         }
+        self.spaces_changed();
+    }
+    pub fn site_add(&mut self) {
+        let typed = self.st.draft(Field::Site).to_string();
+        let Some(s) = self.st.sites.and_then(|i| self.st.spaces.get_mut(i)) else { return };
+        if typed.trim().is_empty() {
+            return;
+        }
+        let Some(url) = site(&typed) else { return self.say("That is not a website", "An address looks like youtube.com") };
+        if s.sites.len() >= SITES {
+            return self.say("That is enough", "One space opens up to 12 websites");
+        }
+        if !s.sites.contains(&url) {
+            s.sites.push(url);
+        }
+        self.st.drafts.insert(Field::Site, TextBox::default());
         self.spaces_changed();
     }
     pub fn spaces_changed(&mut self) {
@@ -323,6 +340,17 @@ impl App {
                     smooth_platform::apps::launch(&id, false);
                 });
             }
+        }
+        // Only what is still an address of the web; the file could say anything.
+        let sites: Vec<String> = s.sites.iter().take(SITES).filter_map(|u| site(u)).collect();
+        if !sites.is_empty() {
+            util::thread("sites", move || {
+                for u in sites {
+                    util::open(&u);
+                    // A browser that is only just starting would otherwise open a window for each.
+                    std::thread::sleep(Duration::from_millis(350));
+                }
+            });
         }
         if !self.due.is_empty() {
             self.later(Tick::Due, 300);
@@ -370,7 +398,7 @@ impl App {
         if !self.st.cfg.tools.remember || self.game || !self.due.is_empty() {
             return;
         }
-        let s = Space { name: String::new(), seats: self.seats(), quiet: false };
+        let s = Space { name: String::new(), seats: self.seats(), ..Default::default() };
         if !s.seats.is_empty() && self.remembered != s.seats {
             self.remembered.clone_from(&s.seats);
             util::thread("session", move || {
@@ -410,24 +438,153 @@ impl App {
 
     // The bar.
 
-    /// The wheel was turned over an app: make only that one louder or quieter.
-    pub fn app_volume(&mut self, id: &str, by: i32, monitor: isize, at: Rect) {
-        if self.panel() != Some(&What::Quick(Quick::Sound)) {
-            // The list is only kept up to date while somebody looks.
+    /// Whether what is open keeps that list up to date anyway.
+    fn hears(&self) -> bool {
+        matches!(self.panel(), Some(What::Quick(Quick::Sound) | What::Home | What::Widget(Island::Call)))
+    }
+    /// Keep the list of who makes a sound up to date for a while.
+    pub fn hear(&mut self) {
+        if !self.hears() {
+            // From here on it takes a moment until the list is there.
             let _ = self.to.audio.send(audio::Cmd::Watch(true));
+            if !self.waiting(Tick::Unheard) {
+                self.st.heard = Instant::now();
+            }
             self.later(Tick::Unheard, 4_000);
         }
-        let mine = |exe: &str| self.st.wins.iter().any(|w| w.exe.eq_ignore_ascii_case(exe) && self.st.owner.get(&w.hwnd).is_some_and(|o| o == id));
-        let Some(s) = self.st.sound.sessions.iter().find(|s| !s.exe.is_empty() && mine(&s.exe)) else { return };
-        let (exe, v) = (s.exe.clone(), (s.volume + by as f32 * 0.04).clamp(0.0, 1.0));
-        self.slide_to(&Slide::App(exe), v);
-        self.shown.tip = Some(Panel { what: What::Tip(format!("{}  {:.0}%", self.st.app_name(id), v * 100.0)), monitor, from: at });
+    }
+    /// The wheel was turned over an app: make only that one louder or quieter.
+    pub fn app_volume(&mut self, id: &str, by: i32, monitor: isize, at: Rect) {
+        self.hear();
+        let found = self.st.sounds_of(id);
+        if found.is_empty() && self.st.heard.elapsed() < Duration::from_millis(500) {
+            // The list is on its way; this turn of the wheel counts as soon as it is here.
+            let by = by + self.st.notch.take().filter(|n| n.0 == id).map_or(0, |n| n.1);
+            self.st.notch = Some((id.into(), by, monitor, at));
+            return self.later(Tick::Notch, 520);
+        }
+        self.st.notch = None;
+        let name = self.st.app_name(id);
+        let words = match self.turn(&found, by) {
+            Some(v) => format!("{name}  {}", smooth_core::i18n::percent((v * 100.0).round())),
+            None => format!("{name} is not playing anything"),
+        };
+        self.shown.tip = Some(Panel { what: What::Tip(words), monitor, from: at });
         self.dirty |= topic::VIEW;
     }
+    /// The list of sounds has come, or it has taken too long.
+    pub fn notched(&mut self) {
+        if let Some((id, by, monitor, at)) = self.st.notch.take() {
+            self.cancel(Tick::Notch);
+            if id.is_empty() {
+                self.player_volume(by);
+            } else {
+                self.app_volume(&id, by, monitor, at);
+            }
+        }
+    }
+    /// Make these programs louder or quieter, all to the same level.
+    fn turn(&mut self, exes: &[String], by: i32) -> Option<f32> {
+        let s = self.st.sound.sessions.iter().find(|s| exes.contains(&s.exe))?;
+        let v = (if s.muted { 0.0 } else { s.volume } + by as f32 * 0.04).clamp(0.0, 1.0);
+        for exe in exes {
+            self.slide_to(&Slide::App(exe.clone()), v);
+        }
+        Some(v)
+    }
+    /// The wheel was turned over the pill while something plays: only the player.
+    pub fn player_volume(&mut self, by: i32) {
+        self.hear();
+        let found = self.st.player_sound().map(|s| s.exe.clone());
+        match found {
+            Some(exe) => {
+                self.st.turned = self.turn(&[exe], by);
+                self.st.volume_until = Some(Instant::now() + Duration::from_millis(1500));
+                self.dirty |= topic::SOUND | topic::PILL;
+            }
+            None if self.st.heard.elapsed() < Duration::from_millis(500) => {
+                let by = by + self.st.notch.take().filter(|n| n.0.is_empty()).map_or(0, |n| n.1);
+                self.st.notch = Some((String::new(), by, 0, Rect::default()));
+                self.later(Tick::Notch, 520);
+            }
+            // It plays somewhere else, like on a speaker in the network.
+            None => self.volume(by),
+        }
+    }
     pub fn unheard(&mut self) {
-        if !matches!(self.panel(), Some(What::Quick(_))) {
+        if !self.hears() {
             let _ = self.to.audio.send(audio::Cmd::Watch(false));
         }
+    }
+    // A call.
+
+    /// Somebody else uses the microphone than before.
+    pub fn calls(&mut self) {
+        let exe = self.st.in_use.microphone.iter().find(|p| smooth_core::tasks::discord(p)).cloned().filter(|_| self.st.cfg.bar.calls);
+        match (exe, &self.st.call) {
+            (Some(exe), None) => {
+                self.st.call = Some(Call { exe, since: Instant::now(), quiet: false, deaf: false, muted: false });
+                self.dirty |= topic::CALL;
+            }
+            (Some(_), Some(_)) => self.cancel(Tick::CallOver),
+            (None, Some(_)) => {
+                // Changing the microphone looks the same for a moment. Some versions let go of it while muted, too.
+                self.hear();
+                self.later(Tick::CallOver, 3_500);
+            }
+            (None, None) => {}
+        }
+    }
+    pub fn call_over(&mut self) {
+        if self.st.cfg.bar.calls && self.st.call_sound().is_some_and(|s| s.playing) {
+            // The others can still be heard.
+            self.hear();
+            return self.later(Tick::CallOver, 3_500);
+        }
+        self.hang_up();
+        self.dirty |= topic::CALL;
+        if self.panel() == Some(&What::Widget(Island::Call)) {
+            self.close(true);
+        }
+    }
+    /// Nothing stays muted that was muted for the call.
+    pub fn hang_up(&mut self) {
+        let Some(c) = self.st.call.take() else { return };
+        let ours = c.muted || c.deaf;
+        if c.muted {
+            let _ = self.to.audio.send(audio::Cmd::MuteMic(false));
+        }
+        if c.deaf {
+            let _ = self.to.audio.send(audio::Cmd::SessionMute(c.exe, false));
+        }
+        if ours && self.quit {
+            // Another thread does it, and the program is about to end.
+            std::thread::sleep(Duration::from_millis(150));
+        }
+    }
+    pub fn call_mic(&mut self) {
+        let keys = smooth_platform::keys::combination(&self.st.cfg.bar.call_keys);
+        let on = !self.st.call_muted();
+        let Some(c) = &mut self.st.call else { return };
+        if let Some(k) = keys {
+            c.quiet = on;
+            smooth_platform::keys::strike(&k);
+        } else {
+            c.muted = on;
+            self.st.sound.mic_muted = on;
+            let _ = self.to.audio.send(audio::Cmd::MuteMic(on));
+        }
+        self.dirty |= topic::CALL | topic::SOUND;
+    }
+    pub fn call_sound(&mut self) {
+        let Some(c) = &mut self.st.call else { return };
+        c.deaf ^= true;
+        let (exe, on) = (c.exe.clone(), c.deaf);
+        for s in self.st.sound.sessions.iter_mut().filter(|s| s.exe == exe) {
+            s.muted = on;
+        }
+        let _ = self.to.audio.send(audio::Cmd::SessionMute(exe, on));
+        self.dirty |= topic::CALL | topic::SOUND;
     }
     /// Win+Alt with that key.
     pub fn tool_key(&mut self, k: char) {
@@ -442,7 +599,7 @@ impl App {
         match k {
             'N' => open(self, What::Notes),
             'C' => open(self, What::Calc),
-            'L' => open(self, What::Quick(Quick::Look)),
+            'L' => open(self, What::Settings(Page::Look)),
             'S' => open(self, What::Spaces),
             'T' => self.tile(),
             '0' => self.space_open(usize::MAX),

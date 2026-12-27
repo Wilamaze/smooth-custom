@@ -46,6 +46,10 @@ pub enum Grab {
     Sheet(f32, f32),
     /// An app in Start on its way into a folder, and the panel it is in.
     Tile(String, Slot),
+    /// Along the letters in Start.
+    Letters(Slot),
+    /// The weather map, and where on the screen it was taken.
+    Map(f32, f32),
     /// An edge of the settings: which one, how large they were, and where it was taken.
     Edge((i8, i8), Rect, (f32, f32)),
 }
@@ -60,7 +64,7 @@ const WINDOW_DRAG: f32 = 14.0;
 const NOTCH: f32 = 92.0;
 
 impl App {
-    fn index(&self, win: isize) -> Option<usize> {
+    pub fn index(&self, win: isize) -> Option<usize> {
         self.screens.iter().position(|s| s.input == win)
     }
 
@@ -189,6 +193,17 @@ impl App {
                 let (f, slot) = (*f, *slot);
                 self.place_caret(n, slot, f, x, true);
             }
+            Grab::Letters(slot) => {
+                let slot = *slot;
+                self.along_letters(n, slot, y);
+            }
+            Grab::Map(fx, fy) => {
+                let (dx, dy) = (x - fx, y - fy);
+                if dx.hypot(dy) >= 1.0 {
+                    self.grab = Grab::Map(x, y);
+                    self.pull_map(dx, dy);
+                }
+            }
             Grab::App(..) => self.drag_app(n, x),
             Grab::Tile(..) => self.drag_tile(n, x, y),
             Grab::Island(i) => {
@@ -287,6 +302,10 @@ impl App {
             return;
         }
         let was = std::mem::replace(&mut self.hover, hit);
+        if over_apps || matches!(was, Some((_, Slot::Bar(Island::Apps), _))) {
+            // The dots.
+            self.dirty |= topic::SIZE;
+        }
         // Another surface than before: that one loses its highlight.
         if let Some((w, slot, _)) = was.filter(|w| hit.is_none_or(|h| (h.0, h.1) != (w.0, w.1))) {
             if let Some(k) = self.index(w) {
@@ -354,6 +373,15 @@ impl App {
             self.after(Tick::Tip, rest);
         }
     }
+    /// An icon of the bar as large as it is under the pointer, for what goes next to it.
+    fn raised(&self, slot: Slot, r: Rect) -> Rect {
+        let by = crate::views::bar::rise(&self.st);
+        if slot != Slot::Bar(Island::Apps) || by == 0.0 {
+            return r;
+        }
+        let r = rect(r.x, r.cy() - crate::views::bar::H / 2.0, r.w, crate::views::bar::H);
+        if self.st.cfg.bar.edge == smooth_core::config::Edge::Bottom { rect(r.x, r.y - by, r.w, r.h + by) } else { rect(r.x, r.y, r.w, r.h + by) }
+    }
     fn hide_tip(&mut self) {
         self.cancel(Tick::Tip);
         if self.shown.tip.take().is_some() {
@@ -369,6 +397,7 @@ impl App {
         }
         let Some((s, r)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) else { return };
         let mon = self.screens[n].m.id;
+        let r = self.raised(slot, r);
         if let (Act::App(id), Slot::Bar(_)) = (&s.act, slot) {
             if self.st.tasks.iter().any(|t| t.id == *id && !t.windows.is_empty()) {
                 if self.soft || self.shown.panel.is_none() {
@@ -448,6 +477,15 @@ impl App {
                 let thick = spot.r.h > 26.0;
                 self.slide(s, r, thick, x, y);
                 Grab::Slide(s.clone(), r, thick)
+            }
+            (Act::Letter(i), Button::Left) => {
+                let i = *i;
+                self.st.sliding = true;
+                self.go_to_letter(i, self.screens[n].m.id);
+                Grab::Letters(slot)
+            }
+            (Act::MapGrab, Button::Left) => {
+                Grab::Map(x, y)
             }
             (Act::Field(f), Button::Left) => {
                 self.set_field(Some(*f));
@@ -548,6 +586,7 @@ impl App {
             }
             Grab::Window => self.drop_window(),
             Grab::Edge(..) => self.sized(),
+            Grab::Letters(slot) => self.letters_done(n, slot),
             _ => {}
         }
         // What was pressed may have taken the bar off this screen.
@@ -581,7 +620,11 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Grab::Edge(..) => self.sized(),
-            Grab::Text(..) | Grab::Sheet(..) => {}
+            Grab::Letters(..) => {
+                self.st.sliding = false;
+                self.dirty |= topic::VIEW;
+            }
+            Grab::Text(..) | Grab::Sheet(..) | Grab::Map(..) => {}
         }
     }
 
@@ -614,6 +657,10 @@ impl App {
                     x.volume = v;
                 }
                 let _ = self.to.audio.send(audio::Cmd::Session(exe.clone(), v));
+                // Turning it up is hearing it again.
+                if let Some(c) = self.st.call.as_mut().filter(|c| c.exe.eq_ignore_ascii_case(exe)) {
+                    c.deaf = false;
+                }
                 self.dirty |= topic::SOUND;
             }
             Slide::Brightness(m) => {
@@ -631,6 +678,7 @@ impl App {
             }
             Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
+            Slide::Magnify => self.set(|c| (c.bar.magnify, c.bar.magnify_by) = (v > 0.04, (v * Bar::MAGNIFY_MAX).max(0.1))),
             Slide::Picture => self.set(|c| c.look.picture_strength = v.max(0.05)),
             Slide::Hour => {
                 let m = &mut self.st.map;
@@ -747,7 +795,12 @@ impl App {
             let steps = self.turned / 60;
             if steps != 0 {
                 self.turned -= steps * 60;
-                self.volume(steps);
+                let pill = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(Island::Pill)));
+                if pill && self.st.cfg.tools.wheel && self.st.track.as_ref().is_some_and(|t| t.playing) {
+                    self.player_volume(steps);
+                } else {
+                    self.volume(steps);
+                }
             }
             return;
         }
@@ -761,6 +814,7 @@ impl App {
                 let steps = self.turned / 60;
                 self.turned -= steps * 60;
                 if steps != 0 {
+                    let r = self.raised(slot, r);
                     self.app_volume(&id, steps, self.screens[n].m.id, r);
                 }
                 return;
@@ -797,6 +851,7 @@ impl App {
         self.volume_shown();
     }
     pub fn volume_shown(&mut self) {
+        self.st.turned = None;
         self.st.volume_until = Some(Instant::now() + Duration::from_millis(1500));
         self.dirty |= topic::SOUND | topic::PILL;
     }

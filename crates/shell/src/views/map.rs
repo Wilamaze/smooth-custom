@@ -58,20 +58,25 @@ pub fn draw(ui: &mut Ui) {
     a.cut_top(10.0);
 
     let now = f.map(|f| f.when(hour));
+    // How far the map has been moved since that forecast came.
+    let off = st.map.known.get(&v.zoom).map_or((0.0, 0.0), |k| v.from(&k.view));
+    let s = ui.spot(a.center(v.w, v.h), "Map. Hold it to move it", ROUND, Act::MapGrab);
+    s.glow = None;
     ui.p.inner(a.center(v.w, v.h), |p| {
         let ui = Ui::new(p, st, ui.ctx);
-        world(&ui, town, layer, now.as_deref());
+        world(&ui, town, layer, now.as_deref(), off);
     });
-    if now.is_some() {
-        legend(ui, rect(a.x + 10.0, a.bottom() - 42.0, 136.0, 32.0), layer);
-        if layer == Layer::Rain && f.is_some_and(|f| f.wettest() < 0.1) {
-            chip(ui, a, "No rain on this map in the next 24 hours");
-        }
-    } else if st.map.failed {
+    if st.map.failed {
         chip(ui, a, "The forecast for the map did not come");
         ui.button(rect(a.cx() - 55.0, a.y + 50.0, 110.0, 30.0), None, tr("Try again"), Kind::Primary, Act::MapAgain);
-    } else {
+    } else if !st.map.fits() {
         chip(ui, a, "Loading the forecast\u{2026}");
+    }
+    if now.is_some() {
+        legend(ui, rect(a.x + 10.0, a.bottom() - 42.0, 136.0, 32.0), layer);
+        if layer == Layer::Rain && st.map.fits() && f.is_some_and(|f| f.wettest() < 0.1) {
+            chip(ui, a, "No rain on this map in the next 24 hours");
+        }
     }
     let mut z = rect(a.right() - 42.0, a.y + 10.0, 32.0, 64.0);
     ui.p.fill(z, 11.0, plate(ui));
@@ -81,6 +86,12 @@ pub fn draw(ui: &mut Ui) {
         if !last {
             ui.spot(r.inset(2.0, 2.0), name, 9.0, Act::MapZoom(by));
         }
+    }
+    if st.map.middle.is_some() {
+        let r = rect(a.right() - 42.0, a.y + 82.0, 32.0, 32.0);
+        ui.p.fill(r, 11.0, plate(ui));
+        ui.p.icon(g::PLACE, r, 14.0, c.accent);
+        ui.spot(r.inset(2.0, 2.0), &format!("Back to {}", town.name), 9.0, Act::MapHome).tip = Some(format!("Back to {}", town.name));
     }
     hours(ui, time, f.map(|f| (f.start, f.last())), hour);
 }
@@ -146,7 +157,7 @@ fn legend(ui: &Ui, r: Rect, l: Layer) {
 }
 
 /// The map itself, in the units of its view.
-fn world(ui: &Ui, town: &Town, layer: Layer, now: Option<&[Spot]>) {
+fn world(ui: &Ui, town: &Town, layer: Layer, now: Option<&[Spot]>, off: (f32, f32)) {
     let (st, dark) = (ui.st, ui.c.dark);
     let (Some(v), b, all) = (st.map.view, &st.map.base, ui.p.area()) else { return };
     let (water, land, ink) = if dark { (rgb(0x141d2a), rgb(0x2a3341), Color::WHITE) } else { (rgb(0xb9d6ea), rgb(0xf4f2ec), rgb(0x1c2430)) };
@@ -156,30 +167,41 @@ fn world(ui: &Ui, town: &Town, layer: Layer, now: Option<&[Spot]>) {
     if let Some(now) = now {
         // Small, and made soft by enlarging it: the numbers are far apart anyway.
         let (w, h) = (132, (132.0 * v.h / v.w) as usize);
-        ui.p.image(&Bitmap::new(w as u32, h as u32, map::paint(now, layer, w, h)), all, ROUND, 1.0);
+        ui.p.image(&Bitmap::new(w as u32, h as u32, map::paint(now, layer, w, h, off)), all, ROUND, 1.0);
     }
     ui.p.lines(&b.coast, 1.0, ink.alpha(0.3));
     ui.p.lines(&b.states, 0.8, ink.alpha(0.24));
     ui.p.lines(&b.countries, 1.3, ink.alpha(0.5));
     if let Some(now) = now.filter(|_| layer == Layer::Wind) {
-        ui.p.lines(&arrows(now, &v), 1.4, ink.alpha(0.6));
+        ui.p.lines(&arrows(now, &v, off), 1.4, ink.alpha(0.6));
     }
 
     // Names, the most important ones first, where there is room.
-    let mut taken = vec![rect(all.right() - 50.0, 0.0, 50.0, 84.0), rect(0.0, all.bottom() - 50.0, 156.0, 50.0), rect(all.right() - 150.0, all.bottom() - 18.0, 150.0, 18.0)];
+    let mut taken = vec![rect(all.right() - 50.0, 0.0, 50.0, if st.map.middle.is_some() { 124.0 } else { 84.0 }), rect(0.0, all.bottom() - 50.0, 156.0, 50.0), rect(all.right() - 150.0, all.bottom() - 18.0, 150.0, 18.0)];
+    if st.map.failed || !st.map.fits() {
+        taken.push(rect(all.cx() - 150.0, 8.0, 300.0, 38.0));
+    }
     let number = |x: f32, y: f32| {
-        let n = map::value(now?, layer, x / v.w, y / v.h);
+        let (u, w) = (x / v.w + off.0, y / v.h + off.1);
+        if off != (0.0, 0.0) && !(0.0..=1.0).contains(&u.min(w)) || u.max(w) > 1.0 && off != (0.0, 0.0) {
+            return None;
+        }
+        let n = map::value(now?, layer, u, w);
         match layer {
             Layer::Rain => (n >= 0.1).then(|| st.cfg.weather.depth(n)),
             Layer::Temperature => Some(degrees(st, n)),
             Layer::Wind => Some(st.cfg.weather.speed(n)),
         }
     };
-    let (x, y) = v.at(v.lat, v.lon);
+    let (x, y) = v.at(v.home.0, v.home.1);
+    // The town may be somewhere beside the map by now.
+    let near = x > 10.0 && y > 36.0 && x < v.w - 10.0 && y < v.h - 10.0;
     let here = [Some(town.name.clone()), number(x, y)].into_iter().flatten().collect::<Vec<_>>().join("  ");
     let w = ui.p.measure(&here, 12.0, 600) + 18.0;
-    let tag = rect(x - w / 2.0, y - 33.0, w, 22.0);
-    taken.extend([tag, rect(x - 8.0, y - 10.0, 16.0, 18.0)]);
+    let tag = rect((x - w / 2.0).clamp(6.0, (v.w - w - 6.0).max(6.0)), y - 33.0, w, 22.0);
+    if near {
+        taken.extend([tag, rect(x - 8.0, y - 10.0, 16.0, 18.0)]);
+    }
     let shade = if dark { Color::BLACK } else { Color::WHITE }.alpha(0.55);
     for (name, x, y) in b.places.iter().filter(|p| p.0 != town.name) {
         let n = number(*x, *y).filter(|_| layer != Layer::Rain);
@@ -200,19 +222,21 @@ fn world(ui: &Ui, town: &Town, layer: Layer, now: Option<&[Spot]>) {
             ui.center(&s, rect(r.x, y, w, 15.0), 11.0, weight, ink);
         }
     }
-    ui.p.circle(x, y, 6.5, Color::WHITE);
-    ui.p.circle(x, y, 4.5, ui.c.accent);
-    ui.p.fill(tag, 11.0, plate(ui).alpha(0.9));
-    ui.center(&here, tag, 12.0, 600, ui.c.text);
+    if near {
+        ui.p.circle(x, y, 6.5, Color::WHITE);
+        ui.p.circle(x, y, 4.5, ui.c.accent);
+        ui.p.fill(tag, 11.0, plate(ui).alpha(0.9));
+        ui.center(&here, tag, 12.0, 600, ui.c.text);
+    }
     ui.right("Open-Meteo \u{b7} Natural Earth", rect(all.right() - 160.0, all.bottom() - 17.0, 151.0, 13.0), 9.0, 400, ink.alpha(0.55));
 }
 
 /// Where the wind blows to, longer where it is stronger.
-fn arrows(now: &[Spot], v: &View) -> Vec<map::Line> {
+fn arrows(now: &[Spot], v: &View, off: (f32, f32)) -> Vec<map::Line> {
     let mut out = vec![];
     for j in 0..map::ROWS {
         for i in (j % 2..map::COLS).step_by(2) {
-            let (x, y) = (v.w * i as f32 / (map::COLS - 1) as f32, v.h * j as f32 / (map::ROWS - 1) as f32);
+            let (x, y) = (v.w * (i as f32 / (map::COLS - 1) as f32 - off.0), v.h * (j as f32 / (map::ROWS - 1) as f32 - off.1));
             if x < 14.0 || y < 14.0 || x > v.w - 14.0 || y > v.h - 14.0 {
                 continue;
             }
@@ -232,9 +256,9 @@ mod tests {
     use super::*;
     #[test]
     fn wind_from_the_west_points_east() {
-        let v = View { lat: 0.0, lon: 0.0, zoom: 1, w: W, h: 320.0 };
+        let v = View { lat: 0.0, lon: 0.0, home: (0.0, 0.0), zoom: 1, w: W, h: 320.0 };
         let now = vec![Spot { wind: 20.0, from: 270.0, ..Default::default() }; 1 + map::COLS * map::ROWS];
-        let a = &arrows(&now, &v)[0];
+        let a = &arrows(&now, &v, (0.0, 0.0))[0];
         assert!(a[1].0 > a[0].0 + 5.0 && (a[1].1 - a[0].1).abs() < 0.01, "{a:?}");
     }
     #[test]

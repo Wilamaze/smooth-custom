@@ -123,6 +123,10 @@ pub enum Island {
     Wallpaper,
     Tray,
     ShowDesktop,
+    /// Only there during a call.
+    Call,
+    /// Only there while something is being downloaded.
+    Downloads,
 }
 
 impl Island {
@@ -140,6 +144,8 @@ impl Island {
         Island::Wallpaper,
         Island::Tray,
         Island::ShowDesktop,
+        Island::Call,
+        Island::Downloads,
     ];
     /// The pill and the apps are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
@@ -274,6 +280,8 @@ pub struct Bar {
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
     pub magnify: bool,
+    /// How much larger the icon under the pointer gets, 0.1–1.
+    pub magnify_by: f32,
     pub middle_click_closes: bool,
     pub labels: bool,
     pub disk: DiskShows,
@@ -286,9 +294,26 @@ pub struct Bar {
     pub tray_pins: Vec<String>,
     /// The button for the settings next to the clock.
     pub cog: bool,
+    /// The part that comes during a call in Discord.
+    pub calls: bool,
+    /// The keys that mute in Discord itself, like `Ctrl+Shift+M`. Empty: mute the microphone for every program.
+    pub call_keys: String,
+    /// The ring that comes while something is being downloaded.
+    pub downloads: bool,
 }
 
 impl Bar {
+    /// The parts that come and go have their place in the row even when they are not there.
+    pub fn settle(&mut self) {
+        for (i, on) in [(Island::Downloads, self.downloads), (Island::Call, self.calls)] {
+            if !on {
+                self.order.retain(|x| *x != i);
+            } else if !self.order.contains(&i) {
+                let at = self.order.iter().position(|x| *x == Island::Pill).map_or(self.order.len(), |p| p + 1);
+                self.order.insert(at, i);
+            }
+        }
+    }
     pub fn toggle_tray_pin(&mut self, key: &str) {
         if self.tray_pins.iter().any(|k| k == key) {
             self.tray_pins.retain(|k| k != key);
@@ -305,6 +330,18 @@ impl Bar {
 impl Bar {
     pub const ICON_SIZE_MIN: f32 = 16.0;
     pub const ICON_SIZE_MAX: f32 = 32.0;
+    /// The largest an icon gets, as a multiple of its size.
+    pub const MAGNIFY_MAX: f32 = 1.0;
+
+    /// How much an icon under the pointer grows, in units of the interface.
+    pub fn swell(&self) -> f32 {
+        if self.magnify { (self.icon_size * self.magnify_by).round() } else { 0.0 }
+    }
+    /// The room for each app: wide enough that two neighbours do not touch, however large they get.
+    pub fn slot(&self) -> f32 {
+        // The one next to the pointer has a little more than half of the growth.
+        (self.icon_size + self.swell() * 0.8 + 3.0).max(42.0).ceil()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -516,7 +553,7 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
-            order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
+            order: vec![Disk, Memory, Cpu, Status, Pill, Call, Downloads, Apps, Ai],
             all_screens: true,
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
@@ -524,6 +561,7 @@ impl Default for Bar {
             reserve_space: true,
             icon_size: 26.0,
             magnify: true,
+            magnify_by: 0.45,
             middle_click_closes: false,
             labels: true,
             disk: DiskShows::Free,
@@ -533,6 +571,9 @@ impl Default for Bar {
             start_pins: None,
             tray_pins: vec![],
             cog: true,
+            calls: true,
+            call_keys: String::new(),
+            downloads: true,
         }
     }
 }
@@ -633,7 +674,9 @@ impl Config {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
             }
         }
+        self.bar.settle();
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
+        self.bar.magnify_by = if self.bar.magnify_by.is_finite() { self.bar.magnify_by.clamp(0.1, Bar::MAGNIFY_MAX) } else { 0.45 };
         self.look.picture_strength = if self.look.picture_strength.is_finite() { self.look.picture_strength.clamp(0.05, 1.0) } else { 0.35 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {

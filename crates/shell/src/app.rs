@@ -81,6 +81,10 @@ pub enum Tick {
     Ask,
     /// Nobody turns the wheel over an app any more.
     Unheard,
+    /// The list of sounds should have been here by now.
+    Notch,
+    /// Discord has let go of the microphone. Is the call over?
+    CallOver,
     Calendars,
     Github,
     Limits,
@@ -142,6 +146,7 @@ pub struct Services {
     pub power: Sender<power::Pick>,
     pub stats: Sender<StatsAsk>,
     pub clips: Sender<()>,
+    pub downloads: Sender<bool>,
     pub loader: Loader,
 }
 impl Services {
@@ -176,6 +181,8 @@ pub struct App {
     pub shown: Shown,
     pub dirty: u32,
     timers: Vec<(Tick, Instant)>,
+    /// Whether somebody looks for downloads.
+    looking: bool,
     pub unsaved: Unsaved,
     lister: wins::Lister,
     walls: HashMap<isize, Rc<Bitmap>>,
@@ -251,7 +258,7 @@ pub struct App {
     memory: Memory,
     /// The pins the order of the apps was made for.
     pins_were: Vec<String>,
-    quit: bool,
+    pub quit: bool,
 }
 
 pub fn file(name: &str) -> PathBuf {
@@ -291,6 +298,7 @@ impl App {
             power: power::schemes(link.post(Msg::Schemes)),
             stats: jobs::stats(&link),
             clips: jobs::clips(&link),
+            downloads: os::downloads::start(link.post(Msg::Downloads)),
             loader: Loader::new(&link),
         };
         let mut a = App {
@@ -306,6 +314,7 @@ impl App {
             shown: Shown::default(),
             dirty: topic::ALL,
             timers: vec![],
+            looking: false,
             unsaved: Unsaved::default(),
             lister: wins::Lister::default(),
             walls: HashMap::new(),
@@ -469,8 +478,25 @@ impl App {
         self.timers.iter().map(|t| t.1).chain(next).min()
     }
 
-    fn refresh(&mut self, dirty: u32) {
+    fn refresh(&mut self, mut dirty: u32) {
         let mut failed = false;
+        // The app under the pointer: its dot is a bar.
+        let over = match self.hover {
+            Some((win, slot @ Slot::Bar(Island::Apps), place)) => self.index(win).map(|n| {
+                let app = place.and_then(|p| self.screens[n].spot(slot, p)).and_then(|(s, _)| if let Act::App(id) = &s.act { Some(id.clone()) } else { None });
+                (self.screens[n].m.id, app)
+            }),
+            _ => None,
+        };
+        if self.st.over != over {
+            self.st.over = over;
+            dirty |= topic::APPS;
+        }
+        // Once for every picture, however often the pointer has pulled at the map in between.
+        let m = &mut self.st.map;
+        if let Some(v) = m.view.filter(|v| m.drawn != Some(*v)) {
+            (m.base, m.drawn) = (Rc::new(map::Base::new(&v, crate::views::map::ROUND)), Some(v));
+        }
         for s in &mut self.screens {
             failed |= s.refresh(&self.st, self.motion, &self.shown, dirty).is_err();
         }
@@ -533,14 +559,18 @@ impl App {
         } else if !stats {
             self.cancel(Tick::Stats);
         }
+        let look = self.st.cfg.bar.downloads && !self.game && self.visible;
+        if look != std::mem::replace(&mut self.looking, look) {
+            let _ = self.to.downloads.send(look);
+        }
         // The second hand: a running timer, or a song that is being looked at.
-        let home = self.shown.panel.as_ref().is_some_and(|p| matches!(p.what, What::Home | What::Music));
+        let home = self.shown.panel.as_ref().is_some_and(|p| matches!(p.what, What::Home));
         let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
         let running = self.st.timer.as_ref().filter(|t| t.paused.is_none()).map(|t| t.left());
         if let Some(left) = running {
             let ms = left.subsec_millis() as u64 + 2;
             self.after(Tick::Second, if ms > 990 || left.is_zero() { 1 } else { ms });
-        } else if home && playing {
+        } else if home && playing || self.st.call.is_some() {
             self.after(Tick::Second, 1000);
         }
         // When does what the pill shows run out?
@@ -580,7 +610,7 @@ impl App {
                 if self.st.timer.as_ref().is_some_and(|t| t.paused.is_none() && t.left().is_zero()) {
                     self.timer_done();
                 }
-                self.dirty |= topic::TIMER | if self.shown.panel.as_ref().is_some_and(|p| matches!(p.what, What::Home | What::Music)) { topic::MEDIA } else { 0 };
+                self.dirty |= topic::TIMER | if self.shown.panel.as_ref().is_some_and(|p| matches!(p.what, What::Home)) { topic::MEDIA } else { 0 };
             }
             Tick::Stats => {
                 let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
@@ -693,6 +723,8 @@ impl App {
             Tick::Remember => self.remember(),
             Tick::Ask => self.ask_back(),
             Tick::Unheard => self.unheard(),
+            Tick::Notch => self.notched(),
+            Tick::CallOver => self.call_over(),
             Tick::Play => {
                 let open = self.panel() == Some(&What::Map);
                 let m = &mut self.st.map;
@@ -996,6 +1028,9 @@ impl App {
                         self.instead_of_bubble();
                     }
                 }
+                if !self.st.sound.sessions.is_empty() {
+                    self.notched();
+                }
             }
             Msg::Net(n) => {
                 if st.net != n {
@@ -1018,6 +1053,14 @@ impl App {
             Msg::InUse(v) => {
                 st.in_use = v;
                 self.dirty |= topic::PRIVACY;
+                self.calls();
+            }
+            Msg::Downloads(v) => {
+                st.downloads = v;
+                self.dirty |= topic::DOWNLOADS;
+                if st.downloads.is_empty() && self.panel() == Some(&What::Widget(Island::Downloads)) {
+                    self.close(true);
+                }
             }
             Msg::Notes(e) => self.notes(e),
             Msg::Tray(e) => self.tray(e),
@@ -1146,12 +1189,14 @@ impl App {
             },
             Msg::Map(v, f) => {
                 // The town may be another one by now.
-                if st.map.view.is_some_and(|n| map::View { zoom: v.zoom, ..n } == v) {
+                if st.map.view.is_some_and(|n| n.home == v.home && (n.w, n.h) == (v.w, v.h)) {
                     match f {
-                        Some(f) => {
-                            st.map.known.insert(v.zoom, (Instant::now(), Rc::new(f)));
+                        // An answer about a place that has been left again is not better than what there is.
+                        Some(f) if st.map.view == Some(v) || !st.map.known.contains_key(&v.zoom) => {
+                            st.map.known.insert(v.zoom, Known { when: Instant::now(), view: v, forecast: Rc::new(f) });
                         }
-                        None => st.map.failed |= st.map.view == Some(v) && st.map.forecast().is_none(),
+                        Some(_) => {}
+                        None => st.map.failed |= st.map.view == Some(v) && !st.map.fits(),
                     }
                     self.dirty |= topic::WEATHER;
                 }
@@ -1784,6 +1829,9 @@ impl App {
             What::Home => {
                 self.st.day = self.st.today();
                 self.st.now = util::local_now();
+                // For the volume of the player.
+                self.st.heard = Instant::now();
+                let _ = self.to.audio.send(audio::Cmd::Watch(true));
             }
             What::Quick(q) => {
                 let _ = self.to.power.send(power::Pick::Refresh);
@@ -1801,8 +1849,13 @@ impl App {
             }
             What::Map => {
                 (self.st.map.hour, self.st.map.playing, self.st.map.failed) = (0.0, false, false);
+                self.st.map.middle = None;
                 self.aim_map(0);
             }
+            What::Widget(Island::Call) => {
+                let _ = self.to.audio.send(audio::Cmd::Watch(true));
+            }
+            What::Spaces => self.st.sites = None,
             What::Widget(Island::Wallpaper) => jobs::wallpapers(&self.link),
             What::Widget(Island::Ai) => self.after(Tick::Limits, 0),
             What::Widget(Island::ScreenTime) => {
@@ -1815,7 +1868,7 @@ impl App {
             }
             What::Settings(_) => {
                 let c = &self.st.cfg;
-                for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {
+                for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::CallKeys, &c.bar.call_keys), (Field::Github, &c.feeds.github)] {
                     self.st.drafts.insert(f, TextBox::new(t));
                 }
                 self.st.autostart = crate::install::autostart();
@@ -1830,19 +1883,31 @@ impl App {
         let w = &self.st.cfg.weather;
         let Some(v) = w.town.as_ref().map(|t| crate::views::map::view(t, w.zoom, ctx)) else { return };
         let m = &mut self.st.map;
+        let v = m.middle.map_or(v, |(lat, lon)| v.middle(lat, lon));
         if m.view != Some(v) {
-            if m.view.is_none_or(|o| map::View { zoom: v.zoom, ..o } != v) {
+            if m.view.is_none_or(|o| o.home != v.home || (o.w, o.h) != (v.w, v.h)) {
                 m.known.clear();
             }
-            (m.view, m.base, m.failed) = (Some(v), Rc::new(map::Base::new(&v, crate::views::map::ROUND)), false);
+            (m.view, m.failed) = (Some(v), false);
         }
         // It is about the hours from now on.
-        m.known.retain(|_, k| k.0.elapsed() < Duration::from_secs(20 * 60));
-        if m.forecast().is_none() {
-            m.playing = false;
+        m.known.retain(|_, k| k.when.elapsed() < Duration::from_secs(20 * 60));
+        if !m.fits() {
+            m.playing &= m.forecast().is_some();
             self.later(Tick::Map, ms);
         }
         self.dirty |= topic::WEATHER;
+    }
+    /// The pointer pulls the map along. The forecast for where it gets to is asked for when it is let go.
+    pub fn pull_map(&mut self, dx: f32, dy: f32) {
+        let m = &mut self.st.map;
+        let Some(v) = m.view.map(|v| v.pulled(dx, dy)) else { return };
+        (m.middle, m.failed) = (Some((v.lat, v.lon)), false);
+        self.aim_map(450);
+    }
+    pub fn map_home(&mut self) {
+        self.st.map.middle = None;
+        self.aim_map(0);
     }
     pub fn zoom_map(&mut self, by: isize) {
         let old = self.st.cfg.weather.zoom;
@@ -1868,6 +1933,8 @@ impl App {
             self.set(|c| c.general.welcomed = true);
         }
         let _ = self.to.audio.send(audio::Cmd::Watch(false));
+        // The next turn of the wheel has to wait for the list again.
+        self.cancel(Tick::Unheard);
         self.focus = None;
         self.soft = false;
         self.switch_cursor = None;
@@ -2245,6 +2312,9 @@ impl App {
         if was.look.picture != now.look.picture {
             self.picture_changed();
         }
+        if was.bar.calls != now.bar.calls {
+            self.calls();
+        }
         if was.tools.keys != now.tools.keys {
             self.take_over();
         }
@@ -2283,7 +2353,7 @@ impl App {
         if (was.bar.order != now.bar.order || was.bar.disk != now.bar.disk) && now.bar.order.contains(&Island::Disk) {
             self.later(Tick::Stats, 0);
         }
-        if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify || was.bar.icon_size != now.bar.icon_size {
+        if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify || was.bar.magnify_by != now.bar.magnify_by || was.bar.icon_size != now.bar.icon_size {
             self.after(Tick::Restyle, 0);
         }
         self.dirty = topic::ALL;
@@ -2322,6 +2392,7 @@ impl App {
         self.quit = true;
     }
     fn leave(&mut self) {
+        self.hang_up();
         self.screen_time();
         self.save();
         audio::stop_listening();

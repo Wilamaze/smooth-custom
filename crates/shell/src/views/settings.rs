@@ -175,6 +175,14 @@ impl<'u, 'a, 'p> List<'u, 'a, 'p> {
         }
         true
     }
+    /// Something larger than a row. `about`: the words it can be found by.
+    fn block(&mut self, about: &str, h: f32) -> Option<Rect> {
+        if !self.wanted(about, "", "") {
+            return None;
+        }
+        let r = self.a.cut_top(h + 6.0);
+        (!self.dry).then(|| rect(r.x, r.y + 2.0, r.w, h))
+    }
     /// Inline controls use the padded content area. A switch uses the entire card.
     fn row(&mut self, title: &str, sub: &str, ctl: f32) -> Option<Rect> {
         self.place(title, sub, ctl, false, "").map(|r| r.inset(ROW_PAD, 0.0))
@@ -301,6 +309,8 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Github => "GitHub",
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
+        Island::Call => "Discord call",
+        Island::Downloads => "Downloads",
         Island::ShowDesktop => tr("Show desktop"),
     }
 }
@@ -325,12 +335,23 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Step aside for games"), tr("Hides the bar in full-screen games. Win and Alt+Tab follow your shortcut settings"), cfg.games.step_aside, |c| c.games.step_aside ^= true);
         }
         Page::Look => {
-            l.section("Design");
-            let own = cfg.look.parts.len();
-            let sub = if own == 0 { format!("{}. {}", cfg.look.design.name(), cfg.look.design.about()) } else { format!("{}, and {own} of the panels have their own", cfg.look.design.name()) };
-            l.button("Look of the panels", &sub, tr("Choose"), Act::Open(What::Quick(Quick::Look)));
-            l.section(tr("Glass"));
+            l.section("Style");
+            if let Some(r) = l.block("Look design theme of the panels", super::look::HEIGHT) {
+                super::look::page(l.ui, r);
+            }
+            l.section("Colours");
             l.pick(tr("Theme"), "", picks!(cfg.look.theme, look.theme; tr("Dark") => Theme::Dark, tr("Light") => Theme::Light, tr("Like Windows") => Theme::Auto));
+            accent(l);
+            if let Some(q) = l.row("Picture behind panels", "One of your own, softened", 250.0) {
+                if cfg.look.picture.is_empty() {
+                    let w = l.ui.p.measure(tr("Choose"), 13.0, 600) + 32.0;
+                    l.ui.button(rect(q.right() - w, q.cy() - 16.0, w, 32.0), None, tr("Choose"), Kind::Normal, Act::Picture).detail = "Picture behind panels".into();
+                } else {
+                    l.ui.slider(rect(q.right() - 250.0, q.cy() - 14.0, 204.0, 28.0), cfg.look.picture_strength, None, "How much of the picture shows", Slide::Picture);
+                    l.ui.icon_button(rect(q.right() - 36.0, q.cy() - 17.0, 34.0, 34.0), g::CLOSE, tr("Remove"), Act::Set(Rc::new(|c| c.look.picture.clear())));
+                }
+            }
+            l.section(tr("Glass"));
             l.pick(
                 tr("Background"),
                 tr("Live blurs what is behind; wallpaper costs less"),
@@ -340,7 +361,6 @@ fn rows(l: &mut List, p: Page) {
                 let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
                 l.ui.slider(r, (cfg.look.tint - 0.3) / 0.65, None, tr("Tint"), Slide::Tint);
             }
-            accent(l);
             l.field(tr("Typeface"), tr("Name of an installed font; empty for the system one"), Field::Font, "Segoe UI");
             l.section(tr("Motion"));
             l.pick(tr("Character"), "", picks!(cfg.look.style, look.style; tr("Springy") => MotionStyle::Springy, tr("Calm") => MotionStyle::Calm));
@@ -376,13 +396,32 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Islands"));
             l.toggle("Settings button", "The cog next to the clock", cfg.bar.cog, |c| c.bar.cog ^= true);
             l.note(tr("Drag islands along the bar to arrange them."));
-            l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
-            for i in Island::ALL.iter().copied().filter(|i| !i.fixed() && *i != Island::Tray && *i != Island::Github) {
+            for i in Island::ALL.iter().copied().filter(|i| !i.fixed() && !matches!(i, Island::Tray | Island::Github | Island::Call | Island::Downloads)) {
                 let on = cfg.bar.order.contains(&i);
                 l.switch(island_name(i), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));
             }
             if cfg.bar.order.contains(&Island::Disk) {
                 l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
+            }
+            l.section("Only when there is something");
+            l.toggle("Discord calls", "Mute, volume and devices while you are in a call", cfg.bar.calls, |c| {
+                c.bar.calls ^= true;
+                c.bar.settle();
+            });
+            if cfg.bar.calls {
+                l.field("Mute with Discord's own keys", "The same as under Keybinds in Discord. Empty mutes the microphone for every program", Field::CallKeys, "Ctrl+Shift+M");
+            }
+            l.toggle("Downloads", "A ring for your Downloads folder and Steam", cfg.bar.downloads, |c| {
+                c.bar.downloads ^= true;
+                c.bar.settle();
+            });
+            let icons = super::quick::tray(st);
+            if !icons.is_empty() {
+                l.section(tr("Tray icons"));
+            }
+            for i in icons {
+                let key = st.tray[i].pin_key.clone();
+                l.switch(&super::quick::tray_label(st, i), "", cfg.bar.tray_pins.contains(&key), super::quick::toggle_pin(key));
             }
             l.section(tr("Apps"));
             l.toggle(tr("Middle-click to close an app"), tr("Closes all its windows instead of opening a new one"), cfg.bar.middle_click_closes, |c| c.bar.middle_click_closes ^= true);
@@ -394,7 +433,13 @@ fn rows(l: &mut List, p: Page) {
                 let color = l.ui.c.text;
                 l.ui.right(&format!("{} px", size as u32), rect(q.right() - 58.0, q.y, 58.0, q.h), 12.5, 400, color);
             }
-            l.toggle(tr("Magnify icons"), "", cfg.bar.magnify, |c| c.bar.magnify ^= true);
+            if let Some(q) = l.row("Magnifying", "How large icons get under the pointer", 250.0) {
+                let v = if cfg.bar.magnify { cfg.bar.magnify_by / Bar::MAGNIFY_MAX } else { 0.0 };
+                l.ui.slider(rect(q.right() - 198.0, q.cy() - 14.0, 132.0, 28.0), v, None, "Magnifying", Slide::Magnify);
+                let color = l.ui.c.text;
+                let word = if !cfg.bar.magnify { tr("Off").to_string() } else { smooth_core::i18n::percent((100.0 + cfg.bar.magnify_by * 100.0).round()) };
+                l.ui.right(&word, rect(q.right() - 58.0, q.y, 58.0, q.h), 12.5, 400, color);
+            }
             l.toggle(tr("Show names while pointing"), "", cfg.bar.labels, |c| c.bar.labels ^= true);
             for id in &cfg.bar.hidden_apps {
                 let k = id.clone();

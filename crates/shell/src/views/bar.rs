@@ -5,7 +5,7 @@ use smooth_compose::painter::Shared;
 use smooth_compose::Align;
 use smooth_core::agents::Phase;
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, Count, Detail, DiskShows, Island};
+use smooth_core::config::{Ai, Count, Detail, DiskShows, Edge, Island};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, span, tr, weekday_short};
@@ -13,9 +13,15 @@ use smooth_core::{rect, Rect};
 
 pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
-pub const SLOT: f32 = 42.0;
+/// How far an icon under the pointer comes out of the bar, which stays as it is.
+pub fn rise(st: &State) -> f32 {
+    let b = &st.cfg.bar;
+    if b.swell() > 0.0 && st.look.animations { (b.swell() + b.icon_size / 2.0 + 1.0 - H / 2.0).max(0.0) } else { 0.0 }
+}
 /// The sprite of the mark, among those of the apps.
 const START: &str = "start:";
+/// The dot under an app that is open.
+const DOT: f32 = 4.0;
 /// The picture of a screenshot in the pill.
 const SHOT_H: f32 = 34.0;
 const SHOT_GAP: f32 = 6.0;
@@ -55,7 +61,10 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
 }
 
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
-    let h = if i == Island::Pill { pill_height(st) } else { H };
+    let h = match i {
+        Island::Pill => pill_height(st),
+        _ => H,
+    };
     let mut f = Flow { ui: None, sh, c: st.palette(st.cfg.look.of(smooth_core::config::Part::Bar)), x: 0.0, h };
     island(&mut f, st, ctx, i);
     (f.x.ceil(), h)
@@ -102,6 +111,7 @@ fn detail(st: &State, i: Island) -> String {
             what + &all.join(", ")
         }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
+        Island::Downloads => st.downloads.first().map_or(String::new(), |d| format!("{}, {}", d.name, so_far(d))),
         _ => String::new(),
     }
 }
@@ -141,7 +151,8 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
-        Island::Status | Island::Apps | Island::Tray => None,
+        Island::Downloads => Some(("Downloads".into(), Act::Toggle(What::Widget(i)))),
+        Island::Status | Island::Apps | Island::Tray | Island::Call => None,
     }
 }
 
@@ -268,6 +279,8 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Pill => return pill(f, st),
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
+        Island::Call => return call(f, st),
+        Island::Downloads => return downloads(f, st),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
         Island::Status => {
             f.gap(6.0);
@@ -463,42 +476,43 @@ pub fn level_color(c: &Palette, level: u8) -> Color {
 fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let c = f.c;
     let icon = st.cfg.bar.icon_size;
+    let slot = st.cfg.bar.slot();
+    // An icon that grows says enough; only without that there is a highlight behind it.
+    let glow = (st.cfg.bar.swell() == 0.0 || !st.look.animations).then_some(11.0);
+    let over = st.over.as_ref().filter(|o| o.0 == ctx.monitor).and_then(|o| o.1.as_deref());
     f.gap(5.0);
-    f.add(SLOT, |ui, r| {
+    f.add(slot, |ui, r| {
         let a = r.center(36.0, 32.0);
         ui.out.sprites.push(Sprite { key: START.into(), r: a.center(icon, icon), draw: Drawn::Mark, magnify: true });
         let s = ui.spot(a, tr("Start"), 11.0, Act::Toggle(What::Start));
+        s.glow = glow;
         s.alt = Act::Open(What::Menu(Menu::Power));
         s.pic = Some(START.into());
     });
     let tasks = st.tasks_on(ctx.monitor);
     let n = tasks.len().min(ctx.apps);
     for t in &tasks[..n] {
-        f.add(SLOT, |ui, r| {
+        f.add(slot, |ui, r| {
             let name = st.app_name(&t.id);
             let on = t.windows.contains(&st.active);
             let alert = st.alert(t);
             let open = if t.windows.is_empty() { String::new() } else { format!(", {}", plural(t.windows.len() as u64, "window", "windows")) };
-            let s = ui.spot(r.center(38.0, 34.0), &format!("{name}{open}"), 11.0, Act::App(t.id.clone()));
+            let pic = rect(r.cx() - icon / 2.0, r.cy() - icon / 2.0 - 1.0, icon, icon);
+            let s = ui.spot(r.center(slot - 2.0, 36.0), &format!("{name}{open}"), 11.0, Act::App(t.id.clone()));
+            s.glow = glow;
             s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
             s.tip = Some(name.clone());
             s.drag = Some(t.id.clone());
             s.pic = s.drag.clone();
-            let icon = rect(r.cx() - icon / 2.0, r.cy() - icon / 2.0 - 1.0, icon, icon);
             let key = st.cfg.bar.icons.get(&t.id).unwrap_or(&t.id);
             let draw = match ui.st.icon(key) {
                 Some(b) => Drawn::Icon(b, 1.0),
                 None => Drawn::Letter(name),
             };
-            ui.out.sprites.push(Sprite { key: t.id.clone(), r: icon, draw, magnify: true });
+            ui.out.sprites.push(Sprite { key: t.id.clone(), r: pic, draw, magnify: true });
             if !t.windows.is_empty() {
-                let w = if on {
-                    16.0
-                } else if t.windows.len() > 1 {
-                    9.0
-                } else {
-                    4.0
-                };
+                // A dot says that it is open. Under the pointer it stretches into a bar.
+                let w = if over == Some(&t.id) { 18.0 } else { DOT };
                 let col = if alert {
                     c.warn
                 } else if on {
@@ -506,18 +520,105 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 } else {
                     c.faint
                 };
-                ui.out.sprites.push(Sprite { key: format!("dot:{}", t.id), r: rect(r.cx() - w / 2.0, r.bottom() - 6.0, w, 3.4), draw: Drawn::Dot(col), magnify: false });
+                ui.out.sprites.push(Sprite { key: format!("dot:{}", t.id), r: rect(r.cx() - w / 2.0, r.bottom() - 6.4, w, DOT), draw: Drawn::Dot(col), magnify: false });
             }
         });
     }
     if n < tasks.len() {
-        f.add(SLOT, |ui, r| {
+        f.add(slot, |ui, r| {
             let alert = tasks[n..].iter().any(|t| st.alert(t));
             ui.p.icon(g::MORE, r, 16.0, if alert { c.warn } else { c.dim });
             ui.spot(r.center(36.0, 32.0), tr("More apps"), 11.0, Act::Toggle(What::Widget(Island::Apps)));
         });
     }
     f.gap(5.0);
+}
+
+/// How much of it there is: a part of all where that is known.
+pub fn so_far(d: &smooth_core::downloads::Download) -> String {
+    match (d.done, d.total) {
+        (true, _) => "Finished".into(),
+        (_, Some(t)) => format!("{} / {}", bytes(d.have), bytes(t)),
+        _ => bytes(d.have),
+    }
+}
+/// A ring that fills. Without an end to go by, a piece of it wanders on with every few megabytes.
+pub fn progress(ui: &Ui, r: Rect, q: f32, w: f32, d: &smooth_core::downloads::Download) {
+    let c = ui.c;
+    let col = if d.done { c.good } else { c.accent };
+    match d.part() {
+        Some(v) => ui.p.ring(r.cx(), r.cy(), q, w, v.max(0.02), col, c.track),
+        None => {
+            ui.p.ring(r.cx(), r.cy(), q, w, 0.0, c.track, c.track);
+            let from = (d.have as f64 / 24e6).fract() as f32;
+            ui.p.arc(r.cx(), r.cy(), q, w, from, from + 0.3, col);
+        }
+    }
+}
+fn downloads(f: &mut Flow, st: &State) {
+    let c = f.c;
+    let Some(d) = st.downloads.iter().find(|d| !d.done).or(st.downloads.first()) else { return };
+    f.gap(9.0);
+    f.add(24.0, |ui, r| {
+        progress(ui, r, 11.0, 2.4, d);
+        ui.p.icon(if d.done { g::CHECK } else { g::DOWNLOAD }, r, 10.5, if d.done { c.good } else { c.text });
+    });
+    f.gap(8.0);
+    match d.part() {
+        _ if d.done => f.text("Done", 13.0, 600, c.text),
+        Some(v) => f.sized(&percent(v), "88%", 13.0, 600, c.text),
+        None => f.sized(&bytes(d.have), "888 MB", 13.0, 600, c.text),
+    }
+    let more = st.downloads.len() - 1;
+    if more > 0 {
+        f.gap(6.0);
+        f.text(&format!("+{more}"), 12.5, 400, c.dim);
+    }
+    f.gap(13.0);
+}
+/// Something that is crossed out while it is off.
+pub fn crossed(ui: &mut Ui, r: Rect, glyph: char, size: f32, off: bool) {
+    let c = ui.c;
+    ui.p.icon(glyph, r, size, if off { c.bad } else { c.text });
+    if off {
+        let k = size * 0.52;
+        ui.p.lines(&[vec![(r.cx() - k, r.cy() - k), (r.cx() + k, r.cy() + k)]], 1.7, c.bad);
+    }
+}
+fn call(f: &mut Flow, st: &State) {
+    let c = f.c;
+    let Some(call) = &st.call else { return };
+    let from = f.x;
+    f.gap(11.0);
+    let app = st.call_app().unwrap_or_else(|| call.exe.clone());
+    f.add(20.0, |ui, r| ui.picture(&IconRef::App(app), r.center(19.0, 19.0)));
+    f.gap(8.0);
+    f.sized(&smooth_core::date::countdown(call.since.elapsed().as_secs() as i64), "88:88", 13.0, 600, c.text);
+    f.gap(7.0);
+    let r = rect(from + 4.0, 4.0, f.x - from - 4.0, f.h - 8.0);
+    if let Some(ui) = &mut f.ui {
+        let s = ui.spot(r, "Open Discord", 16.0, Act::CallOpen);
+        s.alt = Act::Open(What::Menu(Menu::Bar));
+    }
+    let deaf = call.deaf;
+    let muted = st.call_muted();
+    for (glyph, off, name, act) in [
+        (g::MIC, muted, if muted { "Unmute your microphone" } else { "Mute your microphone" }, Act::CallMic),
+        (g::HEADPHONES, deaf, if deaf { "Hear Discord again" } else { "Mute only Discord" }, Act::CallSound),
+    ] {
+        f.add(32.0, move |ui, r| {
+            let b = r.center(30.0, 30.0);
+            crossed(ui, b, glyph, 15.0, off);
+            let s = ui.spot(b, name, 15.0, act);
+            (s.role, s.tip) = (Role::Toggle(off), Some(name.into()));
+        });
+    }
+    f.add(26.0, |ui, r| {
+        let b = r.center(24.0, 30.0);
+        ui.p.icon(if st.cfg.bar.edge == Edge::Bottom { g::UP } else { g::DOWN }, b, 10.0, c.dim);
+        ui.spot(b, "Volume and devices", 12.0, Act::Toggle(What::Widget(Island::Call)));
+    });
+    f.gap(7.0);
 }
 
 /// What an agent is up to.
@@ -709,9 +810,19 @@ fn pill(f: &mut Flow, st: &State) {
             f.gap(18.0);
         }
         Pill::Volume => {
-            let v = if st.sound.muted { 0.0 } else { st.sound.volume };
             f.gap(16.0);
-            f.icon(volume_glyph(st), 16.0, c.text);
+            let v = match (st.turned, &st.track) {
+                // Only the player has been turned.
+                (Some(v), Some(t)) => {
+                    let app = t.app.clone();
+                    f.add(18.0, move |ui, r| ui.picture(&IconRef::App(app), r.center(18.0, 18.0)));
+                    v
+                }
+                _ => {
+                    f.icon(volume_glyph(st), 16.0, c.text);
+                    if st.sound.muted { 0.0 } else { st.sound.volume }
+                }
+            };
             f.gap(12.0);
             f.add(130.0, |ui, r| {
                 let b = rect(r.x, r.cy() - 3.0, r.w, 6.0);

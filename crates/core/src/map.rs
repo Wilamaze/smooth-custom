@@ -25,8 +25,11 @@ pub type Line = Vec<(f32, f32)>;
 /// A piece of the world, seen from above. Mercator, so that shapes look as people know them.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct View {
+    /// The middle.
     pub lat: f64,
     pub lon: f64,
+    /// The town, which is somewhere else once the map has been moved.
+    pub home: (f64, f64),
     pub zoom: usize,
     pub w: f32,
     pub h: f32,
@@ -46,11 +49,26 @@ fn wrap(d: f64) -> f64 {
 
 impl View {
     pub fn new(t: &Town, zoom: usize, w: f32, h: f32) -> View {
-        View { lat: t.lat.clamp(-80.0, 80.0), lon: t.lon, zoom: zoom.min(ZOOMS.len() - 1), w, h }
+        let lat = t.lat.clamp(-80.0, 80.0);
+        View { lat, lon: t.lon, home: (lat, t.lon), zoom: zoom.min(ZOOMS.len() - 1), w, h }
     }
-    /// Units of the interface for a degree of longitude.
+    /// The same map with its middle somewhere else.
+    pub fn middle(self, lat: f64, lon: f64) -> View {
+        View { lat: lat.clamp(-78.0, 78.0), lon: wrap(lon), ..self }
+    }
+    /// After somebody has pulled it by so much.
+    pub fn pulled(self, dx: f32, dy: f32) -> View {
+        let (lat, lon) = self.place(self.w / 2.0 - dx, self.h / 2.0 - dy);
+        self.middle(lat, lon)
+    }
+    /// How far to the right and down of the middle of `o` this one has its middle, in parts of the view.
+    pub fn from(&self, o: &View) -> (f32, f32) {
+        let k = self.scale();
+        ((wrap(self.lon - o.lon) * k) as f32 / self.w, ((mercator(o.lat) - mercator(self.lat)) * k) as f32 / self.h)
+    }
+    /// Units of the interface for a degree of longitude. It goes by the town, so that nothing changes its size while the map is moved.
     fn scale(&self) -> f64 {
-        let across = ZOOMS[self.zoom] / (111.32 * (self.lat * PI / 180.0).cos());
+        let across = ZOOMS[self.zoom] / (111.32 * (self.home.0 * PI / 180.0).cos());
         self.w as f64 / across.min(150.0)
     }
     pub fn at(&self, lat: f64, lon: f64) -> (f32, f32) {
@@ -64,7 +82,7 @@ impl View {
     }
     /// What to ask Open-Meteo: the town first, then the grid row by row, from edge to edge.
     pub fn address(&self) -> String {
-        let mut p = vec![(self.lat, self.lon)];
+        let mut p = vec![self.home];
         for j in 0..ROWS {
             p.extend((0..COLS).map(|i| self.place(self.w * i as f32 / (COLS - 1) as f32, self.h * j as f32 / (ROWS - 1) as f32)));
         }
@@ -104,18 +122,42 @@ impl Reader {
             }
         }
     }
-    fn shapes(&mut self, mut each: impl FnMut(&[(i64, i64)])) -> Option<()> {
-        let mut p = vec![];
+    fn shape(&mut self, mut each: impl FnMut(i64, i64)) -> Option<()> {
+        let (mut x, mut y) = (0, 0);
         for _ in 0..self.number()? {
-            p.clear();
-            let (mut x, mut y) = (0, 0);
-            for _ in 0..self.number()? {
-                (x, y) = (x + self.number()?, y + self.number()?);
-                p.push((x, y));
-            }
-            each(&p);
+            (x, y) = (x + self.number()?, y + self.number()?);
+            each(x, y);
         }
         Some(())
+    }
+}
+
+/// Where a shape is in the file, and between which numbers it lies.
+struct Entry {
+    at: usize,
+    x: (i64, i64),
+    y: (i64, i64),
+}
+/// Land, lakes, countries and states, and where the places begin. While the map is being moved there is no time to read
+/// all of the file for every picture.
+struct Index([Vec<Entry>; 4], usize);
+impl Index {
+    fn read() -> Option<Index> {
+        let mut r = Reader(DATA);
+        let at = |r: &Reader| DATA.len() - r.0.len();
+        let mut all: [Vec<Entry>; 4] = Default::default();
+        for v in &mut all {
+            for _ in 0..r.number()? {
+                let mut e = Entry { at: at(&r), x: (i64::MAX, i64::MIN), y: (i64::MAX, i64::MIN) };
+                r.shape(|x, y| (e.x, e.y) = ((e.x.0.min(x), e.x.1.max(x)), (e.y.0.min(y), e.y.1.max(y))))?;
+                v.push(e);
+            }
+        }
+        Some(Index(all, at(&r)))
+    }
+    fn get() -> Option<&'static Index> {
+        static INDEX: std::sync::OnceLock<Option<Index>> = std::sync::OnceLock::new();
+        INDEX.get_or_init(Index::read).as_ref()
     }
 }
 
@@ -202,30 +244,40 @@ impl Base {
         b
     }
     fn read(&mut self, v: &View, radius: f32) -> Option<()> {
-        let mut r = Reader(DATA);
+        let index = Index::get()?;
         let frame = frame(v.w, v.h, radius);
         let k = v.scale();
         let top = mercator(v.lat);
         // The shapes in the units of the view, when they touch it. The world is a strip here that goes on at both ends.
-        let seen = |p: &[(i64, i64)]| -> Vec<Line> {
-            let (mut x0, mut x1, mut y0, mut y1) = (i64::MAX, i64::MIN, i64::MAX, i64::MIN);
-            for q in p {
-                (x0, x1, y0, y1) = (x0.min(q.0), x1.max(q.0), y0.min(q.1), y1.max(q.1));
-            }
+        let seen = |e: &Entry| -> Vec<Line> {
+            let ((x0, x1), (y0, y1)) = (e.x, e.y);
             let y = |n: i64| (v.h as f64 / 2.0 - (mercator(n as f64 / STEP) - top) * k) as f32;
             if y(y0) < 0.0 || y(y1) > v.h {
                 return vec![];
             }
+            let mut p: Vec<(i64, i64)> = vec![];
             let mut out = vec![];
             for turn in [-360.0, 0.0, 360.0] {
                 let x = |n: i64| (v.w as f64 / 2.0 + (n as f64 / STEP + turn - v.lon) * k) as f32;
                 if x(x1) < 0.0 || x(x0) > v.w {
                     continue;
                 }
+                if p.is_empty() {
+                    let _ = Reader(&DATA[e.at..]).shape(|x, y| p.push((x, y)));
+                }
                 // Points closer together than anybody can see only cost time.
                 let mut l: Line = vec![];
                 for (i, q) in p.iter().enumerate() {
                     let q = (x(q.0), y(q.1));
+                    // A detour that lies all beside the map does not change what is on it.
+                    if let [.., a, b] = &l[..] {
+                        let beside = |f: fn((f32, f32), &View) -> bool| f(*a, v) && f(*b, v) && f(q, v);
+                        if beside(|p, _| p.0 < 0.0) || beside(|p, v| p.0 > v.w) || beside(|p, _| p.1 < 0.0) || beside(|p, v| p.1 > v.h) {
+                            l.pop();
+                            l.push(q);
+                            continue;
+                        }
+                    }
                     if i + 1 == p.len() || l.last().is_none_or(|o| (o.0 - q.0).abs() + (o.1 - q.1).abs() > 0.6) {
                         l.push(q);
                     }
@@ -234,24 +286,22 @@ impl Base {
             }
             out
         };
-        for lakes in [false, true] {
-            r.shapes(|p| {
-                for l in seen(p) {
-                    let a = cut_area(&l, &frame);
-                    if a.len() > 2 {
-                        if lakes { &mut self.lakes } else { &mut self.land }.push(a);
-                        cut_line(&l, &frame, &mut self.coast);
-                    }
+        let [land, lakes, countries, states] = &index.0;
+        for (all, into) in [(land, &mut self.land), (lakes, &mut self.lakes)] {
+            for l in all.iter().flat_map(&seen) {
+                let a = cut_area(&l, &frame);
+                if a.len() > 2 {
+                    into.push(a);
+                    cut_line(&l, &frame, &mut self.coast);
                 }
-            })?;
+            }
         }
-        for states in [false, true] {
-            r.shapes(|p| {
-                for l in seen(p) {
-                    cut_line(&l, &frame, if states { &mut self.states } else { &mut self.countries });
-                }
-            })?;
+        for (all, into) in [(countries, &mut self.countries), (states, &mut self.states)] {
+            for l in all.iter().flat_map(&seen) {
+                cut_line(&l, &frame, into);
+            }
         }
+        let mut r = Reader(&DATA[index.1..]);
         for _ in 0..r.number()? {
             let (lon, lat, n) = (r.number()?, r.number()?, r.number()? as usize);
             let (name, rest) = r.0.split_at_checked(n)?;
@@ -405,14 +455,20 @@ pub fn color(l: Layer, v: f32) -> Color {
     }
 }
 
-/// The colours over the map as premultiplied BGRA.
-pub fn paint(now: &[Spot], l: Layer, w: usize, h: usize) -> Vec<u8> {
+/// The colours over the map as premultiplied BGRA. `off`: how far the map has been moved since the forecast came,
+/// in parts of the view; there is nothing where it does not reach.
+pub fn paint(now: &[Spot], l: Layer, w: usize, h: usize, off: (f32, f32)) -> Vec<u8> {
     let mut out = Vec::with_capacity(w * h * 4);
+    let still = off == (0.0, 0.0);
     for y in 0..h {
         for x in 0..w {
-            let c = color(l, value(now, l, x as f32 / (w - 1) as f32, y as f32 / (h - 1) as f32));
-            let b = |v: f32| (v * c.a * 255.0).round() as u8;
-            out.extend([b(c.b), b(c.g), b(c.r), (c.a * 255.0).round() as u8]);
+            let (u, v) = (x as f32 / (w - 1) as f32 + off.0, y as f32 / (h - 1) as f32 + off.1);
+            // Its end is a soft one.
+            let reach = if still { 1.0 } else { (u.min(1.0 - u).min(v).min(1.0 - v) * 16.0).clamp(0.0, 1.0) };
+            let c = if reach > 0.0 { color(l, value(now, l, u, v)) } else { Color::BLACK };
+            let a = c.a * reach;
+            let b = |v: f32| (v * a * 255.0).round() as u8;
+            out.extend([b(c.b), b(c.g), b(c.r), (a * 255.0).round() as u8]);
         }
     }
     out
@@ -437,6 +493,50 @@ mod tests {
                 let (x, y) = v.at(a, b);
                 assert!((x - 30.0).abs() < 0.01 && (y - 300.0).abs() < 0.01, "{x} {y}");
             }
+        }
+    }
+    #[test]
+    fn moves_with_the_pointer() {
+        for (lat, lon) in [(38.9, -77.0), (-17.8, 179.9), (64.1, -21.9)] {
+            for zoom in 0..ZOOMS.len() {
+                let v = View::new(&town(lat, lon), zoom, 520.0, 320.0);
+                let place = v.place(100.0, 200.0);
+                let m = v.pulled(60.0, -45.0);
+                let (x, y) = m.at(place.0, place.1);
+                assert!((x - 160.0).abs() < 0.05 && (y - 155.0).abs() < 0.05, "{x} {y}");
+                let off = m.from(&v);
+                assert!((off.0 + 60.0 / 520.0).abs() < 1e-3 && (off.1 - 45.0 / 320.0).abs() < 1e-3, "{off:?}");
+                assert_eq!(m.home, v.home);
+                // It is still the town that the forecast begins with, whose clock counts.
+                assert!(m.address().contains(&format!("latitude={lat:.2},")));
+            }
+        }
+        // Nobody falls off the world.
+        let mut v = View::new(&town(60.0, 170.0), 4, 520.0, 320.0);
+        for _ in 0..40 {
+            v = v.pulled(-300.0, 300.0);
+        }
+        assert!(v.lat <= 78.0 && v.lon.abs() <= 180.0);
+    }
+    #[test]
+    fn old_weather_ends_where_nobody_knows_it() {
+        let now = vec![Spot { temp: 20.0, ..Default::default() }; 1 + COLS * ROWS];
+        let alpha = |off, i: usize| paint(&now, Layer::Temperature, 20, 10, off)[i * 4 + 3];
+        assert!(alpha((0.0, 0.0), 19) > 100);
+        assert!(alpha((0.5, 0.0), 5 * 20) > 100);
+        assert_eq!(alpha((0.5, 0.0), 5 * 20 + 19), 0);
+    }
+    #[test]
+    #[ignore]
+    fn how_long_an_outline_takes() {
+        for zoom in 0..ZOOMS.len() {
+            let v = View::new(&town(38.9, -77.04), zoom, 524.0, 320.0);
+            let t = std::time::Instant::now();
+            for i in 0..20 {
+                std::hint::black_box(Base::new(&v.pulled(i as f32, 0.0), 16.0));
+            }
+            println!("{zoom}: {:?}", t.elapsed() / 20);
+            assert!(t.elapsed().as_millis() < 20 * 40);
         }
     }
     #[test]
@@ -496,7 +596,7 @@ mod tests {
         assert_eq!(f.when(99.0).len(), 1 + COLS * ROWS);
         assert_eq!(value(&f.when(0.0), Layer::Temperature, 0.0, 0.0), 1.0);
         assert_eq!(value(&f.when(0.0), Layer::Temperature, 1.0, 1.0), (COLS * ROWS) as f32);
-        assert_eq!(paint(&f.when(1.0), Layer::Rain, 40, 30).len(), 4800);
+        assert_eq!(paint(&f.when(1.0), Layer::Rain, 40, 30, (0.0, 0.0)).len(), 4800);
         // Numbers that cannot be are left out.
         let odd = forecast(&answer(1 + COLS * ROWS).replace("[3,4,", "[3,1e300,")).unwrap();
         assert_eq!(odd.hours[1][3].temp, 3.0);

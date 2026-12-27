@@ -337,6 +337,40 @@ fn mask_key() -> bool {
 fn press(v: VIRTUAL_KEY, up: bool) -> INPUT {
     INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: v, dwFlags: if up { KEYEVENTF_KEYUP } else { Default::default() }, dwExtraInfo: OURS, ..Default::default() } } }
 }
+/// The keys somebody wrote down, like `Ctrl+Shift+M`: some to hold, and one letter, digit or function key.
+pub fn combination(s: &str) -> Option<Vec<VIRTUAL_KEY>> {
+    let mut out = vec![];
+    let parts: Vec<String> = s.split('+').map(|p| p.trim().to_lowercase()).collect();
+    let (last, held) = parts.split_last()?;
+    for h in held {
+        let k = match h.as_str() {
+            "ctrl" | "control" | "strg" => VK_CONTROL,
+            "shift" => VK_SHIFT,
+            "alt" => VK_MENU,
+            _ => return None,
+        };
+        if out.contains(&k) {
+            return None;
+        }
+        out.push(k);
+    }
+    let c = last.chars().next()?;
+    out.push(if last.len() == 1 && c.is_ascii_alphanumeric() {
+        VIRTUAL_KEY(c.to_ascii_uppercase() as u16)
+    } else {
+        let n: u16 = last.strip_prefix('f')?.parse().ok().filter(|n| (1..=24).contains(n))?;
+        VIRTUAL_KEY(VK_F1.0 + n - 1)
+    });
+    // A letter alone would be typed into whatever is open.
+    (held.iter().any(|h| h != "shift") || last.len() > 1).then_some(out)
+}
+/// Press and release them for the user.
+pub fn strike(keys: &[VIRTUAL_KEY]) {
+    let all: Vec<INPUT> = keys.iter().map(|k| press(*k, false)).chain(keys.iter().rev().map(|k| press(*k, true))).collect();
+    unsafe {
+        SendInput(&all, size_of::<INPUT>() as i32);
+    }
+}
 /// Press Ctrl+V for the user.
 pub fn paste() {
     unsafe {
@@ -455,6 +489,15 @@ mod tests {
     const ALT: u16 = VK_LMENU.0;
     const TAB: u16 = VK_TAB.0;
 
+    #[test]
+    fn reads_written_keys() {
+        assert_eq!(combination("Ctrl+Shift+M"), Some(vec![VK_CONTROL, VK_SHIFT, VK_M]));
+        assert_eq!(combination(" alt + 7 "), Some(vec![VK_MENU, VIRTUAL_KEY(0x37)]));
+        assert_eq!(combination("F13"), Some(vec![VK_F13]));
+        for s in ["", "M", "Shift+M", "Ctrl+", "Ctrl+Ctrl+M", "Win+L", "Ctrl+Enter", "F25", "+", "Ctrl+\u{e9}"] {
+            assert_eq!(combination(s), None, "{s}");
+        }
+    }
     #[test]
     fn win_alone_opens_start_and_hides_it_from_windows() {
         let v = run(&mut Machine::default(), &ALL, &[(LWIN, true), (LWIN, true), (LWIN, false)]);

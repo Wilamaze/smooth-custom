@@ -246,6 +246,10 @@ fn spaces(ui: &mut Ui, mut a: Rect) {
         let mut q = r.inset(12.0, 0.0);
         if at != usize::MAX {
             ui.icon_button(q.cut_right(28.0).center(28.0, 28.0), g::DELETE, tr("Delete"), Act::SpaceDelete(at));
+            let some = !ui.st.spaces[at].sites.is_empty();
+            let b = q.cut_right(30.0).center(28.0, 28.0);
+            ui.p.icon(g::LINK, b, 14.0, if some { ui.c.accent } else { ui.c.faint });
+            ui.spot(b, "Websites", 14.0, Act::Sites(Some(at))).tip = Some("Websites that open with it".into());
             let on = ui.st.spaces[at].quiet;
             let b = q.cut_right(30.0).center(28.0, 28.0);
             ui.p.icon(g::MOON, b, 14.0, if on { ui.c.accent } else { ui.c.faint });
@@ -265,6 +269,34 @@ fn spaces(ui: &mut Ui, mut a: Rect) {
         ui.text(sub, rect(q.x, r.y + 25.0, q.w, 16.0), 11.5, 400, ui.c.dim);
     };
     let windows = |n: usize| if n == 1 { "1 window".to_string() } else { format!("{n} windows") };
+    if let Some((i, s)) = st.sites.and_then(|i| Some((i, st.spaces.get(i)?))) {
+        row(ui, a.cut_top(ROW), &s.name, &windows(s.seats.len()), &s.apps(), &format!("Win Alt {}", i + 1), i);
+        a.cut_top(10.0);
+        let mut head = a.cut_top(30.0);
+        ui.icon_button(head.cut_left(30.0).center(28.0, 28.0), g::BACK, tr("Back"), Act::Sites(None));
+        head.cut_left(6.0);
+        ui.text("Websites that open with it", head, 13.5, 600, c.text);
+        a.cut_top(6.0);
+        let mut add = a.cut_bottom(40.0);
+        a.cut_bottom(8.0);
+        ui.button(add.cut_right(80.0).center(80.0, 36.0), None, "Add", Kind::Primary, Act::Submit(Field::Site));
+        add.cut_right(8.0);
+        ui.field(add.center(add.w, 36.0), Field::Site, "Add a website, like youtube.com", Some(g::LINK), 13.0);
+        if s.sites.is_empty() {
+            return ui.empty(a, g::GLOBE, "No websites yet", "They open in your browser every time you open this space");
+        }
+        let line = (a.h / s.sites.len() as f32).min(40.0);
+        for (k, url) in s.sites.iter().enumerate() {
+            let r = a.cut_top(line).inset(0.0, 1.5);
+            ui.card(r);
+            let mut q = r.inset(12.0, 0.0);
+            ui.icon_button(q.cut_right(26.0).center(26.0, 26.0f32.min(line)), g::CLOSE, tr("Remove"), Act::SiteDelete(k));
+            ui.p.icon(g::GLOBE, q.cut_left(16.0), 13.0, c.dim);
+            q.cut_left(10.0);
+            ui.text(smooth_core::spaces::site_name(url), q, 13.0, 400, c.text);
+        }
+        return;
+    }
     if let Some(s) = &st.last {
         row(ui, a.cut_top(ROW), "Last time", &windows(s.seats.len()), &s.apps(), "Win Alt 0", usize::MAX);
         a.cut_top(8.0);
@@ -288,7 +320,12 @@ fn spaces(ui: &mut Ui, mut a: Rect) {
         if a.h < ROW - 4.0 {
             break;
         }
-        row(ui, a.cut_top(ROW), &s.name, &windows(s.seats.len()), &s.apps(), &format!("Win Alt {}", i + 1), i);
+        let sub = match s.sites.len() {
+            0 => windows(s.seats.len()),
+            1 => format!("{}, 1 website", windows(s.seats.len())),
+            n => format!("{}, {n} websites", windows(s.seats.len())),
+        };
+        row(ui, a.cut_top(ROW), &s.name, &sub, &s.apps(), &format!("Win Alt {}", i + 1), i);
     }
 }
 
