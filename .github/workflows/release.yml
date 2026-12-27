@@ -49,10 +49,13 @@ jobs:
       - name: Live pictures of windows come in and go away on a real screen
         run: cargo test --locked -p smooth-compose -- --ignored --nocapture pictures_come_and_go
       - name: The buttons of another program are found and pressed
-        run: cargo test --locked -p smooth-platform -- --ignored --nocapture presses_buttons_in_a_page 2>&1 | tee press.txt || { tail -4 press.txt | tr '\r\n' '  ' | sed 's/^/::error::/'; exit 1; }
+        timeout-minutes: 6
+        run: cargo test --locked -p smooth-platform -- --ignored --nocapture presses_buttons_in_a_page 2>&1 | tee press.txt || { grep -A2 panicked press.txt | head -c 3500 | tr '\r\n' '  ' | sed 's/^/::error::/'; exit 1; }
       - name: A click on what plays goes to its tab
+        timeout-minutes: 5
         run: cargo test --locked -p smooth-platform -- --ignored --nocapture goes_to_the_right_tab 2>&1 | tee tabs.txt || { grep -A3 panicked tabs.txt | head -8 | tr '\r\n' '  ' | sed 's/^/::error::/'; exit 1; }
       - name: Walk through every panel on a real screen
+        timeout-minutes: 8
         env:
           SMOOTH_TEST: 1
         run: cargo test --locked -p smooth-shell -- --ignored --nocapture walks_through_everything 2>&1 | tee walk.txt || { grep -A3 panicked walk.txt | head -8 | tr '\r\n' '  ' | sed 's/^/::error::/'; exit 1; }

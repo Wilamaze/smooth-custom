@@ -240,7 +240,7 @@ mod tests {
         let edge = [r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe", r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"].map(String::from);
         let edge = std::env::var("SMOOTH_BROWSER").ok().into_iter().chain(edge).find(|p| std::path::Path::new(p).exists()).expect("no browser");
         let app = edge.rsplit('\\').next().unwrap().trim_end_matches(".exe").to_string();
-        let mut run = std::process::Command::new(&edge).arg(format!("--user-data-dir={}", dir.join("user").display())).args(["--no-first-run", "--no-default-browser-check"]).args(&pages).spawn().unwrap();
+        let mut run = std::process::Command::new(&edge).arg(format!("--user-data-dir={}", dir.join("user").display())).args(["--no-first-run", "--no-default-browser-check"]).args(&pages).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
         let ours = || windows_of(program(&app).unwrap()).into_iter().map(title_of).find(|t| t.contains(" - Player")).unwrap_or_default();
         let end = Instant::now() + Duration::from_secs(40);
         while ours().is_empty() && Instant::now() < end {

@@ -465,10 +465,23 @@ mod tests {
             function say(){document.title = 'Page ' + [...document.querySelectorAll('[role=switch]')].map(b => b.getAttribute('aria-checked') == 'true' ? 1 : 0).join('')}
             say()</script>"#).unwrap();
         let edge = [r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe", r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"].into_iter().find(|p| std::path::Path::new(p).exists()).expect("no Edge");
-        let mut run = std::process::Command::new(edge)
+        let run = std::process::Command::new(edge)
             .args([format!("--app=file:///{}", page.display().to_string().replace('\\', "/")), format!("--user-data-dir={}", dir.join("user").display()), "--no-first-run".into(), "--no-default-browser-check".into()])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
             .spawn()
             .unwrap();
+        // Whatever happens, the browser goes with the test.
+        struct End(std::process::Child, std::path::PathBuf);
+        impl Drop for End {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+                let _ = std::fs::remove_dir_all(&self.1);
+            }
+        }
+        let _end = End(run, dir.clone());
         let (tx, rx) = channel();
         let to = start(edge.into(), std::sync::Arc::new(move |v| drop(tx.send(v))));
         let expect = |want: Voice| {
@@ -498,27 +511,39 @@ mod tests {
         // Not on the screen, and by somebody in a hurry.
         let window = *windows_of(edge).iter().find(|w| title(**w).starts_with("Page ")).expect("no page");
         let mut told = Voice { connected: true, ..Default::default() };
+        let mut said = vec![];
+        let mut good = true;
         for (round, clicks) in [1, 2, 3, 5, 4, 1].into_iter().enumerate() {
+            let open = round % 3 == 2;
             unsafe {
-                let _ = ShowWindow(window, if round % 3 == 2 { SW_SHOWNOACTIVATE } else { SW_SHOWMINNOACTIVE });
+                let _ = ShowWindow(window, if open { SW_SHOWNOACTIVATE } else { SW_SHOWMINNOACTIVE });
             }
             std::thread::sleep(Duration::from_millis(1500));
+            let start = Instant::now();
             for _ in 0..clicks {
                 to.send(Cmd::Mute).unwrap();
                 told.muted ^= true;
                 std::thread::sleep(Duration::from_millis(90));
             }
-            std::thread::sleep(Duration::from_secs(10));
-            let mut last = None;
-            while let Ok(v) = rx.try_recv() {
-                last = v.or(last);
+            // How the page changes, and what the pill is told.
+            let (mut pill, mut page, mut last) = (vec![], vec![], String::new());
+            while start.elapsed() < Duration::from_secs(11) {
+                let now = title(window);
+                if now != last {
+                    page.push((start.elapsed().as_millis(), now.replace("Page ", "")));
+                    last = now;
+                }
+                while let Ok(v) = rx.try_recv() {
+                    pill.push((start.elapsed().as_millis(), v.map(|v| v.muted as u8)));
+                }
+                std::thread::sleep(Duration::from_millis(30));
             }
-            let is = title(window);
-            assert!(is.starts_with(&format!("Page {}0", told.muted as u8)), "round {round}: {clicks} clicks, wanted {told:?}, the pill says {last:?}, the page {is}");
-            assert!(last.is_none_or(|l| l.muted == told.muted), "round {round}: the pill says {last:?} instead of {told:?}");
+            let ok = last.contains(&format!("Page {}0", told.muted as u8)) && pill.last().is_none_or(|p| p.1 == Some(told.muted as u8));
+            good &= ok;
+            said.push(format!("[{round} {} x{clicks} want {} {}: page {page:?} pill {pill:?}]", if open { "open" } else { "min" }, told.muted as u8, if ok { "ok" } else { "BAD" }));
         }
+        println!("{}", said.join(" "));
+        assert!(good, "{}", said.join(" "));
         drop(to);
-        let _ = run.kill();
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }
