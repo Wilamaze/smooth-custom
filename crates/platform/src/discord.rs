@@ -128,6 +128,12 @@ impl Hand {
     fn begin(&mut self, v: Voice) {
         *self = Hand { want: Stand { v, ..self.want }, is: Stand { v, ..self.is }, read: v, before: v, ..Default::default() };
     }
+    /// What it says after it was made to look again. That can be believed, on the screen or not.
+    fn fresh(&mut self, v: Voice) {
+        if !self.open {
+            self.is.v = v;
+        }
+    }
     /// Something is still to be done or to be looked at.
     fn busy(&self) -> bool {
         self.open || !self.want.same(self.is.v)
@@ -233,6 +239,17 @@ fn on(e: &IUIAutomationElement, names: [&str; 2]) -> Result<bool> {
         })
     }
 }
+/// A window that is not on the screen does not look at its own page again after something on it has changed. Its buttons
+/// may be gone by then, and others in their place; a press on one of them does nothing. Any wish makes it look, also one
+/// that changes nothing: to scroll to where the button is, and it is there already.
+fn nudge(b: &Buttons) {
+    for e in [&b.mute, &b.deafen] {
+        if let Some(p) = pattern::<IUIAutomationScrollItemPattern>(e, UIA_ScrollItemPatternId) {
+            let _ = unsafe { p.ScrollIntoView() };
+        }
+    }
+    std::thread::sleep(Duration::from_millis(130));
+}
 fn read(b: &Buttons) -> Result<Voice> {
     // One that has been taken off the page does not answer any more.
     let connected = b.leave.as_ref().is_some_and(|e| unsafe { e.CurrentName() }.is_ok_and(|n| n.to_string().eq_ignore_ascii_case(LEAVE)));
@@ -285,12 +302,33 @@ pub fn start(exe: String, post: Post<Option<Voice>>) -> Sender<Cmd> {
                 }
                 Some(v) => {
                     let seen = buttons.as_ref().is_some_and(shown);
+                    let mut v = v;
+                    let mut fresh = false;
+                    if !seen && (!clicks.is_empty() || hand.as_ref().is_some_and(Hand::busy)) {
+                        // The pill does not wait for that.
+                        if let Some(h) = &mut hand {
+                            clicks.drain(..).for_each(|c| h.click(c));
+                            if told != Some(Some(h.want.v)) {
+                                told = Some(Some(h.want.v));
+                                post(Some(h.want.v));
+                            }
+                        }
+                        if let Some(b) = &buttons {
+                            nudge(b);
+                        }
+                        if let Some((b, now)) = find(&a, &exe).and_then(|b| read(&b).ok().map(|v| (b, v))) {
+                            (buttons, v, fresh) = (Some(b), now, true);
+                        }
+                    }
                     let hand = hand.get_or_insert_with(|| {
                         let mut h = Hand::default();
                         h.begin(v);
                         h
                     });
                     hand.see(v, seen, time(Instant::now()));
+                    if fresh {
+                        hand.fresh(v);
+                    }
                     clicks.drain(..).for_each(|c| hand.click(c));
                     // The pill shows it at once, whatever it takes to get there.
                     if told != Some(Some(hand.want.v)) {
@@ -298,10 +336,6 @@ pub fn start(exe: String, post: Post<Option<Voice>>) -> Sender<Cmd> {
                         post(Some(hand.want.v));
                     }
                     if let Some(c) = hand.due(seen, time(Instant::now())) {
-                        // The page may have put a new button in the place of the old one.
-                        if let Some(b) = (!seen).then(|| find(&a, &exe)).flatten() {
-                            buttons = Some(b);
-                        }
                         if let Some(b) = &buttons {
                             if press(if c == Cmd::Mute { &b.mute } else { &b.deafen }).is_ok() {
                                 hand.press(c, time(Instant::now()));
@@ -317,7 +351,7 @@ pub fn start(exe: String, post: Post<Option<Voice>>) -> Sender<Cmd> {
                 post(None);
             }
             let busy = hand.as_ref().is_some_and(Hand::busy);
-            match rx.recv_timeout(Duration::from_millis(if busy { 120 } else { 1000 })) {
+            match rx.recv_timeout(Duration::from_millis(if busy { 200 } else { 1000 })) {
                 Ok(c) => clicks.push(c),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(_) => return,
@@ -359,25 +393,39 @@ mod tests {
         assert_eq!(v(true, true).after(Cmd::Mute, false), v(false, false));
     }
 
-    /// A Discord that loses what comes too soon after a press, and tells about itself late or not at all.
+    /// A Discord that loses what comes too soon after a press, and tells about itself late or not at all. `swaps`: each
+    /// press puts another button in the place of the old one, and it only looks at its page again after a wish.
     struct Fake {
         is: Stand,
         said: Vec<(u64, Voice)>,
         last: Option<u64>,
         needs: u64,
         late: Option<u64>,
+        swaps: bool,
+        /// The button there is, and the one that is known outside, from when on.
+        button: u32,
+        known: Vec<(u64, u32, Voice)>,
     }
     impl Fake {
         fn press(&mut self, c: Cmd, now: u64) {
-            if self.last.is_none_or(|l| now >= l + self.needs) {
+            let there = !self.swaps || self.known.iter().rev().find(|k| k.0 <= now).unwrap().1 == self.button;
+            self.wish(now);
+            if there && self.last.is_none_or(|l| now >= l + self.needs) {
                 self.is = self.is.after(c);
+                self.button += 1;
                 if let Some(late) = self.late {
                     self.said.push((now + late, self.is.v));
                 }
             }
             self.last = Some(now);
         }
+        fn wish(&mut self, now: u64) {
+            self.known.push((now + 90, self.button, self.is.v));
+        }
         fn says(&self, now: u64) -> Voice {
+            if self.swaps {
+                return self.known.iter().rev().find(|k| k.0 <= now).unwrap().2;
+            }
             self.said.iter().rev().find(|s| s.0 <= now).unwrap().1
         }
     }
@@ -388,31 +436,45 @@ mod tests {
             n = n.wrapping_mul(1664525).wrapping_add(1013904223);
             (n >> 8) % m
         };
-        for i in 0..3000 {
-            // On the screen, minimized with a late description, and minimized without any.
-            let (shown, needs, late) = [(true, 300, Some(60)), (true, 300, Some(900)), (false, 1000, Some(700)), (false, 1000, Some(2500)), (false, 1000, None)][i % 5];
+        for i in 0..4000 {
+            // On the screen, minimized with a late description, minimized without any, and minimized with buttons that change.
+            let (shown, needs, late, swaps) = [(true, 300, Some(60), false), (true, 300, Some(900), false), (false, 1000, Some(700), false), (false, 1000, None, false), (false, 200, None, true)][i % 5];
             let begin = Stand { v: Voice { connected: true, muted: next(2) == 0, deaf: false }, silent: false };
-            let mut d = Fake { is: begin, said: vec![(0, begin.v)], last: None, needs, late };
+            let mut d = Fake { is: begin, said: vec![(0, begin.v)], last: None, needs, late, swaps, button: 1, known: vec![(0, 1, begin.v)] };
             let mut h = Hand::default();
             h.begin(begin.v);
+            if swaps && next(2) == 0 {
+                // Somebody has pressed it in Discord right before it was minimized.
+                d.press(Cmd::Mute, 0);
+                d.known = vec![(0, 1, begin.v)];
+            }
             let mut wanted = begin;
             let mut clicks: Vec<(u64, Cmd)> = (0..1 + next(7)).map(|_| (500 + next(1500) as u64, if next(3) == 0 { Cmd::Deafen } else { Cmd::Mute })).collect();
             clicks.sort_by_key(|c| c.0);
-            for t in (0..40_000).step_by(120) {
-                h.see(d.says(t), shown, t);
+            for t in (0..40_000).step_by(200) {
+                let clicked = clicks.first().is_some_and(|c| c.0 <= t);
                 while clicks.first().is_some_and(|c| c.0 <= t) {
                     let c = clicks.remove(0).1;
                     wanted = wanted.after(c);
                     h.click(c);
                 }
+                let fresh = swaps && (clicked || h.busy());
+                if fresh {
+                    d.wish(t);
+                }
+                let now = if fresh { t + 130 } else { t };
+                h.see(d.says(now), shown, now);
+                if fresh {
+                    h.fresh(d.says(now));
+                }
                 assert!(h.want.same(wanted.v), "{i}: the pill jumped at {t}");
-                if let Some(c) = h.due(shown, t) {
-                    d.press(c, t);
-                    h.press(c, t);
+                if let Some(c) = h.due(shown, now) {
+                    d.press(c, now);
+                    h.press(c, now);
                 }
             }
-            assert!(d.is.same(wanted.v), "{i}: wanted {wanted:?}, is {:?}", d.is);
-            assert!(!h.busy() || late.is_none());
+            assert!(d.is.same(wanted.v), "{i}: wanted {wanted:?}, is {:?}, the pill says {:?}", d.is, h.want.v);
+            assert!(!h.busy() || late.is_none() && !swaps);
         }
     }
     #[test]
@@ -483,7 +545,9 @@ mod tests {
         }
         let _end = End(run, dir.clone());
         let (tx, rx) = channel();
-        let to = start(edge.into(), std::sync::Arc::new(move |v| drop(tx.send(v))));
+        let to = start(edge.into(), std::sync::Arc::new(move |v| {
+            let _ = tx.send(v);
+        }));
         let expect = |want: Voice| {
             let end = Instant::now() + Duration::from_secs(40);
             let mut last = None;
