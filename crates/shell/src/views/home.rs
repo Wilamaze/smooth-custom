@@ -227,7 +227,7 @@ fn media(ui: &mut Ui, r: Rect) {
     let cover = a.cut_left(92.0);
     let q = match ui.d {
         Design::Dials => 41.0,
-        d => d.round() - 4.0,
+        _ => (ui.round() - 4.0).max(0.0),
     };
     let picture = if ui.d == Design::Dials { cover.inset(8.0, 8.0) } else { cover };
     match &st.cover {
@@ -238,7 +238,7 @@ fn media(ui: &mut Ui, r: Rect) {
         }
     }
     if ui.d == Design::Dials && t.duration > 0.0 {
-        ui.p.ring(cover.cx(), cover.cy(), 43.0, 4.0, (t.now() / t.duration) as f32, tint, c.track);
+        ui.p.ring(cover.cx(), cover.cy(), 43.0, 4.0, (st.song_time(t) / t.duration) as f32, tint, c.track);
     }
     if let Some(act) = &open {
         let s = ui.spot(cover, tr("Open"), 13.0, act.clone());
@@ -262,7 +262,7 @@ fn media(ui: &mut Ui, r: Rect) {
         s.detail = t.title.clone();
     }
     let mut keys = a.cut_bottom(32.0);
-    let now = t.now();
+    let now = st.song_time(t);
     if t.duration > 0.0 {
         let line = rect(a.x, a.y + 3.0, a.w, 14.0);
         let bar = rect(line.x, line.cy() - 2.0, line.w, 4.0);
@@ -277,11 +277,12 @@ fn media(ui: &mut Ui, r: Rect) {
             ui.p.fill(bar, 2.0, c.track);
             ui.p.fill(rect(bar.x, bar.y, (bar.w * v).max(4.0), 4.0), 2.0, ink);
         }
-        if t.can_seek {
+        if t.duration > 0.0 {
             if ui.d != Design::Steps {
                 ui.p.circle(bar.x + bar.w * v, bar.cy(), 5.0, ink.mix(c.text, 0.3));
             }
-            let s = ui.spot(line, tr("Position"), 0.0, Act::Slide(Slide::Seek));
+            // Easier to hit than it is high.
+            let s = ui.spot(line.inset(0.0, (line.h - 26.0) / 2.0), tr("Position"), 0.0, Act::Slide(Slide::Seek));
             s.role = Role::Slider;
             s.glow = None;
             s.value = v;
@@ -321,11 +322,11 @@ fn large(ui: &mut Ui, r: Rect, below: bool) {
         _ => ui.card(r),
     }
     let mut a = r.inset(14.0, 14.0);
-    let v = if t.duration > 0.0 { (t.now() / t.duration) as f32 } else { 0.0 };
+    let v = if t.duration > 0.0 { (st.song_time(t) / t.duration) as f32 } else { 0.0 };
     let place = if below { a.cut_top(r.h - UNDER) } else { a.cut_left(r.h - 28.0) };
     let side = place.h.min(place.w);
     let round = ui.d == Design::Dials;
-    let (pic, q) = if round { (place.center(side - 26.0, side - 26.0), (side - 26.0) / 2.0) } else { (place.center(side, side), ui.d.round()) };
+    let (pic, q) = if round { (place.center(side - 26.0, side - 26.0), (side - 26.0) / 2.0) } else { (place.center(side, side), ui.round()) };
     if round {
         ui.p.ring(place.cx(), place.cy(), side / 2.0 - 4.0, 6.0, v, ink, c.track);
     }
@@ -372,15 +373,16 @@ fn large(ui: &mut Ui, r: Rect, below: bool) {
             let bar = rect(line.x, line.cy() - 2.5, line.w, 5.0);
             ui.p.fill(bar, 2.5, c.track);
             ui.p.fill(rect(bar.x, bar.y, (bar.w * v).max(5.0), 5.0), 2.5, ink);
-            if t.can_seek {
+            if t.duration > 0.0 {
                 ui.p.circle(bar.x + bar.w * v, bar.cy(), 6.0, ink.mix(c.text, 0.3));
             }
         }
-        if t.can_seek {
-            let s = ui.spot(line, tr("Position"), 0.0, Act::Slide(Slide::Seek));
+        if t.duration > 0.0 {
+            // Easier to hit than it is high.
+            let s = ui.spot(line.inset(0.0, (line.h - 26.0) / 2.0), tr("Position"), 0.0, Act::Slide(Slide::Seek));
             (s.role, s.glow, s.value) = (Role::Slider, None, v);
         }
-        ui.text(&countdown(t.now() as i64), times, 11.0, 400, c.dim);
+        ui.text(&countdown(st.song_time(t) as i64), times, 11.0, 400, c.dim);
         ui.right(&countdown(t.duration as i64), times, 11.0, 400, c.dim);
     }
     transport_keys(ui, a.cut_top(36.0), t.playing, t.can_prev.then_some(Cmd::Prev), Some(Cmd::Toggle), t.can_next.then_some(Cmd::Next));

@@ -295,8 +295,18 @@ impl Lens {
         e.SetScalarParameter(h!("m"), max - 1.0)?;
         v.StartAnimation(h!("Scale"), &e)
     }
-    pub fn follow(&self, x: f32) -> Result<()> {
-        self.props.InsertScalar(h!("x"), x)
+    /// Be there at once.
+    pub fn jump(&self, x: f32) -> Result<()> {
+        self.follow(x, Duration::ZERO)
+    }
+    /// Come after the pointer, a little behind it, so that a quick hand does not make everything jump.
+    pub fn follow(&self, x: f32, time: Duration) -> Result<()> {
+        let c = self.props.Compositor()?;
+        let a = c.CreateScalarKeyFrameAnimation()?;
+        let ease = c.CreateCubicBezierEasingFunction(windows_numerics::Vector2 { X: 0.2, Y: 0.6 }, windows_numerics::Vector2 { X: 0.4, Y: 1.0 })?;
+        a.InsertKeyFrameWithEasingFunction(1.0, x, &ease)?;
+        a.SetDuration(span(time.max(Duration::from_millis(1))))?;
+        self.props.StartAnimation(h!("x"), &a)
     }
     /// 1 while the pointer is over the bar, 0 otherwise.
     pub fn strength(&self, k: f32, time: Duration) -> Result<()> {

@@ -366,10 +366,19 @@ pub fn combination(s: &str) -> Option<Vec<VIRTUAL_KEY>> {
 }
 /// Press and release them for the user.
 pub fn strike(keys: &[VIRTUAL_KEY]) {
-    let all: Vec<INPUT> = keys.iter().map(|k| press(*k, false)).chain(keys.iter().rev().map(|k| press(*k, true))).collect();
-    unsafe {
-        SendInput(&all, size_of::<INPUT>() as i32);
-    }
+    // Some programs look at the place of a key on the keyboard, and only now and then.
+    let with_place = |k: &VIRTUAL_KEY, up| {
+        let mut i = press(*k, up);
+        i.Anonymous.ki.wScan = unsafe { MapVirtualKeyW(k.0 as u32, MAPVK_VK_TO_VSC) } as u16;
+        i
+    };
+    let down: Vec<INPUT> = keys.iter().map(|k| with_place(k, false)).collect();
+    let up: Vec<INPUT> = keys.iter().rev().map(|k| with_place(k, true)).collect();
+    crate::util::thread("strike", move || unsafe {
+        SendInput(&down, size_of::<INPUT>() as i32);
+        std::thread::sleep(std::time::Duration::from_millis(70));
+        SendInput(&up, size_of::<INPUT>() as i32);
+    });
 }
 /// Press Ctrl+V for the user.
 pub fn paste() {

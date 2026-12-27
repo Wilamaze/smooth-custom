@@ -119,7 +119,7 @@ fn wide(ui: &mut Ui, r: Rect, glyph: char, title: &str, sub: &str, on: bool, act
     let c = ui.c;
     // Where the whole tile takes the colour, everything on it has to be readable there.
     let full = on && matches!(ui.d, Design::Steps | Design::Blocks);
-    let q = ui.d.round() + 1.0;
+    let q = ui.round() + 1.0;
     match ui.d {
         _ if full => ui.p.fill(r, q, c.accent),
         Design::Frost if on => ui.p.fill(r, q, c.accent.alpha(0.24)),
@@ -156,7 +156,7 @@ fn wide(ui: &mut Ui, r: Rect, glyph: char, title: &str, sub: &str, on: bool, act
 fn small(ui: &mut Ui, r: Rect, glyph: char, label: &str, on: Option<bool>, act: Act) {
     let c = ui.c;
     let lit = on == Some(true);
-    let q = (ui.d.round() - 1.0).min(r.h / 2.0);
+    let q = (ui.round() - 1.0).min(r.h / 2.0);
     let (bg, ink) = match ui.d {
         // Black and white; the colour is for what is connected.
         Design::Ink | Design::Paper if lit => (c.text, ui.on_text()),

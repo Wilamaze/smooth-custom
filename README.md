@@ -20,13 +20,14 @@ blocks it, leave it blocked and open an issue here.
 
 ## What is different from the original
 
-- Eight styles for the panels, for all of them or each its own, and a picture behind them if you like.
+- Eight styles for the panels, and any colours you like with each: ready-made themes, a colour wheel, and your own themes to keep.
+  For all panels or each its own, with a picture behind them if you like.
 - Icons grow out of the bar under the pointer, and you choose how large they get. A dot below an app shows that it is open.
-- During a call in Discord there are buttons to mute, and while something downloads there is a ring that shows how far it is.
+- During a call in Discord there are buttons for its Mute and Deafen, and while something downloads there is a ring that shows how far it is.
 - Notes in plain text files, a calculator, spaces that open apps in their places and websites with them, and tiling of windows.
 - Alt+Tab in five styles, and the volume of a single app with the mouse wheel.
 - Start has folders, all apps by letter, and a place for hidden apps. It has no pins of its own.
-- The settings have a search, and can be moved and resized.
+- The settings have a search, can be moved and resized, and stay open until you close them.
 - The lists in the home panel can be minimized.
 - The weather has a map of the area with rain, temperature and wind, and units for all of them.
 - There is a settings button next to the clock.
@@ -39,8 +40,10 @@ blocks it, leave it blocked and open an issue here.
 - It writes down which apps were open and where, to bring them back when you ask. This stays on the PC and can be
   switched off.
 - It reads notifications to show them. It keeps a clipboard history on the PC, which can be switched off in the settings.
-- During a call in Discord it can mute the microphone, and undoes that when the call ends. It knows about the call only
-  because Windows says which program uses the microphone.
+- During a call in Discord its buttons press Discord's own Mute and Deafen, the way a screen reader does. It reads whether
+  those are on and whether the call goes on, and nothing else there. When it cannot find them it mutes the microphone in
+  Windows instead, and undoes that when the call ends. It knows about a call because Windows says which program uses the
+  microphone.
 - It looks in your Downloads folder and at Steam's notes about games for what is being downloaded: names and sizes, never
   the history of a browser. This can be switched off.
 - It goes online for the weather (Open-Meteo) once you search for a town, for calendar links you add, and to GitHub when you

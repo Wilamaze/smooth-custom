@@ -34,7 +34,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
-            Island::Call => (330.0, (PAD * 2.0 + 30.0 + 44.0 + 12.0 + 40.0 + devices(st).map(|d| 34.0 + d.len().min(4) as f32 * 42.0).iter().sum::<f32>()).min(max)),
+            Island::Call => (330.0, (PAD * 2.0 + 30.0 + 44.0 + 12.0 + 40.0 + devices(st).map(|d| 34.0 + d.len().min(4) as f32 * 42.0).iter().sum::<f32>() + if in_use(st).iter().any(|u| u.1) { OWN } else { 0.0 }).min(max)),
             Island::Downloads => (340.0, PAD * 2.0 + 30.0 + st.downloads.len().clamp(1, 5) as f32 * 68.0 + 6.0 + 34.0),
             Island::Apps => {
                 let n = st.tasks_on(ctx.monitor).len().saturating_sub(ctx.apps).max(1);
@@ -139,7 +139,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
             for d in st.downloads.iter().take(5) {
                 let r = a.cut_top(68.0).inset(0.0, 3.0);
                 ui.card(r);
-                ui.spot(r, &format!("{}, {}", d.name, so_far(d)), ui.d.round(), Act::Url(d.place.clone()));
+                ui.spot(r, &format!("{}, {}", d.name, so_far(d)), ui.round(), Act::Url(d.place.clone()));
                 let mut q = r.inset(12.0, 0.0);
                 let ring = q.cut_left(38.0);
                 progress(ui, ring, 16.0, 3.4, d);
@@ -191,23 +191,33 @@ pub fn draw(ui: &mut Ui, w: &What) {
 fn devices(st: &State) -> [&[smooth_platform::audio::Device]; 2] {
     [&st.sound.mics, &st.sound.devices]
 }
+/// The microphone and the output of the call, and whether Discord has chosen another one itself than Windows would give it.
+fn in_use(st: &State) -> [(&String, bool); 2] {
+    let s = &st.sound;
+    [(&s.call_in, &s.mic), (&s.call_out, &s.device)].map(|(used, usual)| match used.first() {
+        Some(own) if !used.contains(usual) => (own, true),
+        _ => (usual, false),
+    })
+}
+/// Room to say so.
+const OWN: f32 = 52.0;
 fn call(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
     let Some(call) = &st.call else { return };
     title(ui, &mut a, "Discord", &smooth_core::date::countdown(call.since.elapsed().as_secs() as i64));
-    let (muted, deaf) = (st.call_muted(), call.deaf);
+    let (muted, deaf) = (st.call_muted(), st.call_deaf());
     for (r, (glyph, off, label, act)) in a.cut_top(44.0).columns(3, 8.0).into_iter().zip([
         (g::MIC, muted, if muted { "Unmute" } else { "Mute" }, Act::CallMic),
-        (g::HEADPHONES, deaf, if deaf { "Hear" } else { "Silence" }, Act::CallSound),
+        (g::HEADPHONES, deaf, if deaf { "Undeafen" } else { "Deafen" }, Act::CallSound),
         (g::WINDOW, false, "Open", Act::CallOpen),
     ]) {
-        ui.plate(r, ui.d.round() * 0.8, if off { c.bad.alpha(0.2) } else { c.card });
+        ui.plate(r, ui.round() * 0.8, if off { c.bad.alpha(0.2) } else { c.card });
         let w = 24.0 + ui.p.measure(label, 12.5, 600);
         let mut q = r.center(w.min(r.w - 12.0), r.h);
         crossed(ui, q.cut_left(18.0), glyph, 14.0, off);
         q.cut_left(6.0);
         ui.text(label, q, 12.5, 600, c.text);
-        ui.spot(r, label, ui.d.round() * 0.8, act).role = Role::Toggle(off);
+        ui.spot(r, label, ui.round() * 0.8, act).role = Role::Toggle(off);
     }
     a.cut_top(12.0);
     let r = a.cut_top(34.0);
@@ -216,14 +226,18 @@ fn call(ui: &mut Ui, mut a: Rect) {
         Some(s) => ui.slider(r, if s.muted { 0.0 } else { s.volume }, Some(if s.muted { g::MUTE } else { g::VOLUME[2] }), "Volume of Discord", Slide::App(s.exe.clone())),
         None => ui.text("Its volume can be set once somebody speaks", r.inset(4.0, 0.0), 12.5, 400, c.faint),
     }
-    let now = [&st.sound.mic, &st.sound.device];
+    let now = in_use(st);
     for (i, (all, name)) in devices(st).into_iter().zip(["Speak into", tr("Play through")]).enumerate() {
         a.cut_top(6.0);
         ui.text(name, a.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
         for d in all.iter().take(4) {
             let r = a.cut_top(42.0).inset(0.0, 1.0);
-            super::quick::choice(ui, r, &d.name, d.id == *now[i], if i == 0 { Act::Input(d.id.clone()) } else { Act::Output(d.id.clone()) });
+            super::quick::choice(ui, r, &d.name, d.id == *now[i].0, if i == 0 { Act::Input(d.id.clone()) } else { Act::Output(d.id.clone()) });
         }
+    }
+    if now.iter().any(|u| u.1) {
+        a.cut_top(8.0);
+        ui.para("Discord has its own devices chosen. Set them to Default in Discord under Voice & Video, then you can change them here", a.cut_top(OWN - 8.0).inset(4.0, 0.0), 12.0, c.dim);
     }
 }
 

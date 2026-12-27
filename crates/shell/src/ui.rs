@@ -189,6 +189,8 @@ pub struct Ui<'a, 'p> {
     pub out: Out,
     pub ctx: Ctx,
     pub d: Design,
+    /// How round corners are, as a part of what the style does.
+    pub k: f32,
 }
 
 /// What depends on the screen the view is on.
@@ -210,14 +212,18 @@ pub enum Kind {
 
 impl<'a, 'p> Ui<'a, 'p> {
     pub fn new(p: &'a mut Painter<'p>, st: &'a State, ctx: Ctx) -> Self {
-        Ui { p, st, c: st.pal, out: Out::default(), ctx, d: st.cfg.look.design }
+        Ui { p, st, c: st.pal, out: Out::default(), ctx, d: st.cfg.look.design, k: st.cfg.look.colors.round }
     }
     /// With the look that this panel has.
     pub fn of(p: &'a mut Painter<'p>, st: &'a State, ctx: Ctx, w: &What) -> Self {
-        Self::with(p, st, ctx, st.design(w))
+        Ui { p, st, c: st.paint(w), out: Out::default(), ctx, d: st.design(w), k: st.colors(w).round }
     }
-    pub fn with(p: &'a mut Painter<'p>, st: &'a State, ctx: Ctx, d: Design) -> Self {
-        Ui { p, st, c: st.palette(d), out: Out::default(), ctx, d }
+    pub fn with(p: &'a mut Painter<'p>, st: &'a State, ctx: Ctx, d: Design, c: &smooth_core::config::Colors) -> Self {
+        Ui { p, st, c: st.palette(d, c), out: Out::default(), ctx, d, k: c.round }
+    }
+    /// Corners of cards and buttons.
+    pub fn round(&self) -> f32 {
+        self.d.round() * self.k
     }
     pub fn style(size: f32, weight: u16, color: Color, align: Align) -> TextStyle {
         TextStyle { size, weight, align, color, wrap: false }
@@ -238,7 +244,7 @@ impl<'a, 'p> Ui<'a, 'p> {
         h
     }
     pub fn card(&self, r: Rect) {
-        self.plate(r, self.d.round(), self.c.card);
+        self.plate(r, self.round(), self.c.card);
     }
     /// A surface for something: filled, or only outlined where that is the look.
     pub fn plate(&self, r: Rect, radius: f32, col: Color) {
@@ -282,7 +288,7 @@ impl<'a, 'p> Ui<'a, 'p> {
             Kind::Normal => (self.c.track, self.c.text),
             Kind::Quiet => (Color::BLACK.alpha(0.0), self.c.dim),
         };
-        let q = (r.h / 2.0).min(self.d.round().min(14.0));
+        let q = (r.h / 2.0).min(self.round().min(14.0));
         if self.d == Design::Wire && kind != Kind::Primary {
             self.p.stroke(r, q, 1.0, if kind == Kind::Normal { self.c.line } else { Color::BLACK.alpha(0.0) });
         } else {
@@ -355,7 +361,7 @@ impl<'a, 'p> Ui<'a, 'p> {
     fn fine_slider(&mut self, r: Rect, v: f32, glyph: Option<char>, label: &str, slide: Slide) {
         let mut a = r;
         if let Some(gl) = glyph {
-            self.plate(r, self.d.round(), self.c.card);
+            self.plate(r, self.round(), self.c.card);
             self.p.icon(gl, a.cut_left(r.h), 16.0, self.c.text);
             let n = a.cut_right(44.0);
             self.right(&format!("{:.0}", v * 100.0), rect(n.x, n.y, n.w - 13.0, n.h), 13.0, 600, self.c.text);
@@ -383,7 +389,7 @@ impl<'a, 'p> Ui<'a, 'p> {
     /// A tall one, filled from the bottom in steps.
     pub fn tall_slider(&mut self, r: Rect, v: f32, glyph: char, label: &str, slide: Slide) {
         let v = v.clamp(0.0, 1.0);
-        self.plate(r, self.d.round(), self.c.card);
+        self.plate(r, self.round(), self.c.card);
         let a = r.inset(9.0, 9.0);
         let n = (a.h / 11.0).floor();
         for i in 0..n as usize {
@@ -397,7 +403,7 @@ impl<'a, 'p> Ui<'a, 'p> {
         let top = rect(r.cx() - 21.0, r.y + 13.0, 42.0, 24.0);
         self.p.fill(top, 8.0, self.on_text().alpha(0.82));
         self.center(&format!("{:.0}", v * 100.0), top, 13.0, 600, self.c.text);
-        let s = self.spot(r, label, self.d.round(), Act::Slide(slide));
+        let s = self.spot(r, label, self.round(), Act::Slide(slide));
         s.role = Role::Slider;
         s.glow = None;
         s.value = v;

@@ -6,7 +6,6 @@ use smooth_compose::painter::Shared;
 use smooth_core::config::{Edge, Island};
 use smooth_core::layout::{fit_apps, grow, row, Item, Placed};
 use smooth_core::{rect, Rect};
-use std::cmp::Ordering;
 
 pub const GAP: f32 = 8.0;
 pub const MARGIN: f32 = 8.0;
@@ -51,13 +50,9 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         room
     });
     if let Some((i, s)) = grown {
-        // A panel stays over its island, and one from the side opens away from the pill.
-        let at = order.iter().position(|o| *o == i).unwrap_or(mid);
-        let hold = match at.cmp(&mid) {
-            Ordering::Less => 1.0,
-            Ordering::Equal => 0.5,
-            Ordering::Greater => 0.0,
-        };
+        // A panel stays over its island: one in the middle opens to both sides, one further out towards its own side.
+        let at = placed.iter().find(|p| p.kind == i).map_or(0.5, |p| (p.x + p.w / 2.0) / ctx.w.max(1.0));
+        let hold = if at < 0.42 { 1.0 } else if at > 0.58 { 0.0 } else { 0.5 };
         placed = grow(&placed, i, s.0, hold, ctx.w, GAP, MARGIN);
     }
     // Like everything next to a panel, it leaves when there is no room for both.
@@ -189,7 +184,7 @@ mod tests {
         let has = |v: &[(Island, Rect)], i| v.iter().any(|x| x.0 == i);
         let v = islands(&st, &sh, &mut ctx, None);
         assert!(!has(&v, Island::Call) && !has(&v, Island::Downloads));
-        st.call = Some(crate::state::Call { exe: "discord.exe".into(), since: std::time::Instant::now(), quiet: false, deaf: false, muted: false });
+        st.call = Some(crate::state::Call { exe: "discord.exe".into(), since: std::time::Instant::now(), quiet: false, voice: None, deaf: false, muted: false });
         st.downloads = vec![smooth_core::downloads::Download { name: "a".into(), have: 1, total: Some(2), speed: 1.0, done: false, place: String::new() }];
         let v = islands(&st, &sh, &mut ctx, None);
         assert!(has(&v, Island::Call) && has(&v, Island::Downloads));
@@ -212,6 +207,23 @@ mod tests {
                 for (i, r) in &v {
                     assert!(r.x >= 0.0 && r.right() <= w && r.y >= 0.0 && r.bottom() <= h, "{i:?} {r:?} on {w}x{h}");
                 }
+            }
+        }
+    }
+    #[test]
+    fn a_panel_opens_over_what_was_pressed() {
+        let sh = shared();
+        for (w, h) in [(1920.0, 1080.0), (2560.0, 1440.0), (1536.0, 864.0)] {
+            // The order somebody may drag the bar into, and the other way around.
+            for (order, right) in [([Island::Pill, Island::Status, Island::Apps], true), ([Island::Apps, Island::Status, Island::Pill], false)] {
+                let (mut ctx, mut st) = screen(w, h);
+                st.cfg.bar.order = order.to_vec();
+                st.tasks = (0..8).map(|i| smooth_core::tasks::Task { id: i.to_string(), windows: vec![], pinned: true }).collect();
+                let of = |v: Vec<(Island, Rect)>| v.into_iter().find(|i| i.0 == Island::Apps).unwrap().1;
+                let rest = of(islands(&st, &sh, &mut ctx, None));
+                let open = of(islands(&st, &sh, &mut ctx, Some((Island::Apps, (640.0, 700.0)))));
+                assert!(open.x <= rest.cx() && open.right() >= rest.cx(), "{open:?} is not over {rest:?}");
+                assert_eq!(open.cx() > w / 2.0, right, "{open:?} on {w}");
             }
         }
     }

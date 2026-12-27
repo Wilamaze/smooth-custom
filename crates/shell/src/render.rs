@@ -415,7 +415,7 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
                 sprites.push(serde_json::json!({ "key": s.key, "at": four(s.r), "file": name }));
             }
             let view = serde_json::json!({
-                "file": file(""), "at": four(r), "radius": views::radius(&what, r.h), "sprites": sprites,
+                "file": file(""), "at": four(r), "radius": views::radius(&st, &what, r.h), "sprites": sprites,
                 "ring": out.ring.map(|(r, q)| serde_json::json!([r.x, r.y, r.w, r.h, q])),
                 "wave": out.wave.map(|(r, c)| serde_json::json!({ "at": four(r), "colour": hex(c) })),
                 "caret": out.caret.map(four),
@@ -463,7 +463,7 @@ pub fn glass(p: &mut Painter, st: &State, r: Rect, radius: f32, pal: &Palette) {
 /// One view the way the compositor would show it.
 pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
     let mut out = Out::default();
-    let pal = st.palette(st.design(w));
+    let pal = st.paint(w);
     p.inner(r, |p| {
         let mut ui = Ui::of(p, st, ctx, w);
         views::draw(&mut ui, w);
@@ -529,13 +529,13 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
                 for (i, r) in all {
                     let r = r.offset(0.0, h - ctx.h);
                     let what = What::Island(i);
-                    glass(p, st, r, views::radius(&what, r.h), &st.palette(st.design(&what)));
+                    glass(p, st, r, views::radius(st, &what, r.h), &st.paint(&what));
                     view(p, st, ctx, &what, r);
                 }
             }
             Some(x) => {
                 let r = rect(40.0, 40.0, w - 80.0, h - 80.0);
-                glass(p, st, r, views::radius(x, r.h), &st.palette(st.design(x)));
+                glass(p, st, r, views::radius(st, x, r.h), &st.paint(x));
                 view(p, st, ctx, x, r);
             }
         }
@@ -576,7 +576,9 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         }
         st.wallpaper = Some(Bitmap::new(p.w, p.h, p.bgra));
     }
-    st.pal = st.cfg.look.design.palette(dark, st.accent, st.cfg.look.tint);
+    st.dark = dark;
+    st.accent_now = st.accent;
+    st.pal = st.palette(st.cfg.look.design, &st.cfg.look.colors);
     let app = |id: &str, name: &str, t: &str| os::apps::App { id: id.into(), name: name.into(), target: t.into(), ..Default::default() };
     st.apps = vec![
         app("Microsoft.Windows.Explorer", "Explorer", ""),
@@ -627,6 +629,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let tint = smooth_core::color::accent(&cover.rgba());
     st.cover = Some((cover.clone(), Bitmap::new(96, 96, cover.bgra.clone()), tint));
     st.track = Some(os::media::Track {
+        start: 0.0,
         app: "MSEdge".into(),
         title: "Northern Lights".into(),
         artist: "The Quiet Hours".into(),
@@ -650,6 +653,8 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         sessions: vec![ses(r"C:\Windows\explorer.exe", 0.8, false), ses(r"C:\Windows\notepad.exe", 0.4, true), ses("", 0.5, false)],
         mic: "c".into(),
         mic_muted: false,
+        call_in: vec![],
+        call_out: vec![],
         mics: vec![dev("c", "Headset microphone", false), dev("d", "Webcam", false)],
     };
     let wifi = |s: &str, signal, secure, known, connected| os::net::Wifi { ssid: s.into(), signal, secure, known, connected, profile: String::new() };
@@ -743,7 +748,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
 fn busy(st: &mut State) {
     st.cfg.bar.settle();
     let ago = Instant::now().checked_sub(Duration::from_secs(754)).unwrap_or_else(Instant::now);
-    st.call = Some(Call { exe: "Notes".into(), since: ago, quiet: false, deaf: false, muted: false });
+    st.call = Some(Call { exe: "Notes".into(), since: ago, quiet: false, voice: None, deaf: false, muted: false });
     st.sound.mic_muted = true;
     st.sound.sessions.push(os::audio::Session { exe: "Notes".into(), volume: 0.55, muted: false, playing: true });
     let one = |name: &str, have, total, speed, done| smooth_core::downloads::Download { name: name.into(), have, total, speed, done, place: "C:\\".into() };

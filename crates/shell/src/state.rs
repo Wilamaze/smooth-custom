@@ -2,7 +2,7 @@
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, AppsOn, Config, Design, Island, Part};
+use smooth_core::config::{Agents, AppsOn, Colors, Config, Design, Island, Part};
 use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
@@ -127,6 +127,8 @@ pub enum Field {
     Font,
     /// The keys that mute in Discord.
     CallKeys,
+    /// A colour as numbers.
+    Hex,
     Filter,
     /// The search in what was copied.
     Clips,
@@ -152,6 +154,11 @@ pub enum Slide {
     App(String),
     Seek,
     Tint,
+    /// How bright the colour is that the wheel is for.
+    Bright,
+    Cards,
+    Edges,
+    Round,
     IconSize,
     /// How large icons get under the pointer.
     Magnify,
@@ -319,6 +326,11 @@ pub enum Act {
     LookForUpdate,
     Update,
     ColorPicker,
+    /// The colour wheel, and what it is for; back to the colour of the style; one from the screen.
+    Wheel,
+    Ink(Ink),
+    InkClear,
+    InkPick,
     Quit,
     RestartExplorer,
 }
@@ -374,6 +386,15 @@ pub enum To {
     Spaces,
 }
 
+/// What a colour can be chosen for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ink {
+    Back,
+    Fade,
+    Accent,
+    Text,
+}
+
 /// A call in Discord, as far as Windows knows: the program uses the microphone.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Call {
@@ -381,6 +402,8 @@ pub struct Call {
     pub since: Instant,
     /// Muted with Discord's own keys, if we have pressed them right.
     pub quiet: bool,
+    /// How its own buttons stand, once they have been found.
+    pub voice: Option<os::discord::Voice>,
     /// We have muted what comes from Discord, or the microphone. Both are undone when the call is over.
     pub deaf: bool,
     pub muted: bool,
@@ -485,6 +508,18 @@ pub struct State {
     pub cfg: Config,
     pub look: os::util::SystemLook,
     pub pal: Palette,
+    /// Whether the setting, or Windows, asks for a dark look, and the accent for everything.
+    pub dark: bool,
+    pub accent_now: Color,
+    /// Where a song is being pulled to; and what it was told, to see whether it did it.
+    pub seeking: Option<f64>,
+    pub sought: Option<(Instant, f64, String)>,
+    /// The colour that the wheel is for, as hue, how strong and how bright, and the picture of the wheel.
+    pub ink: Ink,
+    pub hsv: (f32, f32, f32),
+    pub wheel: std::cell::OnceCell<Rc<Bitmap>>,
+    /// A colour is being taken from the screen for this.
+    pub pick_for: Option<Ink>,
     /// Taken from the wallpaper.
     pub accent: Color,
     /// Local time in seconds.
@@ -562,7 +597,7 @@ pub struct State {
     /// What the user has put behind the panels.
     pub picture: Option<Rc<Bitmap>>,
     /// The design that is being drawn as a preview, whatever the settings say.
-    pub trying: std::cell::Cell<Option<Design>>,
+    pub trying: std::cell::Cell<Option<(Design, Option<Part>)>>,
     /// Which panel the page with the looks is about.
     /// What the look is being chosen for; `None` is everything.
     pub part: Option<Part>,
@@ -650,16 +685,49 @@ impl State {
         v
     }
     pub fn design(&self, w: &What) -> Design {
-        self.trying.get().unwrap_or(self.cfg.look.of(w.part()))
+        self.trying.get().map_or(self.cfg.look.of(w.part()), |t| t.0)
     }
-    pub fn palette(&self, d: Design) -> Palette {
-        d.palette(self.pal.dark, self.pal.accent, self.cfg.look.tint)
+    pub fn colors(&self, w: &What) -> &Colors {
+        self.cfg.look.colors_of(self.trying.get().map_or(Some(w.part()), |t| t.1))
+    }
+    /// The colours of a panel.
+    pub fn paint(&self, w: &What) -> Palette {
+        self.palette(self.design(w), self.colors(w))
+    }
+    pub fn palette(&self, d: Design, c: &Colors) -> Palette {
+        c.on(d, self.dark, self.accent_now, self.cfg.look.tint)
+    }
+    /// A colour of what is being looked at in the settings, and whether somebody has chosen it.
+    pub fn ink_color(&self, i: Ink) -> (Color, bool) {
+        let (look, at) = (&self.cfg.look, self.part);
+        let c = look.colors_of(at);
+        let p = self.palette(at.map_or(look.design, |p| look.of(p)), c);
+        let (own, or) = match i {
+            Ink::Back => (&c.back, p.tint.0.alpha(1.0)),
+            Ink::Fade => (&c.fade, p.tint.1.alpha(1.0)),
+            Ink::Text => (&c.text, p.text),
+            Ink::Accent if at.is_some() => (&c.accent, self.accent_now),
+            Ink::Accent => (&look.accent, self.accent_now),
+        };
+        Color::parse(own).map_or((or, false), |c| (c, true))
+    }
+    /// How far a song is: where somebody is pulling it to, or where it plays.
+    pub fn song_time(&self, t: &os::media::Track) -> f64 {
+        self.seeking.unwrap_or_else(|| t.now())
     }
     pub fn new(cfg: Config, look: os::util::SystemLook) -> State {
         let accent = smooth_core::color::rgb(0x7aa2f7);
         let now = os::util::local_now();
         State {
-            pal: cfg.look.design.palette(true, accent, cfg.look.tint),
+            pal: cfg.look.colors.on(cfg.look.design, true, accent, cfg.look.tint),
+            dark: true,
+            accent_now: accent,
+            seeking: None,
+            sought: None,
+            ink: Ink::Back,
+            hsv: (0.0, 0.0, 0.0),
+            wheel: Default::default(),
+            pick_for: None,
             cfg,
             look,
             accent,
@@ -840,7 +908,14 @@ impl State {
     }
     /// Whether the others in the call hear nothing.
     pub fn call_muted(&self) -> bool {
+        if let Some(v) = self.call.as_ref().and_then(|c| c.voice) {
+            return v.muted;
+        }
         if self.cfg.bar.call_keys.is_empty() { self.sound.mic_muted } else { self.call.as_ref().is_some_and(|c| c.quiet) }
+    }
+    /// Whether nothing is to be heard from it.
+    pub fn call_deaf(&self) -> bool {
+        self.call.as_ref().is_some_and(|c| c.voice.map_or(c.deaf, |v| v.deaf))
     }
     /// What the program of the call is to the mixer.
     pub fn call_sound(&self) -> Option<&os::audio::Session> {

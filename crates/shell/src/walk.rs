@@ -1,0 +1,235 @@
+//! Goes through the real program on a real screen, the way somebody would with a mouse. It needs a compositor, so it is only
+//! run where there is one: on the machine that builds the releases.
+use super::*;
+use crate::app::Run;
+use crate::overlay::Side;
+use smooth_core::config::{Colors, Design, Part};
+use smooth_core::downloads::Download;
+
+struct Walk {
+    a: App,
+    /// What is being tried, for the message when it goes wrong.
+    step: String,
+}
+impl Walk {
+    fn new() -> Walk {
+        let home = std::env::temp_dir().join(format!("smooth-walk-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&home);
+        unsafe { std::env::set_var("SMOOTH_HOME", &home) };
+        let mut w = Walk { a: App::new(Run { trial: true, hands_off: true, screens: 0 }).expect("it does not start"), step: "start".into() };
+        w.wait(1500);
+        w
+    }
+    fn wait(&mut self, ms: u64) {
+        let end = Instant::now() + Duration::from_millis(ms);
+        while Instant::now() < end {
+            // Something is always due, so that a turn never waits for long.
+            self.a.after(Tick::Second, 15);
+            self.a.one_turn();
+        }
+        assert_eq!(self.a.broken, 0, "{}: something could not be shown", self.step);
+    }
+    fn at(&mut self, s: &str) {
+        self.step = s.into();
+    }
+    fn what(&self, slot: Slot) -> Option<What> {
+        self.a.screens[0].surface(slot).map(|s| s.what.clone())
+    }
+    fn rect(&self, slot: Slot) -> Rect {
+        self.a.screens[0].surface(slot).unwrap_or_else(|| panic!("{}: no {slot:?}", self.step)).rect
+    }
+    /// The middle of something with that action, in units of the interface.
+    fn find(&self, slot: Slot, is: impl Fn(&Act) -> bool) -> (f32, f32) {
+        let s = self.a.screens[0].surface(slot).unwrap_or_else(|| panic!("{}: no {slot:?}", self.step));
+        let p = s.page.order().into_iter().find(|p| s.page.spot(*p).is_some_and(|s| is(&s.act))).unwrap_or_else(|| panic!("{}: nothing to press on {:?}", self.step, s.what));
+        let r = self.a.screens[0].spot(slot, p).unwrap().1;
+        (r.cx(), r.cy())
+    }
+    fn move_to(&mut self, (x, y): (f32, f32)) {
+        let s = &self.a.screens[0];
+        let (h, x, y) = (s.input, s.m.x + (x * s.scale) as i32, s.m.y + (y * s.scale) as i32);
+        self.a.input(Ev::Move(h, x, y));
+    }
+    fn button(&mut self, down: bool, (x, y): (f32, f32)) {
+        let s = &self.a.screens[0];
+        let (h, x, y) = (s.input, s.m.x + (x * s.scale) as i32, s.m.y + (y * s.scale) as i32);
+        self.a.input(if down { Ev::Press(h, Button::Left, x, y) } else { Ev::Release(h, Button::Left, x, y) });
+    }
+    fn click(&mut self, at: (f32, f32)) {
+        self.move_to(at);
+        self.button(true, at);
+        self.button(false, at);
+        self.wait(450);
+    }
+    fn press(&mut self, slot: Slot, is: impl Fn(&Act) -> bool) {
+        let at = self.find(slot, is);
+        self.click(at);
+    }
+    fn close(&mut self) {
+        self.a.shut(false);
+        self.move_to((300.0, 300.0));
+        self.wait(350);
+    }
+    fn fits(&self, slot: Slot) {
+        let (r, c) = (self.rect(slot), self.a.screens[0].ctx);
+        assert!(r.x >= 0.0 && r.y >= 0.0 && r.right() <= c.w + 0.5 && r.bottom() <= c.h + 0.5, "{}: {slot:?} {r:?} on {}x{}", self.step, c.w, c.h);
+    }
+}
+
+const APPS: Slot = Slot::Bar(Island::Apps);
+const STATUS: Slot = Slot::Bar(Island::Status);
+fn start(a: &Act) -> bool {
+    matches!(a, Act::Toggle(What::Start))
+}
+fn cog(a: &Act) -> bool {
+    matches!(a, Act::Toggle(What::Settings(_)))
+}
+
+#[test]
+#[ignore]
+fn walks_through_everything() {
+    let mut w = Walk::new();
+    assert_eq!(w.a.screens[0].side, Side::Here, "the bar is not there");
+    for s in [APPS, STATUS, Slot::Bar(Island::Pill)] {
+        w.fits(s);
+    }
+
+    w.at("Start opens out of the apps");
+    let was = w.rect(APPS);
+    w.press(APPS, start);
+    assert_eq!((w.a.panel(), w.a.screens[0].grown), (Some(&What::Start), Some(Island::Apps)));
+    assert_eq!(w.what(APPS), Some(What::Start));
+    let now = w.rect(APPS);
+    assert!(now.x <= was.cx() && now.right() >= was.cx(), "Start {now:?} is not where the apps were: {was:?}");
+    w.fits(APPS);
+    w.at("Escape closes it");
+    w.a.input(Ev::Key(VK_ESCAPE.0));
+    w.wait(450);
+    assert!(w.a.panel().is_none());
+    assert_eq!(w.what(APPS), Some(What::Island(Island::Apps)));
+
+    w.at("the clock opens Home where it is");
+    w.press(STATUS, |a| matches!(a, Act::Toggle(What::Home)));
+    assert_eq!((w.what(STATUS), w.a.screens[0].grown), (Some(What::Home), Some(Island::Status)));
+    w.fits(STATUS);
+    w.close();
+
+    w.at("the settings stay while other things open");
+    w.press(STATUS, cog);
+    assert!(matches!(w.what(Slot::Sheet), Some(What::Settings(_))));
+    w.a.input(Ev::Key(VK_ESCAPE.0));
+    w.wait(300);
+    assert!(matches!(w.a.panel(), Some(What::Settings(_))), "Escape closed the settings");
+    w.press(APPS, start);
+    assert_eq!(w.a.panel(), Some(&What::Start));
+    assert!(w.a.shown.parked.is_some() && matches!(w.what(Slot::Sheet), Some(What::Settings(_))), "the settings are gone");
+    // A press on the settings brings them back.
+    let r = w.rect(Slot::Sheet);
+    w.click((r.x + 60.0, r.y + 24.0));
+    assert!(matches!(w.a.panel(), Some(What::Settings(_))) && w.a.shown.parked.is_none());
+    assert_eq!(w.what(APPS), Some(What::Island(Island::Apps)));
+    w.a.start_over();
+    w.wait(900);
+    assert!(matches!(w.what(Slot::Sheet), Some(What::Settings(_))), "the settings did not come back with the screen");
+    w.press(Slot::Sheet, |a| matches!(a, Act::Close));
+    assert!(w.a.panel().is_none() && w.what(Slot::Sheet).is_none(), "the button did not close the settings");
+
+    w.at("floating panels");
+    w.a.set(|c| c.bar.floating_panels = true);
+    w.wait(200);
+    let button = w.find(APPS, start);
+    w.click(button);
+    assert_eq!((w.what(Slot::Pop), w.what(APPS)), (Some(What::Start), Some(What::Island(Island::Apps))));
+    let r = w.rect(Slot::Pop);
+    assert!(r.x <= button.0 && r.right() >= button.0, "{r:?} does not lie above {button:?}");
+    w.fits(Slot::Pop);
+    w.close();
+    w.a.set(|c| c.bar.floating_panels = false);
+
+    w.at("a call and downloads");
+    w.a.st.call = Some(Call { exe: "discord.exe".into(), since: Instant::now(), quiet: false, voice: Some(Default::default()), deaf: false, muted: false });
+    w.a.st.downloads = vec![Download { name: "a.zip".into(), have: 5_000_000, total: Some(9_000_000), speed: 1e6, done: false, place: String::new() }];
+    w.a.dirty |= topic::ALL;
+    w.wait(500);
+    w.press(Slot::Bar(Island::Call), |a| matches!(a, Act::Toggle(What::Widget(Island::Call))));
+    assert_eq!(w.a.screens[0].grown, Some(Island::Call));
+    w.press(Slot::Bar(Island::Call), |a| matches!(a, Act::CallMic));
+    w.a.st.call = None;
+    w.a.st.downloads.clear();
+    w.a.dirty |= topic::ALL;
+    w.wait(300);
+    w.close();
+
+    let all = {
+        let mut v: Vec<What> = [Quick::Main, Quick::Sound, Quick::Power, Quick::Wifi, Quick::Bluetooth, Quick::Tray].map(What::Quick).to_vec();
+        v.extend([What::Home, What::Start, What::Clips, What::Calc, What::Notes, What::Spaces, What::Weather]);
+        v.extend([Island::Memory, Island::Cpu, Island::Disk, Island::Ai].map(What::Widget));
+        v.extend(Page::ALL.map(What::Settings));
+        v
+    };
+    for (i, d) in Design::ALL.iter().enumerate() {
+        w.a.set(|c| c.look.everywhere(*d));
+        for (k, what) in all.iter().enumerate() {
+            // Every style on some, and one style on all.
+            if i == 0 || k % Design::ALL.len() == i {
+                w.at(&format!("{what:?} as {d:?}"));
+                w.a.open(what.clone(), None, None);
+                w.wait(180);
+                assert_eq!(w.a.panel(), Some(what), "{}", w.step);
+                let slot = w.a.front().unwrap_or_else(|| panic!("{} is nowhere", w.step)).1;
+                w.fits(slot);
+            }
+        }
+        w.close();
+    }
+
+    w.at("colours");
+    w.a.open(What::Settings(Page::Look), None, None);
+    w.wait(400);
+    for part in [None, Some(Part::Home), Some(Part::Bar)] {
+        w.a.act(Act::Part(part), w.a.keyboard());
+        for ink in [Ink::Back, Ink::Fade, Ink::Accent, Ink::Text] {
+            w.a.act(Act::Ink(ink), w.a.keyboard());
+            for h in 0..6 {
+                w.a.tint_to((h as f32 * 60.0, 0.8, 0.5));
+                w.wait(25);
+            }
+            assert!(w.a.st.ink_color(ink).1, "{ink:?} was not taken");
+        }
+    }
+    w.wait(200);
+    w.a.set(|c| {
+        c.look.like_the_rest(None);
+        c.look.colors = Colors::default();
+        c.look.accent.clear();
+    });
+    w.close();
+
+    w.at("magnified icons");
+    for big in [false, true] {
+        w.a.set(|c| (c.bar.magnify_by, c.bar.magnify_bar) = (1.0, big));
+        w.wait(200);
+        let (r, rest) = (w.rect(APPS), w.rect(APPS).h);
+        for i in 0..30 {
+            w.move_to((r.x + 6.0 + (r.w - 12.0) * i as f32 / 29.0, r.cy()));
+            w.wait(16);
+        }
+        assert_eq!(w.rect(APPS).h > rest, big, "the bar did not do what it was told");
+        w.move_to((300.0, 300.0));
+        w.wait(300);
+        assert_eq!(w.rect(APPS).h, rest);
+    }
+
+    w.at("names while pointing");
+    for on in [true, false] {
+        w.a.set(|c| (c.bar.labels, c.bar.previews) = (on, false));
+        let Some(id) = w.a.st.tasks.first().map(|t| t.id.clone()) else { break };
+        let at = w.find(APPS, |a| matches!(a, Act::App(x) if *x == id));
+        w.move_to((300.0, 300.0));
+        w.wait(100);
+        w.move_to(at);
+        w.wait(800);
+        assert_eq!(w.a.shown.tip.is_some(), on, "names {on}");
+    }
+    w.close();
+}

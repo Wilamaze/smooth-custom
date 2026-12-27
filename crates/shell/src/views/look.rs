@@ -45,7 +45,7 @@ fn sample(st: &State, p: Option<Part>) -> Vec<What> {
 /// Draw it in that design, as large as it fits into `a`.
 fn preview(ui: &mut Ui, a: Rect, p: Option<Part>, d: Design) {
     let (st, ctx) = (ui.st, ui.ctx);
-    let old = st.trying.replace(Some(d));
+    let old = st.trying.replace(Some((d, p)));
     let all = sample(st, p);
     let sizes: Vec<_> = all.iter().map(|w| super::size(st, ui.p.shared(), ctx, w)).collect();
     let (w, h) = (sizes.iter().map(|s| s.0).fold(1.0, f32::max), sizes.iter().map(|s| s.1 + 16.0).sum::<f32>() - 16.0);
@@ -54,7 +54,7 @@ fn preview(ui: &mut Ui, a: Rect, p: Option<Part>, d: Design) {
     for (what, s) in all.iter().zip(sizes) {
         ui.p.scaled(a.cx() - s.0 * k / 2.0, y, k, s, |p| {
             let r = rect(0.0, 0.0, s.0, s.1);
-            render::glass(p, st, r, super::radius(what, s.1), &st.palette(d));
+            render::glass(p, st, r, super::radius(st, what, s.1), &st.paint(what));
             render::view(p, st, ctx, what, r);
         });
         y += (s.1 + 16.0) * k;
@@ -67,13 +67,13 @@ fn glance(p: &mut Painter, st: &State, ctx: Ctx, r: Rect, d: Design) {
     const K: f32 = 0.5;
     p.scaled(r.x, r.y, K, (r.w / K, r.h / K), |p| {
         let a = p.area();
-        let mut ui = Ui::with(p, st, ctx, d);
+        let mut ui = Ui::with(p, st, ctx, d, st.cfg.look.colors_of(st.part));
         ui.p.fill_gradient(a, 20.0, &[(0.0, ui.c.tint.0), (1.0, ui.c.tint.1)], false);
         ui.p.stroke(a, 20.0, 2.0, ui.c.rim);
         let mut q = a.inset(10.0, 10.0);
         let line = q.cut_bottom(28.0);
         q.cut_bottom(9.0);
-        let (c, round) = (ui.c, ui.d.round() * 0.8);
+        let (c, round) = (ui.c, ui.round() * 0.8);
         for (i, r) in q.columns(2, 8.0).into_iter().enumerate() {
             if i == 0 {
                 ui.p.fill(r, round, c.accent);
@@ -110,7 +110,7 @@ pub fn page(ui: &mut Ui, mut a: Rect) {
             ui.center(name, rect(r.x + 2.0, r.y + 28.0, r.w - 4.0, 16.0), 11.0, if on { 600 } else { 400 }, if on { c.text } else { c.dim });
             ui.spot(r, name, 12.0, Act::Part(p)).role = Role::Radio(on);
             // It has one of its own.
-            if p.is_some_and(|p| look.parts.contains_key(p.key())) {
+            if p.is_some_and(|p| look.own(p)) {
                 ui.p.circle(r.right() - 9.0, r.y + 9.0, 2.5, c.accent);
             }
         }
@@ -146,10 +146,11 @@ pub fn page(ui: &mut Ui, mut a: Rect) {
     }
 
     let mut r = a.cut_top(34.0);
-    let own = at.filter(|p| look.parts.contains_key(p.key()));
+    let own = at.filter(|p| look.own(*p));
+    let count = Part::ALL.iter().filter(|p| look.own(**p)).count();
     let button = match (own, at) {
-        (Some(p), _) => Some(("Same as the others", Act::Set(Rc::new(move |c: &mut smooth_core::config::Config| c.look.give(p, c.look.design))) as Act)),
-        (None, None) if !look.parts.is_empty() => Some(("Same for everything", give(now))),
+        (Some(p), _) => Some(("Same as the others", Act::Set(Rc::new(move |c: &mut smooth_core::config::Config| c.look.like_the_rest(Some(p)))) as Act)),
+        (None, None) if count > 0 => Some(("Same for everything", Act::Set(Rc::new(|c| c.look.like_the_rest(None))))),
         _ => None,
     };
     if let Some((label, act)) = button {
@@ -157,7 +158,7 @@ pub fn page(ui: &mut Ui, mut a: Rect) {
         ui.button(r.cut_right(w).center(w, 32.0), None, label, Kind::Normal, act);
         r.cut_right(10.0);
     }
-    let own = look.parts.len();
+    let own = count;
     let words = match at {
         None if own > 0 => format!("{}. {own} of the panels {} a look of {} own", now.about(), if own == 1 { "has" } else { "have" }, if own == 1 { "its" } else { "their" }),
         _ => now.about().to_string(),

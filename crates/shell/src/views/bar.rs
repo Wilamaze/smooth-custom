@@ -74,7 +74,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
         Island::Apps => apps_height(st, ctx.monitor),
         _ => H,
     };
-    let mut f = Flow { ui: None, sh, c: st.palette(st.cfg.look.of(smooth_core::config::Part::Bar)), x: 0.0, h };
+    let mut f = Flow { ui: None, sh, c: st.paint(&What::Island(i)), x: 0.0, h };
     island(&mut f, st, ctx, i);
     (f.x.ceil(), h)
 }
@@ -621,11 +621,11 @@ fn call(f: &mut Flow, st: &State) {
         let s = ui.spot(r, "Open Discord", 16.0, Act::CallOpen);
         s.alt = Act::Open(What::Menu(Menu::Bar));
     }
-    let deaf = call.deaf;
+    let deaf = st.call_deaf();
     let muted = st.call_muted();
     for (glyph, off, name, act) in [
         (g::MIC, muted, if muted { "Unmute your microphone" } else { "Mute your microphone" }, Act::CallMic),
-        (g::HEADPHONES, deaf, if deaf { "Hear Discord again" } else { "Mute only Discord" }, Act::CallSound),
+        (g::HEADPHONES, deaf, if deaf { "Undeafen" } else { "Deafen" }, Act::CallSound),
     ] {
         f.add(32.0, move |ui, r| {
             let b = r.center(30.0, 30.0);
@@ -668,7 +668,7 @@ pub fn greeting(st: &State) -> String {
 }
 /// The colour of the album cover, if that is wanted and there is one.
 pub fn music_color(st: &State) -> Color {
-    st.cover.as_ref().and_then(|c| c.2).filter(|_| st.cfg.look.album_colour).unwrap_or(st.pal.accent)
+    st.cover.as_ref().and_then(|c| c.2).filter(|_| st.cfg.look.album_colour).unwrap_or(st.accent_now)
 }
 
 /// Where the picture of a screenshot sits in the pill.

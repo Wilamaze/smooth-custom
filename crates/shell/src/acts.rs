@@ -1,7 +1,7 @@
 //! Doing what was asked for.
 use crate::app::{App, Tick};
 use crate::jobs;
-use crate::overlay::{grows_from, panel_owner, Slot};
+use crate::overlay::{grows_from, Slot};
 use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::topic;
@@ -37,11 +37,21 @@ impl App {
         if at.slot == Slot::Menu {
             self.close_menu();
         }
+        // From one page of a panel to the next it stays where it is.
+        self.pressed = match at.slot {
+            Slot::Bar(i) => Some(i),
+            Slot::Pop => self.shown.panel.as_ref().and_then(|p| p.owner),
+            _ => None,
+        };
+        self.carry_out(a, at);
+        self.pressed = None;
+    }
+    fn carry_out(&mut self, a: Act, at: At) {
         match a {
             Act::None | Act::Slide(_) => {}
             Act::Open(What::Menu(m)) => {
                 // A menu of the bar has nothing to do with the panel that is open next to it.
-                if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i))) {
+                if matches!(at.slot, Slot::Bar(i) if self.shown.panel.as_ref().is_some_and(|p| grows_from(&self.st, p) != Some(i))) {
                     self.close(false);
                 }
                 self.open_menu(What::Menu(m), at.monitor, at.x, at.y)
@@ -49,17 +59,25 @@ impl App {
             // It must not take the keyboard from whatever the screenshot is for.
             Act::Open(What::Shot) => self.open_soft(What::Shot, at.monitor, at.from),
             Act::Open(w) => {
-                let from = matches!(w, What::Windows(_)).then_some(at.from);
+                let from = match at.slot {
+                    _ if matches!(w, What::Windows(_)) => Some(at.from),
+                    Slot::Pop => self.shown.panel.as_ref().filter(|p| p.owner.is_some() && p.monitor == at.monitor).map(|p| p.from),
+                    _ => None,
+                };
                 self.open(w, Some(at.monitor), from)
             }
             Act::Toggle(w) => {
                 if self.is_open(&w, at.monitor) && !self.soft {
                     self.close(true)
+                } else if matches!(w, What::Settings(_)) && self.shown.parked.is_some() {
+                    // They are there already, behind what was opened since.
+                    self.close(false)
                 } else {
-                    let from = (self.st.cfg.bar.floating_panels && panel_owner(&w).is_some() || matches!(w, What::Widget(smooth_core::config::Island::Apps))).then_some(at.from);
+                    let from = matches!(at.slot, Slot::Bar(_)).then_some(at.from);
                     self.open(w, Some(at.monitor), from)
                 }
             }
+            Act::Close if matches!(self.panel(), Some(What::Settings(_))) => self.shut(true),
             Act::Close => self.close(true),
 
             Act::App(id) => self.app(&id, at.monitor),
@@ -421,6 +439,7 @@ impl App {
             }
             Act::Part(p) => {
                 self.st.part = p;
+                self.show_ink();
                 self.dirty |= topic::VIEW;
             }
             Act::Picture => jobs::choose_picture(&self.link),
@@ -526,7 +545,19 @@ impl App {
                     crate::update::fetch(&self.link, r, self.run.trial);
                 }
             }
+            Act::Wheel => {}
+            Act::Ink(i) => {
+                self.set_field(None);
+                self.st.ink = i;
+                self.show_ink();
+            }
+            Act::InkClear => self.dye(None),
+            Act::InkPick => {
+                self.st.pick_for = Some(self.st.ink);
+                crate::pick::colour(&self.link);
+            }
             Act::ColorPicker => {
+                self.st.pick_for = None;
                 self.close(false);
                 crate::pick::colour(&self.link);
             }
@@ -794,7 +825,7 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Name | Field::Font | Field::Github | Field::CallKeys => self.set_field(None),
+            Field::Name | Field::Font | Field::Github | Field::CallKeys | Field::Hex => self.set_field(None),
             Field::Folder => self.set_field(Some(Field::Search)),
         }
     }
@@ -805,6 +836,15 @@ impl App {
         match f {
             Field::Name => self.set(|c| c.general.name = t),
             Field::Font => self.set(|c| c.look.font = t),
+            Field::Hex => {
+                let was = self.st.ink_color(self.st.ink).0.hex();
+                match smooth_core::color::Color::parse(&t) {
+                    Some(c) if c.hex() != was => self.dye(Some(c)),
+                    _ => {
+                        self.st.drafts.insert(f, TextBox::new(&was));
+                    }
+                }
+            }
             Field::CallKeys => {
                 if t.is_empty() || smooth_platform::keys::combination(&t).is_some() {
                     self.set(|c| c.bar.call_keys = t);
@@ -835,12 +875,70 @@ impl App {
     }
 
     /// The colour under the pointer, and the click that takes it.
+    /// Give what is being looked at that colour, or the one of its style again.
+    pub fn dye(&mut self, c: Option<smooth_core::color::Color>) {
+        let (at, ink) = (self.st.part, self.st.ink);
+        let top = self.st.ink_color(Ink::Back).0.hex();
+        let hex = c.map_or(String::new(), |c| c.hex());
+        self.set(move |c| {
+            if ink == Ink::Accent && at.is_none() {
+                return c.look.accent = hex;
+            }
+            let m = c.look.colors_mut(at);
+            match ink {
+                Ink::Back => m.back = hex,
+                Ink::Fade => {
+                    // One alone would have nothing to go on from.
+                    if m.back.is_empty() && !hex.is_empty() {
+                        m.back = top;
+                    }
+                    m.fade = hex;
+                }
+                Ink::Accent => m.accent = hex,
+                Ink::Text => m.text = hex,
+            }
+        });
+        self.dirty |= topic::VIEW;
+    }
+    /// The wheel and the numbers show the colour there is. The hue is kept where a colour has none, like black.
+    pub fn show_ink(&mut self) {
+        use smooth_core::color::Color;
+        let now = self.st.ink_color(self.st.ink).0;
+        let (h, s, v) = self.st.hsv;
+        if Color::from_hsv(h, s, v).hex() != now.hex() {
+            let (h2, s2, v2) = now.hsv();
+            self.st.hsv = if v2 <= 0.0 { (h, s, 0.0) } else if s2 <= 0.0 { (h, 0.0, v2) } else { (h2, s2, v2) };
+        }
+        if self.st.field != Some(Field::Hex) {
+            self.st.drafts.insert(Field::Hex, TextBox::new(&now.hex()));
+        }
+        self.dirty |= topic::VIEW | topic::EDIT;
+    }
+    /// The pointer is on the wheel, which lies in `r`.
+    pub fn on_the_wheel(&mut self, r: Rect, x: f32, y: f32) {
+        let (dx, dy) = (x - r.cx(), y - r.cy());
+        let s = (dx.hypot(dy) / (r.w / 2.0 - 4.0)).min(1.0);
+        // On a black one nothing would happen.
+        let least = if matches!(self.st.ink, Ink::Back | Ink::Fade) { 0.12 } else { 0.5 };
+        self.tint_to((dy.atan2(dx).to_degrees().rem_euclid(360.0), s, self.st.hsv.2.max(least)));
+    }
+    pub fn tint_to(&mut self, (h, s, v): (f32, f32, f32)) {
+        self.st.hsv = (h, s, v);
+        self.dye(Some(smooth_core::color::Color::from_hsv(h, s, v)));
+    }
     pub fn picked(&mut self, p: Option<(smooth_core::color::Color, i32, i32, bool)>) {
         self.shown.picker = None;
         self.dirty |= topic::VIEW;
-        let Some((c, x, y, taken)) = p else { return };
+        let Some((c, x, y, taken)) = p else {
+            self.st.pick_for = None;
+            return;
+        };
         let hex = c.hex();
-        if taken {
+        if let (true, Some(i)) = (taken, self.st.pick_for) {
+            self.st.pick_for = None;
+            self.st.ink = i;
+            self.dye(Some(c));
+        } else if taken {
             self.copy(&hex);
             self.keep(StashKind::Text(hex.clone()));
             self.say(tr("Copied"), &hex);

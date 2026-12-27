@@ -68,7 +68,7 @@ fn calc(ui: &mut Ui, mut a: Rect) {
     a.cut_top(6.0);
     let mut r = a.cut_top(62.0);
     a.cut_top(10.0);
-    ui.plate(r, ui.d.round(), c.well);
+    ui.plate(r, ui.round(), c.well);
     let is = result(st);
     ui.right(is.as_deref().unwrap_or(""), rect(r.x + 14.0, r.y + 38.0, r.w - 28.0, 18.0), 13.0, 400, c.accent);
     let s = ui.spot(r, "Calculator", 14.0, Act::Field(Field::Calc));
@@ -81,7 +81,7 @@ fn calc(ui: &mut Ui, mut a: Rect) {
     for row in [["C", "(", ")", "÷"], ["7", "8", "9", "×"], ["4", "5", "6", "−"], ["1", "2", "3", "+"], ["0", ".", "%", "="]] {
         for (r, k) in a.cut_top(KEY).columns(4, 7.0).into_iter().zip(row) {
             let op = "÷×−+".contains(k);
-            let q = if ui.d == Design::Dials { KEY / 2.0 } else { ui.d.round().min(16.0) };
+            let q = if ui.d == Design::Dials { KEY / 2.0 } else { ui.round().min(16.0) };
             let (bg, ink) = match k {
                 "=" => (c.accent, c.on_accent),
                 _ if op => (c.track, c.accent),
@@ -242,7 +242,7 @@ fn spaces(ui: &mut Ui, mut a: Rect) {
     let row = |ui: &mut Ui, r: Rect, name: &str, sub: &str, apps: &[&str], keys: &str, at: usize| {
         let r = r.inset(0.0, 3.0);
         ui.card(r);
-        ui.spot(r, &format!("{name}. {sub}"), ui.d.round(), Act::SpaceOpen(at));
+        ui.spot(r, &format!("{name}. {sub}"), ui.round(), Act::SpaceOpen(at));
         let mut q = r.inset(12.0, 0.0);
         if at != usize::MAX {
             ui.icon_button(q.cut_right(28.0).center(28.0, 28.0), g::DELETE, tr("Delete"), Act::SpaceDelete(at));
@@ -342,7 +342,7 @@ pub fn body(ui: &mut Ui, w: &What) {
         let r = a.cut_top(ROW).inset(0.0, 3.0);
         ui.card(r);
         let name = if n.title.trim().is_empty() { "Without a title" } else { &n.title };
-        ui.spot(r, name, ui.d.round(), Act::NoteShow(Some(n.id.clone())));
+        ui.spot(r, name, ui.round(), Act::NoteShow(Some(n.id.clone())));
         let mut q = r.inset(14.0, 0.0);
         let side = q.cut_right(74.0);
         ui.right(&when(st, n.changed), rect(side.x, r.y + 6.0, side.w, 18.0), 11.5, 400, c.faint);

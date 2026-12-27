@@ -38,6 +38,9 @@ pub struct Sound {
     pub mic: String,
     pub mic_muted: bool,
     pub mics: Vec<Device>,
+    /// What Discord listens to and plays through right now, which need not be what Windows would give it.
+    pub call_in: Vec<String>,
+    pub call_out: Vec<String>,
 }
 #[derive(Clone, Debug)]
 pub enum Cmd {
@@ -49,8 +52,8 @@ pub enum Cmd {
     Device(String),
     Session(String, f32),
     SessionMute(String, bool),
-    /// Mute the microphone, for every program.
-    MuteMic(bool),
+    /// Mute the microphone that a program uses, or the usual one, for every program.
+    MuteMic(bool, String),
     /// Keep the per-app list fresh; only while someone is looking at it.
     Watch(bool),
 }
@@ -183,6 +186,14 @@ fn everywhere(e: &IMMDeviceEnumerator, usual: &IMMDevice, id: &str) -> Vec<Contr
     }
     out
 }
+/// The devices that a program is recording from, or playing through, at this moment.
+fn in_use(e: &IMMDeviceEnumerator, flow: EDataFlow, whose: &dyn Fn(&str) -> bool) -> Vec<IMMDevice> {
+    unsafe {
+        let Ok(all) = e.EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE) else { return vec![] };
+        let busy = |d: &IMMDevice| controls(d).unwrap_or_default().iter().any(|(c, _, exe)| whose(exe) && c.GetState().is_ok_and(|s| s == AudioSessionStateActive));
+        (0..all.GetCount().unwrap_or(0)).filter_map(|i| all.Item(i).ok()).filter(busy).collect()
+    }
+}
 fn sessions(d: &IMMDevice) -> Vec<Session> {
     listed(controls(d).unwrap_or_default())
 }
@@ -257,6 +268,8 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
         let _ = e.RegisterEndpointNotificationCallback(&on_device);
         let mut open: Option<(IMMDevice, IAudioEndpointVolume, String)> = None;
         let mut mic: Option<(IAudioEndpointVolume, String)> = None;
+        // The microphones we have muted.
+        let mut silenced: Vec<IAudioEndpointVolume> = vec![];
         let mut last = Sound::default();
         let mut watch = false;
         let mut next = Cmd::Refresh;
@@ -287,8 +300,22 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                     mic = Some((v, mic_id));
                 }
             }
-            if let (Some((v, _)), Cmd::MuteMic(on)) = (&mic, &next) {
-                let _ = v.SetMute(*on, std::ptr::null());
+            if let Cmd::MuteMic(on, exe) = &next {
+                if *on {
+                    silenced = in_use(&e, eCapture, &|p| p.eq_ignore_ascii_case(exe)).into_iter().filter_map(|d| d.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None).ok()).collect();
+                    if silenced.is_empty() {
+                        silenced.extend(mic.as_ref().map(|m| m.0.clone()));
+                    }
+                } else if silenced.is_empty() {
+                    // Somebody else has muted it.
+                    silenced.extend(mic.as_ref().map(|m| m.0.clone()));
+                }
+                for v in &silenced {
+                    let _ = v.SetMute(*on, std::ptr::null());
+                }
+                if !on {
+                    silenced.clear();
+                }
             }
             if let Some((d, v, _)) = &open {
                 match &next {
@@ -337,8 +364,13 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                 now.mic = id.clone();
                 now.mic_muted = v.GetMute().is_ok_and(|m| m.as_bool());
             }
+            if !silenced.is_empty() {
+                now.mic_muted = silenced.iter().all(|v| v.GetMute().is_ok_and(|m| m.as_bool()));
+            }
             if watch {
                 now.mics = devices(&e, eCapture).unwrap_or_default();
+                let of = |flow| in_use(&e, flow, &smooth_core::tasks::discord).iter().filter_map(|d| d.GetId().ok()).map(take).collect();
+                (now.call_in, now.call_out) = (of(eCapture), of(eRender));
             }
             if let Some((d, v, _)) = &open {
                 now.volume = v.GetMasterVolumeLevelScalar().unwrap_or(0.0);

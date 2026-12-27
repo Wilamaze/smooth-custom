@@ -3,6 +3,28 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 2.2.0
+
+### New
+
+- Your own colours for every style, in Settings → Appearance. Take one of twelve themes, or choose with a colour wheel, a code like #1E90FF, or a colour picked from the screen: the background, a second colour it fades into, the text and the accent. Sliders change the cards, their edges and the corners. Save what you like as a theme of your own, for all panels or only one. The text stays readable on any colour.
+- Drag the time of a song or video in the home panel. It also works for players that did not show the bar before.
+- Settings → Bar can switch off the small pictures of windows while you point at apps.
+
+### Better
+
+- The settings stay open until you close them with the X. Pressing the bar or opening something else leaves them where they are.
+- Panels open out of what you pressed: Start out of the apps, and towards the side they are on. With floating panels they open above the button.
+- Magnifying is calmer. The icons follow the pointer more softly, and only those next to it grow.
+- The Dials style is no longer blue. Styles only decide the shapes now, and the colours are up to you.
+
+### Fixed
+
+- Mute and Deafen in a Discord call press Discord's own buttons, so Discord shows it too, whatever microphone it uses. The names are those that Discord has.
+- The Discord panel shows the microphone and speakers Discord really uses. When it has its own chosen, it says how to let Windows decide, so that switching here works.
+- "Show names while pointing" really switches the names off.
+- The time of a song no longer jumps back while you drag it.
+
 ## 2.1.1
 
 - Settings → Bar has a switch to grow the bar with the icons, so they stay on it while you point at them. It is off unless you turn it on.

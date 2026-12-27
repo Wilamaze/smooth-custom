@@ -33,6 +33,7 @@ pub enum Msg {
     Schemes((Option<os::power::Mode>, Vec<os::power::Plan>)),
     InUse(os::privacy::InUse),
     Downloads(Vec<smooth_core::downloads::Download>),
+    Voice(Option<os::discord::Voice>),
     Notes(os::notify::Event),
     Tray(os::tray::Event),
     Windows(os::wins::Change),

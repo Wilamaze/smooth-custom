@@ -1,9 +1,9 @@
 //! What is playing, from whichever app plays it.
 use crate::image::{self, Pixels};
 use crate::Post;
-use std::sync::mpsc::{channel, Sender};
+use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Foundation::TypedEventHandler;
 use windows::Media::Control::*;
@@ -25,7 +25,10 @@ pub struct Track {
     pub at: Instant,
     pub can_next: bool,
     pub can_prev: bool,
+    /// The player says that its position can be set. Some can do it without saying so.
     pub can_seek: bool,
+    /// Where its time begins, for those that do not begin at zero.
+    pub start: f64,
     /// How many apps offer something to play.
     pub sources: usize,
 }
@@ -202,7 +205,8 @@ fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), sources: usiz
     let c = i.Controls()?;
     let t = s.GetTimelineProperties()?;
     let playing = i.PlaybackStatus()? == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
-    let end = t.EndTime()?.Duration as f64 / TICKS - t.StartTime()?.Duration as f64 / TICKS;
+    let start = t.StartTime()?.Duration as f64 / TICKS;
+    let end = t.EndTime()?.Duration as f64 / TICKS - start;
     // The position is as old as its timestamp says.
     let stamp = t.LastUpdatedTime()?.UniversalTime as f64 / TICKS - 11_644_473_600.0;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
@@ -213,12 +217,13 @@ fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), sources: usiz
         artist: song.1.clone(),
         cover: song.2.clone(),
         playing,
-        position: (t.Position()?.Duration as f64 / TICKS + age).max(0.0),
+        position: (t.Position()?.Duration as f64 / TICKS - start + age).max(0.0),
         duration: end.max(0.0),
         at: Instant::now(),
         can_next: c.IsNextEnabled()?,
         can_prev: c.IsPreviousEnabled()?,
         can_seek: c.IsPlaybackPositionEnabled()? && end > 0.0,
+        start,
         sources,
     })
 }
@@ -247,7 +252,11 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
         let mut players = Vec::new();
         let mut sequence = 0;
         let mut all: Vec<Session> = vec![];
+        let mut check: Option<Instant> = None;
         loop {
+            if check.is_some_and(|t| Instant::now() >= t) {
+                (check, last) = (None, None);
+            }
             if cmd == Cmd::Sessions {
                 all = m.GetSessions().map(|v| v.into_iter().collect()).unwrap_or_default();
                 // A stale preview click must never control a replacement session.
@@ -290,7 +299,12 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                     Cmd::Toggle => s.TryTogglePlayPauseAsync().map(|_| ()),
                     Cmd::Next => s.TrySkipNextAsync().map(|_| ()),
                     Cmd::Prev => s.TrySkipPreviousAsync().map(|_| ()),
-                    Cmd::Seek(t) => s.TryChangePlaybackPositionAsync((t * TICKS) as i64).map(|_| ()),
+                    Cmd::Seek(t) => {
+                        // Whatever comes of it is told a moment later: not every player says that it has moved.
+                        check = Some(Instant::now() + Duration::from_millis(900));
+                        let start = last.as_ref().map_or(0.0, |l| l.start);
+                        s.TryChangePlaybackPositionAsync(((t + start) * TICKS) as i64).map(|_| ())
+                    }
                     _ => Ok(()),
                 };
                 if cmd == Cmd::Song {
@@ -313,8 +327,13 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                 last = now.clone();
                 post(now);
             }
-            cmd = match rx.recv() {
+            let next = match check {
+                Some(t) => rx.recv_timeout(t.saturating_duration_since(Instant::now())),
+                None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            };
+            cmd = match next {
                 Ok(c) => c,
+                Err(RecvTimeoutError::Timeout) => Cmd::Changed,
                 Err(_) => break,
             };
             // Players announce every change several times over.

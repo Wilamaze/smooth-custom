@@ -62,8 +62,10 @@ pub fn draw(ui: &mut Ui) {
     let off = st.map.known.get(&v.zoom).map_or((0.0, 0.0), |k| v.from(&k.view));
     let s = ui.spot(a.center(v.w, v.h), "Map. Hold it to move it", ROUND, Act::MapGrab);
     s.glow = None;
+    let (ctx, look) = (ui.ctx, (ui.c, ui.d, ui.k));
     ui.p.inner(a.center(v.w, v.h), |p| {
-        let ui = Ui::new(p, st, ui.ctx);
+        let mut ui = Ui::new(p, st, ctx);
+        (ui.c, ui.d, ui.k) = look;
         world(&ui, town, layer, now.as_deref(), off);
     });
     if st.map.failed {

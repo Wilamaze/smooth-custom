@@ -340,8 +340,14 @@ fn rows(l: &mut List, p: Page) {
                 super::look::page(l.ui, r);
             }
             l.section("Colours");
+            let high = super::colors::height(st, l.a.w);
+            if let Some(r) = l.block("Colours theme colour wheel picker background accent text cards edges corners", high) {
+                super::colors::page(l.ui, r);
+            }
             l.pick(tr("Theme"), "", picks!(cfg.look.theme, look.theme; tr("Dark") => Theme::Dark, tr("Light") => Theme::Light, tr("Like Windows") => Theme::Auto));
-            accent(l);
+            if st.part.is_none() {
+                accent(l);
+            }
             if let Some(q) = l.row("Picture behind panels", "One of your own, softened", 250.0) {
                 if cfg.look.picture.is_empty() {
                     let w = l.ui.p.measure(tr("Choose"), 13.0, 600) + 32.0;
@@ -409,7 +415,7 @@ fn rows(l: &mut List, p: Page) {
                 c.bar.settle();
             });
             if cfg.bar.calls {
-                l.field("Mute with Discord's own keys", "The same as under Keybinds in Discord. Empty mutes the microphone for every program", Field::CallKeys, "Ctrl+Shift+M");
+                l.field("Mute with Discord's own keys", "Only needed when the buttons cannot reach Discord. The same as under Keybinds there", Field::CallKeys, "Ctrl+Shift+M");
             }
             l.toggle("Downloads", "A ring for your Downloads folder and Steam", cfg.bar.downloads, |c| {
                 c.bar.downloads ^= true;
@@ -444,6 +450,7 @@ fn rows(l: &mut List, p: Page) {
                 l.toggle("Grow the bar with the icons", "The bar gets higher under the pointer, with a highlight behind the icon", cfg.bar.magnify_bar, |c| c.bar.magnify_bar ^= true);
             }
             l.toggle(tr("Show names while pointing"), "", cfg.bar.labels, |c| c.bar.labels ^= true);
+            l.toggle("Show windows while pointing", "Small pictures of what an app has open", cfg.bar.previews, |c| c.bar.previews ^= true);
             for id in &cfg.bar.hidden_apps {
                 let k = id.clone();
                 l.button(&st.app_name(id), tr("Hidden from the bar"), tr("Show again"), Act::Set(Rc::new(move |c| c.bar.hidden_apps.retain(|x| *x != k))));
@@ -654,9 +661,10 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("What stays here"));
             l.note(tr("There is no account and no tracking. Notes, clipboard and screen time live in one folder on this PC and are never sent anywhere."));
             l.note(tr("Login codes are forgotten when Smooth closes, unless you pin one. Notifications are only read while the home panel, the pill or login codes need them."));
+            l.note("During a Discord call the buttons on the bar press Discord\u{2019}s own Mute and Deafen, the way a screen reader does. Smooth reads whether those are on and whether the call goes on, and nothing else there.");
             l.toggle(tr("Remember what I copy"), tr("Passwords from password managers are always skipped"), cfg.feeds.clipboard, |c| c.feeds.clipboard ^= true);
             l.section(tr("What goes online"));
-            l.note("Weather, once you choose a town: the name you type and the place\u{2019}s coordinates go to Open-Meteo, and when you open the map also those of points around it. The map itself is part of Smooth. Calendars, once you add a link: it is read from that address every half hour, and nothing is sent. GitHub is asked for a new version only when you click Check for updates. Nothing else goes online by itself. Web searches and links open in your browser.");
+            l.note("Weather, once you choose a town: the name you type and the place\u{2019}s coordinates go to Open-Meteo, and when you open the map also those of points on it, wherever you move it. The map itself is part of Smooth. Calendars, once you add a link: it is read from that address every half hour, and nothing is sent. GitHub is asked for a new version only when you click Check for updates. Nothing else goes online by itself. Web searches and links open in your browser.");
             l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
         }
         Page::About => {

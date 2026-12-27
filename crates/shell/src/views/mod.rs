@@ -1,6 +1,7 @@
 //! What each piece of glass shows. Views only read the state; clicking returns an `Act`.
 pub mod bar;
 pub mod clips;
+pub mod colors;
 pub mod home;
 pub mod look;
 pub mod map;
@@ -203,21 +204,23 @@ fn swatch(t: &str) -> Option<smooth_core::color::Color> {
 }
 
 /// Corner radius of the glass.
-pub fn radius(w: &What, h: f32) -> f32 {
-    match w {
+pub fn radius(st: &State, w: &What, h: f32) -> f32 {
+    let k = st.colors(w).round;
+    let r = match w {
         What::Island(_) => (h / 2.0).min(24.0),
         What::Menu(_) => 18.0,
         What::Carried(_) => 15.0,
         What::Tip(_) => 11.0,
         What::Widget(_) | What::Weather | What::Map | What::Windows(_) => 24.0,
         _ => 28.0,
-    }
+    };
+    (r * k).min(h / 2.0).min(44.0)
 }
 
 pub fn draw(ui: &mut Ui, w: &What) {
     if let Some(b) = ui.st.picture.as_ref().filter(|_| !matches!(w, What::Island(_) | What::Tip(_) | What::Menu(_) | What::Carried(_))) {
         let a = ui.p.area();
-        ui.p.image(b, a, radius(w, a.h), ui.st.cfg.look.picture_strength);
+        ui.p.image(b, a, radius(ui.st, w, a.h), ui.st.cfg.look.picture_strength);
     }
     match w {
         What::Island(i) => bar::draw(ui, *i),

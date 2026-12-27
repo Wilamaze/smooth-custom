@@ -469,7 +469,7 @@ impl App {
             Some(v) => format!("{name}  {}", smooth_core::i18n::percent((v * 100.0).round())),
             None => format!("{name} is not playing anything"),
         };
-        self.shown.tip = Some(Panel { what: What::Tip(words), monitor, from: at });
+        self.shown.tip = Some(Panel { what: What::Tip(words), monitor, from: at, owner: None });
         self.dirty |= topic::VIEW;
     }
     /// The list of sounds has come, or it has taken too long.
@@ -523,7 +523,8 @@ impl App {
         let exe = self.st.in_use.microphone.iter().find(|p| smooth_core::tasks::discord(p)).cloned().filter(|_| self.st.cfg.bar.calls);
         match (exe, &self.st.call) {
             (Some(exe), None) => {
-                self.st.call = Some(Call { exe, since: Instant::now(), quiet: false, deaf: false, muted: false });
+                self.voice = Some(smooth_platform::discord::start(exe.clone(), self.link.post(crate::jobs::Msg::Voice)));
+                self.st.call = Some(Call { exe, since: Instant::now(), quiet: false, voice: None, deaf: false, muted: false });
                 self.dirty |= topic::CALL;
             }
             (Some(_), Some(_)) => self.cancel(Tick::CallOver),
@@ -536,7 +537,10 @@ impl App {
         }
     }
     pub fn call_over(&mut self) {
-        if self.st.cfg.bar.calls && self.st.call_sound().is_some_and(|s| s.playing) {
+        // Discord may let go of the microphone while it is muted. Then its own button to hang up says whether there is a call.
+        let connected = self.st.call.as_ref().and_then(|c| c.voice).is_some_and(|v| v.connected);
+        let on = connected || self.st.call_sound().is_some_and(|s| s.playing);
+        if self.st.cfg.bar.calls && on {
             // The others can still be heard.
             self.hear();
             return self.later(Tick::CallOver, 3_500);
@@ -549,10 +553,11 @@ impl App {
     }
     /// Nothing stays muted that was muted for the call.
     pub fn hang_up(&mut self) {
+        self.voice = None;
         let Some(c) = self.st.call.take() else { return };
         let ours = c.muted || c.deaf;
         if c.muted {
-            let _ = self.to.audio.send(audio::Cmd::MuteMic(false));
+            let _ = self.to.audio.send(audio::Cmd::MuteMic(false, c.exe.clone()));
         }
         if c.deaf {
             let _ = self.to.audio.send(audio::Cmd::SessionMute(c.exe, false));
@@ -566,18 +571,25 @@ impl App {
         let keys = smooth_platform::keys::combination(&self.st.cfg.bar.call_keys);
         let on = !self.st.call_muted();
         let Some(c) = &mut self.st.call else { return };
-        if let Some(k) = keys {
+        if let (Some(_), Some(to)) = (c.voice, &self.voice) {
+            // Discord does it itself, and says when it has.
+            let _ = to.send(smooth_platform::discord::Cmd::Mute);
+        } else if let Some(k) = keys {
             c.quiet = on;
             smooth_platform::keys::strike(&k);
         } else {
             c.muted = on;
             self.st.sound.mic_muted = on;
-            let _ = self.to.audio.send(audio::Cmd::MuteMic(on));
+            let _ = self.to.audio.send(audio::Cmd::MuteMic(on, c.exe.clone()));
         }
         self.dirty |= topic::CALL | topic::SOUND;
     }
     pub fn call_sound(&mut self) {
         let Some(c) = &mut self.st.call else { return };
+        if let (Some(_), Some(to)) = (c.voice, &self.voice) {
+            let _ = to.send(smooth_platform::discord::Cmd::Deafen);
+            return;
+        }
         c.deaf ^= true;
         let (exe, on) = (c.exe.clone(), c.deaf);
         for s in self.st.sound.sessions.iter_mut().filter(|s| s.exe == exe) {

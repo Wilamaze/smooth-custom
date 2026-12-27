@@ -230,7 +230,53 @@ pub struct Look {
     pub picture_strength: f32,
     /// Panels that look different from the rest, by the name of the part.
     pub parts: BTreeMap<String, Design>,
+    /// The colours of everything, and of the panels that have their own.
+    pub colors: Colors,
+    pub part_colors: BTreeMap<String, Colors>,
+    /// Colours somebody has put together and kept.
+    pub themes: Vec<SavedTheme>,
 }
+/// Colours on top of a style. A colour that is empty is that of the style.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Colors {
+    /// The background, above and below.
+    pub back: String,
+    pub fade: String,
+    pub text: String,
+    /// Only for a single panel, and in a theme that was kept; that of everything is `Look::accent`.
+    pub accent: String,
+    /// How much cards and edges stand out and how round the corners are, as parts of what the style does.
+    pub cards: f32,
+    pub edges: f32,
+    pub round: f32,
+}
+impl Default for Colors {
+    fn default() -> Self {
+        Colors { back: String::new(), fade: String::new(), text: String::new(), accent: String::new(), cards: 1.0, edges: 1.0, round: 1.0 }
+    }
+}
+impl Colors {
+    pub const MOST: f32 = 2.0;
+    fn repair(&mut self) {
+        for c in [&mut self.back, &mut self.fade, &mut self.text, &mut self.accent] {
+            if !c.is_empty() && Color::parse(c).is_none() {
+                c.clear();
+            }
+        }
+        for v in [&mut self.cards, &mut self.edges, &mut self.round] {
+            *v = if v.is_finite() { v.clamp(0.0, Self::MOST) } else { 1.0 };
+        }
+    }
+}
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedTheme {
+    pub name: String,
+    pub colors: Colors,
+}
+/// How many can be kept.
+pub const THEMES_KEPT: usize = 12;
 impl Look {
     pub fn of(&self, p: Part) -> Design {
         self.parts.get(p.key()).copied().unwrap_or(self.design)
@@ -246,6 +292,33 @@ impl Look {
     pub fn everywhere(&mut self, d: Design) {
         self.design = d;
         self.parts.clear();
+    }
+    pub fn colors_of(&self, p: Option<Part>) -> &Colors {
+        p.and_then(|p| self.part_colors.get(p.key())).unwrap_or(&self.colors)
+    }
+    /// To change them. A panel that gets colours of its own begins with those of the rest.
+    pub fn colors_mut(&mut self, p: Option<Part>) -> &mut Colors {
+        match p {
+            Some(p) => self.part_colors.entry(p.key().into()).or_insert_with(|| self.colors.clone()),
+            None => &mut self.colors,
+        }
+    }
+    /// Whether a panel has anything of its own.
+    pub fn own(&self, p: Part) -> bool {
+        self.parts.contains_key(p.key()) || self.part_colors.contains_key(p.key())
+    }
+    /// A panel looks like the rest again, or all of them do.
+    pub fn like_the_rest(&mut self, p: Option<Part>) {
+        match p {
+            Some(p) => {
+                self.parts.remove(p.key());
+                self.part_colors.remove(p.key());
+            }
+            None => {
+                self.parts.clear();
+                self.part_colors.clear();
+            }
+        }
     }
 }
 impl Part {
@@ -286,6 +359,8 @@ pub struct Bar {
     pub magnify_bar: bool,
     pub middle_click_closes: bool,
     pub labels: bool,
+    /// Pictures of the windows of an app under the pointer.
+    pub previews: bool,
     pub disk: DiskShows,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
@@ -547,6 +622,9 @@ impl Default for Look {
             picture: String::new(),
             picture_strength: 0.35,
             parts: BTreeMap::new(),
+            colors: Colors::default(),
+            part_colors: BTreeMap::new(),
+            themes: vec![],
         }
     }
 }
@@ -567,6 +645,7 @@ impl Default for Bar {
             magnify_bar: false,
             middle_click_closes: false,
             labels: true,
+            previews: true,
             disk: DiskShows::Free,
             pins: None,
             hidden_apps: vec![],
@@ -685,6 +764,12 @@ impl Config {
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
         }
+        self.look.colors.repair();
+        self.look.colors.accent.clear();
+        self.look.part_colors.retain(|k, _| Part::ALL.iter().any(|p| p.key() == k));
+        self.look.part_colors.values_mut().for_each(Colors::repair);
+        self.look.themes.truncate(THEMES_KEPT);
+        self.look.themes.iter_mut().for_each(|t| t.colors.repair());
         self.tools.gap = if self.tools.gap.is_finite() { self.tools.gap.clamp(0.0, 40.0).round() } else { 10.0 };
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.weather.step = self.weather.step.clamp(1, 3);

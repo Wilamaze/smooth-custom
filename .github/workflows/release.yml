@@ -48,6 +48,12 @@ jobs:
         run: for i in 1 2 3; do cargo test --locked -p smooth-shell -- --ignored the_weather_service && exit; sleep 30; done; exit 1
       - name: Live pictures of windows come in and go away on a real screen
         run: cargo test --locked -p smooth-compose -- --ignored --nocapture pictures_come_and_go
+      - name: The buttons of another program are found and pressed
+        run: cargo test --locked -p smooth-platform -- --ignored --nocapture presses_buttons_in_a_page 2>&1 | tee press.txt || { tail -4 press.txt | tr '\r\n' '  ' | sed 's/^/::error::/'; exit 1; }
+      - name: Walk through every panel on a real screen
+        env:
+          SMOOTH_TEST: 1
+        run: cargo test --locked -p smooth-shell -- --ignored --nocapture walks_through_everything 2>&1 | tee walk.txt || { grep -A3 panicked walk.txt | head -8 | tr '\r\n' '  ' | sed 's/^/::error::/'; exit 1; }
       - run: cargo build --release --locked -p smooth-shell
       - name: It says what it should
         run: test "$(target/release/smooth.exe --version | tr -d '\r')" = "Smooth ${{ steps.version.outputs.version }}"
