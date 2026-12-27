@@ -1050,6 +1050,9 @@ impl App {
                         let _ = self.to.media.send(media::Cmd::Look);
                     }
                 }
+                if self.st.track.is_none() && self.panel() == Some(&What::Player) {
+                    self.close(!self.soft);
+                }
                 self.has_moved();
             }
             Msg::Levels(v) => {
@@ -1892,7 +1895,7 @@ impl App {
     }
     /// Have ready what a panel is going to show.
     fn prepare(&mut self, w: &What) {
-        self.st.mixer = false;
+        (self.st.mixer, self.st.choosing) = (false, false);
         let watch = matches!(w, What::Quick(Quick::Sound));
         let _ = self.to.audio.send(audio::Cmd::Watch(watch));
         match w {

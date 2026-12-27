@@ -396,8 +396,12 @@ fn rows(l: &mut List, p: Page) {
                 l.switch("Light and dark together with Windows", "Changes between Ink and Cloud", on, Act::Set(Rc::new(move |c| c.look.follow(!on, dark))));
             }
             l.section("Extras");
-            l.switch("See-through", "What is behind the panels shows through", now.clear, Act::Dress(|c| c.clear ^= true));
+            l.switch("See-through", "What is behind the panels shows through, as frosted or liquid glass", now.clear, Act::Dress(|c| c.clear ^= true));
             if now.clear {
+                l.choose("Kind of glass", if now.liquid { "Clear, with light on its edges. Windows itself decides how much is blurred behind it" } else { "Soft and calm" }, &[
+                    ("Frosted".into(), !now.liquid, Act::Dress(|c| c.liquid = false)),
+                    ("Liquid".into(), now.liquid, Act::Dress(|c| c.liquid = true)),
+                ]);
                 l.slide("How solid", "", (look.tint - 0.3) / 0.65, Slide::Tint);
             }
             l.switch("Outlines", "A line around panels and cards", now.outline(), Act::Dress(|c| c.edges = if c.outline() { 1.0 } else { 2.0 }));
@@ -453,6 +457,7 @@ fn rows(l: &mut List, p: Page) {
                 Hide::Covered => l.note(tr("The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume.")),
                 Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
             }
+            l.button("Small buttons in quick settings", "Choose which ones there are", "Choose", Act::Choosing);
             l.section(tr("Islands"));
             l.toggle("Settings button", "The cog next to the clock", cfg.bar.cog, |c| c.bar.cog ^= true);
             l.note(tr("Drag islands along the bar to arrange them."));
@@ -505,6 +510,7 @@ fn rows(l: &mut List, p: Page) {
                 l.toggle("Grow the bar with the icons", "The bar gets higher under the pointer, with a highlight behind the icon", b.magnify_bar, |c| c.bar.magnify_bar ^= true);
             }
             l.toggle(tr("Show names while pointing"), "", cfg.bar.labels, |c| c.bar.labels ^= true);
+            l.toggle("Player while pointing at the song", "With buttons to pause and skip, and all else that plays", cfg.bar.player, |c| c.bar.player ^= true);
             l.toggle("Show windows while pointing", "Small pictures of what an app has open", cfg.bar.previews, |c| c.bar.previews ^= true);
             for id in &cfg.bar.hidden_apps {
                 let k = id.clone();

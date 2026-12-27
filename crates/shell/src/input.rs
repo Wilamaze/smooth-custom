@@ -353,16 +353,20 @@ impl App {
         // Whoever has just called the bar is still looking for something, not pointing at it.
         let calling = self.revealed.is_some() && self.screens.iter().any(|s| self.at_edge(s));
         let rest = if calling { 1000 } else { 450 };
+        // What comes up next to the pointer: the windows of an app, or what plays.
         let windows = match &spot {
-            Some((Act::App(id), _)) if matches!(hit, Some((_, Slot::Bar(_), _))) => self.st.tasks.iter().find(|t| t.id == *id).filter(|t| self.st.cfg.bar.previews && !t.windows.is_empty()).map(|t| t.id.clone()),
+            Some((Act::App(id), _)) if matches!(hit, Some((_, Slot::Bar(_), _))) => {
+                self.st.tasks.iter().find(|t| t.id == *id).filter(|t| self.st.cfg.bar.previews && !t.windows.is_empty()).map(|t| What::Windows(t.id.clone()))
+            }
+            Some(_) if matches!(hit, Some((_, Slot::Bar(Island::Pill), _))) && self.plays_in_pill() => Some(What::Player),
             _ => None,
         };
         if self.soft {
             let over_it = matches!(hit, Some((_, s, _)) if s == Slot::Pop || matches!(s, Slot::Bar(i) if self.shown.panel.as_ref().and_then(|p| p.owner) == Some(i)));
             match (&windows, self.panel()) {
-                (Some(a), Some(What::Windows(b))) if a == b => self.cancel(Tick::Unhover),
+                (Some(a), Some(b)) if a == b => self.cancel(Tick::Unhover),
                 // From one app to the next without waiting.
-                (Some(_), Some(What::Windows(_))) => {
+                (Some(_), Some(What::Windows(_) | What::Player)) => {
                     self.cancel(Tick::Unhover);
                     self.after(Tick::Tip, 60);
                 }
@@ -378,6 +382,11 @@ impl App {
         } else if windows.is_some() && self.free() || windows.is_none() && spot.is_some_and(|s| s.1.is_some()) {
             self.after(Tick::Tip, rest);
         }
+    }
+    /// Whether the pill tells about a song, or about nothing while one waits.
+    fn plays_in_pill(&self) -> bool {
+        let shut = !matches!(self.panel(), Some(p) if *p != What::Player && !matches!(p, What::Windows(_) | What::Settings(_)));
+        self.st.cfg.bar.player && self.st.track.is_some() && shut && matches!(self.st.pill(), Pill::Media | Pill::Idle)
     }
     /// An icon of the bar as large as it is under the pointer, for what goes next to it.
     fn raised(&self, slot: Slot, r: Rect) -> Rect {
@@ -411,6 +420,13 @@ impl App {
                 }
                 return;
             }
+        }
+        if slot == Slot::Bar(Island::Pill) && self.plays_in_pill() {
+            if self.soft || self.free() {
+                let r = self.screens[n].surface(slot).map_or(r, |s| s.rect);
+                self.open_soft(What::Player, mon, r);
+            }
+            return;
         }
         if matches!(s.act, Act::Open(What::Shot)) && self.free() {
             return self.open_soft(What::Shot, mon, r);
@@ -670,10 +686,14 @@ impl App {
                 self.dirty |= topic::SOUND;
             }
             Slide::App(exe) => {
-                for x in self.st.sound.sessions.iter_mut().filter(|x| x.exe == *exe) {
-                    x.volume = v;
+                let all = self.st.family(exe);
+                for x in self.st.sound.sessions.iter_mut().filter(|x| all.contains(&x.exe)) {
+                    (x.volume, x.muted) = (v, false);
                 }
-                let _ = self.to.audio.send(audio::Cmd::Session(exe.clone(), v));
+                let _ = self.to.audio.send(audio::Cmd::Session(all, v));
+                self.st.turned = Some((exe.clone(), v));
+                self.st.volume_until = Some(Instant::now() + Duration::from_millis(1500));
+                self.dirty |= topic::PILL;
                 // Turning it up is hearing it again.
                 if let Some(c) = self.st.call.as_mut().filter(|c| c.exe.eq_ignore_ascii_case(exe)) {
                     c.deaf = false;
@@ -725,7 +745,7 @@ impl App {
     }
     /// News from the player after its song was told to go somewhere: has it?
     pub fn has_moved(&mut self) {
-        let (Some((when, to, title)), Some(t)) = (self.st.sought.clone(), &self.st.track) else { return };
+        let (Some((when, to, title)), Some(t)) = (self.st.sought.clone(), self.st.track.clone()) else { return };
         let gone = when.elapsed();
         if t.title != title || gone > Duration::from_secs(4) {
             self.st.sought = None;
@@ -733,6 +753,10 @@ impl App {
             self.st.sought = None;
             let to = to + if t.playing { gone.as_secs_f64() } else { 0.0 };
             if (t.now() - to).abs() > 5.0 {
+                if !smooth_platform::tabs::browser(&t.app) && !self.st.stuck.contains(&t.app) {
+                    self.st.stuck.push(t.app.clone());
+                    self.dirty |= topic::MEDIA;
+                }
                 let app = self.st.player_sound().map_or(t.app.clone(), |s| s.exe.clone());
                 self.say("The time did not change", &format!("{} does not let other programs move it here", self.st.app_name(&app)));
             }

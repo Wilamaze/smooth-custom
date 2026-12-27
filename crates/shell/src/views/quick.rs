@@ -3,7 +3,7 @@ use super::bar::{battery_glyph, net_glyph, percent, volume_glyph};
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::color::Color;
-use smooth_core::config::Design;
+use smooth_core::config::{Design, Tile};
 use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
 use smooth_platform::power::Mode;
@@ -21,15 +21,35 @@ const LINE: f32 = 46.0;
 const TILE: f32 = 85.0;
 const ROUND: f32 = 104.0;
 const BUTTON: f32 = 50.0;
-/// The room of the shortcuts.
-fn tiles_height(d: Design) -> f32 {
+/// How the small buttons lie: next to each other, how high, and the gaps between them.
+fn grid(d: Design) -> (usize, f32, f32, f32) {
     match d {
-        Design::Bubble => 172.0,
-        Design::List => 4.0 * 36.0 + 24.0,
-        Design::Mosaic => 2.0 * 72.0 + 4.0 + 28.0,
-        Design::Compact => 38.0 + 24.0,
-        _ => 160.0,
+        Design::Bubble => (4, 68.0, 8.0, 6.0),
+        Design::List => (2, 36.0, 12.0, 0.0),
+        Design::Mosaic => (4, 72.0, 4.0, 4.0),
+        Design::Compact => (8, 34.0, 1.0, 0.0),
+        _ => (4, 66.0, 8.0, 8.0),
     }
+}
+const PAGE: usize = 8;
+/// The line below them, with the way to the other pages.
+const PAGER: f32 = 22.0;
+/// While somebody chooses, all of them can be seen.
+const CELL: f32 = 60.0;
+fn pages(st: &State) -> usize {
+    st.cfg.bar.tiles.len().div_ceil(PAGE).max(1)
+}
+/// The room of the shortcuts.
+fn tiles_height(st: &State) -> f32 {
+    let n = st.cfg.bar.tiles.len();
+    if st.choosing {
+        let rows = |n: usize| n.div_ceil(4) as f32 * CELL;
+        return 44.0 + rows(n).max(CELL) + if n < Tile::ALL.len() { 28.0 + rows(Tile::ALL.len() - n) } else { 0.0 };
+    }
+    let (cols, high, _, between) = grid(st.design(&What::Quick(Quick::Main)));
+    // Other pages may have less on them, but the panel does not jump from one to the next.
+    let rows = n.min(PAGE).div_ceil(cols) as f32;
+    (rows * (high + between) - between).max(0.0) + PAGER
 }
 /// The switches and the sliders above them.
 fn top_height(d: Design, sliders: f32) -> f32 {
@@ -90,10 +110,11 @@ fn brightness_never_controls_a_different_screen() {
 pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
     let d = st.design(&What::Quick(q));
     let h = match q {
+        Quick::Main if st.choosing => PAD * 2.0 + tiles_height(st),
         Quick::Main => {
             let sliders = 1.0 + brightness(st, ctx).is_some() as u8 as f32;
             let n = tray(st).len().div_ceil(TRAY_COLS) as f32;
-            let tiles = if st.mixer { mixer_height(st) } else { tiles_height(d) };
+            let tiles = if st.mixer { mixer_height(st) } else { tiles_height(st) };
             PAD * 2.0 + top_height(d, sliders) + tiles + if n > 0.0 { 28.0 + n * 42.0 + 8.0 } else { 0.0 } + 36.0
         }
         Quick::Wifi | Quick::Bluetooth => 440.0,
@@ -376,6 +397,9 @@ fn four(a: Rect) -> Vec<Rect> {
 }
 
 fn main(ui: &mut Ui, mut a: Rect) {
+    if ui.st.choosing {
+        return choose(ui, a);
+    }
     let (st, c) = (ui.st, ui.c);
     let light = brightness(st, ui.ctx).map(|s| (s.level, Slide::Brightness(s.monitor)));
     let volume = if st.sound.muted { 0.0 } else { st.sound.volume };
@@ -502,7 +526,7 @@ fn main(ui: &mut Ui, mut a: Rect) {
     // All of them can be seen at once, as long as the screen is high enough.
     let icons = tray(st);
     let below = 36.0 + if icons.is_empty() { 0.0 } else { 28.0 + icons.len().div_ceil(TRAY_COLS) as f32 * 42.0 + 8.0 };
-    let mut tiles = a.cut_top(if st.mixer { mixer_height(st).min(a.h - below) } else { tiles_height(ui.d) });
+    let mut tiles = a.cut_top(if st.mixer { mixer_height(st).min(a.h - below) } else { tiles_height(st) });
     if st.mixer {
         ui.text(label, tiles.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
         tiles.cut_bottom(12.0);
@@ -542,54 +566,112 @@ fn main(ui: &mut Ui, mut a: Rect) {
     }
 }
 
-fn shortcuts(ui: &mut Ui, mut a: Rect) {
+/// A small button: its picture, its name, whether it is on, and what it does.
+fn shortcut(ui: &Ui, t: Tile) -> (char, &'static str, Option<bool>, Act) {
     let (st, c) = (ui.st, ui.c);
     let focus = st.timer.as_ref().is_some_and(|t| t.focus);
-    let tiles: [(char, &str, Option<bool>, Act); 8] = [
-        (g::BELL, tr("Quiet"), Some(st.cfg.alerts.do_not_disturb), Act::Set(Rc::new(|c| c.alerts.do_not_disturb ^= true))),
-        (g::FOCUS, tr("Focus"), Some(focus), if focus { Act::TimerStop } else { Act::Focus }),
-        (g::BRUSH, if c.dark { tr("Dark") } else { tr("Light") }, Some(c.dark), {
+    let url = |u: &str| Act::Url(u.into());
+    match t {
+        Tile::Quiet => (g::BELL, tr("Quiet"), Some(st.cfg.alerts.do_not_disturb), Act::Set(Rc::new(|c| c.alerts.do_not_disturb ^= true))),
+        Tile::Focus => (g::FOCUS, tr("Focus"), Some(focus), if focus { Act::TimerStop } else { Act::Focus }),
+        Tile::Dark => (g::BRUSH, if c.dark { tr("Dark") } else { tr("Light") }, Some(c.dark), {
             let dark = c.dark;
             Act::Set(Rc::new(move |c| c.look.flip(dark)))
         }),
-        (g::PICTURE, tr("Screenshot"), None, Act::Url("ms-screenclip:".into())),
-        (g::PICKER, tr("Colour picker"), None, Act::ColorPicker),
-        (g::NIGHT, tr("Night light"), None, Act::Url("ms-settings:nightlight".into())),
-        (g::CAST, tr("Cast"), None, Act::Url("ms-settings-connectabledevices:devicediscovery".into())),
-        (g::ACCESS, tr("Accessibility"), None, Act::Url("ms-settings:easeofaccess".into())),
-    ];
-    let more: [(char, &str, Option<bool>, Act); 8] = [
-        (g::BRUSH, "Look", None, Act::Open(What::Settings(Page::Look))),
-        (g::EDIT, "Notes", None, Act::Open(What::Notes)),
-        (g::CALC, "Calculator", None, Act::Open(What::Calc)),
-        (g::WINDOW, "Spaces", None, Act::Open(What::Spaces)),
-        (g::APPS, "Tile windows", None, Act::Tile),
-        (g::STASH, tr("Clipboard"), None, Act::Open(What::Clips)),
-        (g::SPEED, tr("Task Manager"), None, Act::Url("taskmgr.exe".into())),
-        (g::LOCK, tr("Lock"), None, Act::Session(Session::Lock)),
-    ];
-    // Which half this is, and the way to the other one.
-    let foot = rect(a.cx() - 22.0, a.bottom() - 19.0, 44.0, 14.0);
-    for (i, w) in [(0, if st.tiles { 6.0 } else { 16.0 }), (1, if st.tiles { 16.0 } else { 6.0 })] {
-        let x = if i == 0 { foot.cx() - 3.0 - w } else { foot.cx() + 3.0 };
-        ui.p.fill(rect(x, foot.cy() - 2.5, w, 5.0), 2.5, if (i == 1) == st.tiles { c.text } else { c.faint });
+        Tile::Screenshot => (g::PICTURE, tr("Screenshot"), None, url("ms-screenclip:")),
+        Tile::Picker => (g::PICKER, tr("Colour picker"), None, Act::ColorPicker),
+        Tile::NightLight => (g::NIGHT, tr("Night light"), None, url("ms-settings:nightlight")),
+        Tile::Cast => (g::CAST, tr("Cast"), None, url("ms-settings-connectabledevices:devicediscovery")),
+        Tile::Access => (g::ACCESS, tr("Accessibility"), None, url("ms-settings:easeofaccess")),
+        Tile::Look => (g::BRUSH, "Look", None, Act::Open(What::Settings(Page::Look))),
+        Tile::Notes => (g::EDIT, "Notes", None, Act::Open(What::Notes)),
+        Tile::Calculator => (g::CALC, "Calculator", None, Act::Open(What::Calc)),
+        Tile::Spaces => (g::WINDOW, "Spaces", None, Act::Open(What::Spaces)),
+        Tile::TileWindows => (g::APPS, "Tile windows", None, Act::Tile),
+        Tile::Clipboard => (g::STASH, tr("Clipboard"), None, Act::Open(What::Clips)),
+        Tile::TaskManager => (g::SPEED, tr("Task Manager"), None, url("taskmgr.exe")),
+        Tile::Lock => (g::LOCK, tr("Lock"), None, Act::Session(Session::Lock)),
+        Tile::Awake => (g::BOLT, "Stay awake", Some(st.awake), Act::Awake),
+        Tile::Record => (g::CAMERA, "Record", None, url("ms-screenclip:?type=recording")),
+        Tile::Downloads => (g::DOWNLOAD, "Downloads", None, url(&smooth_platform::util::downloads_dir().to_string_lossy())),
+        Tile::Explorer => (g::FOLDER, "Files", None, url("explorer.exe")),
+        Tile::Weather => (g::SUN, tr("Weather"), None, if st.weather.is_some() { Act::Open(What::Weather) } else { Act::Open(What::Settings(Page::Feeds)) }),
+        Tile::Sleep => (g::MOON, tr("Sleep"), None, Act::Session(Session::Sleep)),
     }
-    ui.spot(foot, "More tiles", 7.0, Act::Tiles);
-    let mut it = if st.tiles { more } else { tiles }.into_iter();
-    let (cols, high, gap, between) = match ui.d {
-        Design::Bubble => (4, 68.0, 8.0, 6.0),
-        Design::List => (2, 36.0, 12.0, 0.0),
-        Design::Mosaic => (4, 72.0, 4.0, 4.0),
-        Design::Compact => (8, 34.0, 1.0, 0.0),
-        _ => (4, 66.0, 8.0, 8.0),
-    };
-    for _ in 0..8 / cols {
+}
+
+fn shortcuts(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let all = &st.cfg.bar.tiles;
+    let n = pages(st);
+    let page = st.tiles.min(n - 1);
+    let foot = a.cut_bottom(PAGER - 4.0);
+    // To the left what changes them, to the right the way on. With a single page there is no way on.
+    let pen = rect(foot.x, foot.y - 2.0, 24.0, 22.0);
+    ui.p.icon(g::EDIT, pen, 10.5, c.faint);
+    ui.spot(pen, "Choose these buttons", 8.0, Act::Choosing).tip = Some("Choose these buttons".into());
+    if all.is_empty() {
+        ui.text("Add small buttons", rect(foot.x + 30.0, foot.y, 200.0, foot.h), 12.0, 400, c.dim);
+        ui.spot(rect(foot.x + 26.0, foot.y - 2.0, 130.0, 22.0), "Add small buttons", 8.0, Act::Choosing);
+    }
+    if n > 1 {
+        let wide = 18.0 + (n - 1) as f32 * 11.0;
+        let mut x = (foot.cx() - wide / 2.0).round();
+        for i in 0..n {
+            let w = if i == page { 18.0 } else { 6.0 };
+            ui.p.fill(rect(x, foot.cy().round() - 3.0, w, 6.0), ui.lit_round(3.0), if i == page { c.text } else { c.faint });
+            ui.spot(rect(x - 2.5, foot.y - 2.0, w + 5.0, 22.0), &format!("Page {}", i + 1), 6.0, Act::TilePage(i)).glow = None;
+            x += w + 5.0;
+        }
+        for (k, (glyph, label, to)) in [(g::LEFT, "Back", (page + n - 1) % n), (g::RIGHT, "More", (page + 1) % n)].into_iter().enumerate() {
+            let b = rect(foot.right() - 48.0 + 24.0 * k as f32, foot.y - 2.0, 24.0, 22.0);
+            ui.p.icon(glyph, b, 9.5, c.dim);
+            ui.spot(b, label, 8.0, Act::TilePage(to));
+        }
+    }
+    let (cols, high, gap, between) = grid(ui.d);
+    let mut it = all.iter().skip(page * PAGE).take(PAGE);
+    'all: loop {
         for r in a.cut_top(high).columns(cols, gap) {
-            if let Some((gl, l, on, act)) = it.next() {
-                small(ui, r, gl, l, on, act);
-            }
+            let Some(t) = it.next() else { break 'all };
+            let (gl, l, on, act) = shortcut(ui, *t);
+            small(ui, r, gl, l, on, act);
         }
         a.cut_top(between);
+    }
+}
+/// All of them, those that are there and those that could be. A press moves one from here to there.
+fn choose(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let mine = &st.cfg.bar.tiles;
+    let mut head = a.cut_top(44.0);
+    head.cut_bottom(8.0);
+    ui.button(head.cut_right(76.0), None, "Done", Kind::Primary, Act::Choosing);
+    ui.text("Small buttons", head.inset(4.0, 0.0), 15.0, 600, c.text);
+    let gap = if ui.d == Design::Compact { 4.0 } else { 8.0 };
+    let rest: Vec<Tile> = Tile::ALL.iter().copied().filter(|t| !mine.contains(t)).collect();
+    for (list, there) in [(mine, true), (&rest, false)] {
+        if !there && !list.is_empty() {
+            ui.text("Add more", a.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
+        }
+        if there && list.is_empty() {
+            ui.text("None. Add some below", a.cut_top(CELL).inset(4.0, 0.0), 12.5, 400, c.dim);
+        }
+        for row in list.chunks(4) {
+            for (t, r) in row.iter().zip(a.cut_top(CELL).columns(4, gap)) {
+                let r = rect(r.x, r.y, r.w, CELL - gap);
+                let (glyph, label, ..) = shortcut(ui, *t);
+                let round = ui.round().min(14.0);
+                ui.plate(r, round, if there { c.track } else { c.well });
+                ui.p.icon(glyph, rect(r.x, r.y + 7.0, r.w, 20.0), 15.0, if there { c.text } else { c.dim });
+                ui.center(label, rect(r.x + 1.0, r.bottom() - 22.0, r.w - 2.0, 16.0), 10.5, 400, c.dim);
+                let b = rect(r.right() - 19.0, r.y + 4.0, 15.0, 15.0);
+                ui.p.circle(b.cx(), b.cy(), 7.5, if there { c.text.alpha(0.16) } else { c.accent });
+                ui.p.icon(if there { g::CLOSE } else { g::ADD }, b, 7.0, if there { c.text } else { c.on_accent });
+                let what = if there { "Remove" } else { "Add" };
+                ui.spot(r, &format!("{what}: {label}"), round, Act::TilePin(*t));
+            }
+        }
     }
 }
 
@@ -763,7 +845,7 @@ pub fn body(ui: &mut Ui, q: Quick) {
 }
 
 fn session_height(st: &State) -> f32 {
-    st.sound.sessions.len().max(1) as f32 * 50.0
+    st.mixer().len().max(1) as f32 * 50.0
 }
 fn mixer_height(st: &State) -> f32 {
     28.0 + session_height(st) + 12.0
@@ -774,9 +856,8 @@ fn sessions(ui: &mut Ui, mut a: Rect) {
     if st.sound.sessions.is_empty() {
         ui.text(tr("Nothing is playing"), a.cut_top(40.0).inset(4.0, 0.0), 13.0, 400, c.faint);
     }
-    for s in &st.sound.sessions {
+    for (s, name, icon) in st.mixer() {
         let mut r = a.cut_top(50.0).inset(4.0, 2.0);
-        let (name, icon) = st.sound_name(&s.exe);
         let i = r.cut_left(32.0).center(28.0, 28.0);
         if icon.is_empty() {
             ui.p.icon(g::SPEAKER, i, 18.0, c.dim);
@@ -807,9 +888,27 @@ mod tests {
             let closed = size(&st, ctx, Quick::Main).1;
             st.mixer = true;
             st.sound.sessions = vec![smooth_platform::audio::Session { exe: String::new(), volume: 0.5, muted: false, playing: true }; 7];
-            assert_eq!(size(&st, ctx, Quick::Main).1 - closed, mixer_height(&st) - tiles_height(*d), "{d:?}");
+            assert_eq!(st.mixer().len(), 7);
+            assert_eq!(size(&st, ctx, Quick::Main).1 - closed, mixer_height(&st) - tiles_height(&st), "{d:?}");
             // Never higher than the screen.
             assert!(size(&st, Ctx { h: 500.0, ..ctx }, Quick::Main).1 <= 476.0);
+        }
+    }
+    #[test]
+    fn fewer_buttons_take_less_room() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        for d in Design::ALL {
+            st.cfg.look.everywhere(*d);
+            st.cfg.bar.tiles = Tile::ALL[..Tile::FIRST].to_vec();
+            let full = tiles_height(&st);
+            assert_eq!(pages(&st), 2);
+            st.cfg.bar.tiles.truncate(8);
+            assert_eq!((pages(&st), tiles_height(&st)), (1, full));
+            st.cfg.bar.tiles.truncate(1);
+            assert!(tiles_height(&st) <= full);
+            st.cfg.bar.tiles.clear();
+            assert_eq!((pages(&st), tiles_height(&st)), (1, PAGER));
         }
     }
 }

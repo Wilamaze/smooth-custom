@@ -2,7 +2,7 @@
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, AppsOn, Colors, Config, Design, Island, Part};
+use smooth_core::config::{Agents, AppsOn, Colors, Config, Design, Island, Part, Tile};
 use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
@@ -48,6 +48,8 @@ pub enum What {
     /// What is playing, large.
     /// The windows of one app.
     Windows(String),
+    /// What plays, with its buttons, next to the pill.
+    Player,
     /// One of them, taken from there by the pointer.
     Carried(isize),
     Menu(Menu),
@@ -288,8 +290,6 @@ pub enum Act {
     Part(Option<Part>),
     /// Choose a picture to put behind the panels.
     Picture,
-    /// The other half of the small tiles.
-    Tiles,
     Calc(char),
     CalcUse(usize),
     NoteNew,
@@ -316,6 +316,10 @@ pub enum Act {
     /// Another microphone.
     /// All the notifications in the home panel, or only the last ones.
     AllNotes,
+    /// Another page of the small buttons; choosing which there are; one more or one less.
+    TilePage(usize),
+    Choosing,
+    TilePin(Tile),
     /// The websites of a space; `None` goes back to all spaces.
     Sites(Option<usize>),
     SiteDelete(usize),
@@ -607,8 +611,10 @@ pub struct State {
     pub code: Option<Code>,
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
-    /// How loud the player is, when it is that and not the computer that has been turned.
-    pub turned: Option<f32>,
+    /// The program that has been turned and how loud it is now, when it was not the whole computer.
+    pub turned: Option<(String, f32)>,
+    /// Players that say one can move their song, and then do not.
+    pub stuck: Vec<String>,
     /// Since when we listen to who makes a sound, and a turn of the wheel that waits for the answer: app, steps, screen, place.
     pub heard: Instant,
     pub notch: Option<(String, i32, isize, smooth_core::Rect)>,
@@ -637,8 +643,9 @@ pub struct State {
     /// Which panel the page with the looks is about.
     /// What the look is being chosen for; `None` is everything.
     pub part: Option<Part>,
-    /// Whether the small tiles in quick settings show their other half.
-    pub tiles: bool,
+    /// Which of the pages with small buttons quick settings show, and whether somebody chooses them.
+    pub tiles: usize,
+    pub choosing: bool,
     /// The pointer goes along the letters of Start.
     pub sliding: bool,
     /// The screen on which the pointer is over the apps, and the app it is on, if any.
@@ -698,7 +705,7 @@ impl What {
         match self {
             What::Island(_) | What::Tip(_) => Part::Bar,
             What::Quick(_) => Part::Quick,
-            What::Home | What::Code | What::Shot | What::Update => Part::Home,
+            What::Home | What::Player | What::Code | What::Shot | What::Update => Part::Home,
             What::Start => Part::Start,
             What::Weather | What::Map => Part::Weather,
             What::Switcher => Part::Switcher,
@@ -813,6 +820,7 @@ impl State {
             shot: None,
             volume_until: None,
             turned: None,
+            stuck: vec![],
             heard: Instant::now(),
             notch: None,
             big_music: false,
@@ -834,7 +842,8 @@ impl State {
             picture: None,
             trying: Default::default(),
             part: None,
-            tiles: false,
+            tiles: 0,
+            choosing: false,
             over: None,
             sliding: false,
             tape: vec![],
@@ -992,6 +1001,48 @@ impl State {
         };
         found.max_by_key(|s| s.playing).or_else(only)
     }
+    /// Whether a song can be moved to another place. Videos in a browser can; some players only say so.
+    pub fn can_seek(&self, t: &os::media::Track) -> bool {
+        t.duration > 0.0 && (os::tabs::browser(&t.app) || t.can_seek && !t.app.to_lowercase().contains("applemusic") && !self.stuck.contains(&t.app))
+    }
+    /// The programs of the same app that make a sound, such as Apple Music and its helper.
+    pub fn family(&self, exe: &str) -> Vec<String> {
+        let whose = self.whose_sound(exe);
+        let mut all: Vec<String> = self.sound.sessions.iter().filter(|s| s.exe != exe && !whose.is_empty() && self.whose_sound(&s.exe) == whose).map(|s| s.exe.clone()).collect();
+        all.insert(0, exe.into());
+        all
+    }
+    /// The app a sound belongs to. What came in one package from the Store is one app, whatever its programs are called.
+    fn whose_sound(&self, exe: &str) -> String {
+        let low = exe.to_lowercase();
+        match low.split_once("\\windowsapps\\").and_then(|(_, rest)| rest.split_once('\\')) {
+            Some((package, _)) => package.into(),
+            None => self.sound_name(exe).1,
+        }
+    }
+    /// What makes a sound, each app once: as loud as that part of it which can be heard.
+    pub fn mixer(&self) -> Vec<(os::audio::Session, String, String)> {
+        let mut out: Vec<(os::audio::Session, String, String)> = vec![];
+        let mut whose: Vec<String> = vec![];
+        for s in &self.sound.sessions {
+            let (name, icon) = self.sound_name(&s.exe);
+            let app = self.whose_sound(&s.exe);
+            match whose.iter().position(|w| !app.is_empty() && *w == app) {
+                Some(i) => {
+                    let o = &mut out[i];
+                    let louder = (s.playing, !s.muted, s.volume) > (o.0.playing, !o.0.muted, o.0.volume);
+                    if louder {
+                        o.0 = s.clone();
+                    }
+                }
+                None => {
+                    out.push((s.clone(), name, icon));
+                    whose.push(app);
+                }
+            }
+        }
+        out
+    }
     /// What a program that makes a sound is called, and where its icon is. Helpers go by the app they belong to.
     pub fn sound_name(&self, exe: &str) -> (String, String) {
         if exe.is_empty() {
@@ -1002,7 +1053,8 @@ impl State {
         if exe.to_lowercase().ends_with("\\smooth.exe") {
             return (smooth_core::APP.into(), exe.into());
         }
-        let helper = exe.to_lowercase().ends_with("\\amplibraryagent.exe").then(|| "Apple Music".to_string());
+        let low = exe.to_lowercase();
+        let helper = [("appletvwin", "Apple TV"), ("applemusicwin", "Apple Music"), ("\\amplibraryagent.exe", "Apple Music")].iter().find(|p| low.contains(p.0)).map(|p| p.1.to_string());
         match app {
             Some(i) => (self.apps[i].name.clone(), self.apps[i].id.clone()),
             None => (helper.unwrap_or_else(|| self.app_name(exe)), exe.into()),
@@ -1081,6 +1133,31 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn an_app_with_a_helper_is_there_once() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let of = |p: &str, name: &str| format!(r"C:\Program Files\WindowsApps\{p}\{name}.exe");
+        let (music, tv) = ("AppleInc.AppleMusicWin_1.7_x64__nzyj5cx40ttqa", "AppleInc.AppleTVWin_1.5_x64__nzyj5cx40ttqa");
+        let ses = |exe: &str, volume, playing| os::audio::Session { exe: exe.into(), volume, muted: false, playing };
+        let (player, helper) = (of(music, "AppleMusic"), of(music, "AMPLibraryAgent"));
+        st.sound.sessions = vec![ses("", 1.0, false), ses(&player, 0.0, false), ses(&helper, 0.2, true), ses(r"C:\a\Discord.exe", 0.9, false), ses(&of(tv, "AMPLibraryAgent"), 0.5, false)];
+        let all = st.mixer();
+        assert_eq!(all.iter().map(|m| m.1.as_str()).collect::<Vec<_>>(), ["System sounds", "Apple Music", "Discord", "Apple TV"]);
+        assert_eq!((all[1].0.volume, all[1].0.exe == helper), (0.2, true), "the one that plays counts");
+        assert_eq!(st.family(&helper), [helper.clone(), player.clone()]);
+        assert_eq!(st.family("").len(), 1);
+    }
+    #[test]
+    fn a_song_can_be_moved_where_that_works() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let song = |app: &str, can_seek| {
+            os::media::Track { app: app.into(), title: String::new(), artist: String::new(), cover: None, playing: true, position: 0.0, duration: 200.0, at: Instant::now(), can_next: true, can_prev: true, can_seek, start: 0.0, sources: 1, others: vec![] }
+        };
+        assert!(!st.can_seek(&song("AppleInc.AppleMusicWin_nzyj5cx40ttqa!App", true)));
+        assert!(st.can_seek(&song("MSEdge", true)) && st.can_seek(&song("Spotify.exe", true)));
+        st.stuck.push("Spotify.exe".into());
+        assert!(!st.can_seek(&song("Spotify.exe", true)));
+    }
     #[test]
     fn a_second_screen_shows_what_is_on_it() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });

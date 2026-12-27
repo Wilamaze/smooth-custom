@@ -21,11 +21,12 @@ blocks it, leave it blocked and open an issue here.
 ## What is different from the original
 
 - Eight styles for the shapes of the panels, and any colours with each of them: six themes to begin with, and your own made with a
-  colour wheel. For all panels or each its own, see-through, with outlines or a picture behind them if you like.
+  colour wheel. For all panels or each its own, see-through as frosted or liquid glass, with outlines or a picture behind them if you like.
 - Icons grow a little under the pointer, or a lot, and then they come out of the bar. A dot below an app shows that it is open.
 - Everything that plays is in the home panel, one below the other, and a click goes to the app or the very tab of the browser.
 - During a call in Discord there are buttons for its Mute and Deafen, and while something downloads there is a ring that shows how far it is.
 - Notes in plain text files, a calculator, spaces that open apps in their places and websites with them, and tiling of windows.
+- Quick settings with the small buttons you choose, and a player that comes up when you point at the song on the bar.
 - Alt+Tab in five styles, and the volume of a single app with the mouse wheel.
 - Start has folders, all apps by letter, and a place for hidden apps. It has no pins of its own.
 - The settings have a search, can be moved and resized, and stay open until you close them.

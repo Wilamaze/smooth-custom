@@ -464,7 +464,7 @@ impl Overlay {
                     let r = rect_of(&p);
                     let jump = matches!(p.what, What::Menu(_)) && s.what != p.what;
                     // From one app to the next the pointer is waiting for the pictures.
-                    let quick = s.what == p.what || matches!((&s.what, &p.what), (What::Windows(_), What::Windows(_)));
+                    let quick = s.what == p.what || matches!((&s.what, &p.what), (What::Windows(_) | What::Player, What::Windows(_) | What::Player));
                     s.update(&cx, &p.what, r, dirty, if jump || shown.sizing && matches!(p.what, What::Settings(_)) { None } else { motion.follow().filter(|_| quick).or(motion.panel()) })?;
                 }
                 (None, Some(p)) => {
@@ -479,7 +479,7 @@ impl Overlay {
                     let time = if p.what == What::Switcher { motion.popover().mul_f32(0.6) } else { motion.popover() };
                     let at = (at.0 * self.scale, at.1 * self.scale);
                     s.glass.pop_in(at, time)?;
-                    if matches!(p.what, What::Switcher | What::Windows(_)) {
+                    if matches!(p.what, What::Switcher | What::Windows(_) | What::Player) {
                         self.opened = Some((at, time, Instant::now()));
                     }
                     *slot = Some(s);

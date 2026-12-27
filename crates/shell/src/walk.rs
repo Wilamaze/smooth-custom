@@ -3,7 +3,7 @@
 use super::*;
 use crate::app::Run;
 use crate::overlay::Side;
-use smooth_core::config::{Colors, Design, Part};
+use smooth_core::config::{Colors, Design, Part, Tile};
 use smooth_core::downloads::Download;
 
 struct Walk {
@@ -253,7 +253,7 @@ fn walks_through_everything() {
     w.a.act(Act::Theme(0), w.a.keyboard());
     w.wait(100);
     same!(w, w.a.st.cfg.look.colors.back, blue);
-    for f in [(|c| c.clear ^= true) as fn(&mut Colors), |c| c.glow ^= true, |c| c.edges = 2.0] {
+    for f in [(|c| c.clear ^= true) as fn(&mut Colors), |c| c.liquid = true, |c| c.liquid = false, |c| c.liquid = true, |c| c.glow ^= true, |c| c.edges = 2.0] {
         w.a.act(Act::Dress(f), w.a.keyboard());
         w.wait(120);
     }
@@ -335,6 +335,62 @@ fn walks_through_everything() {
         w.wait(300);
         same!(w, w.rect(APPS).h, rest);
     }
+
+    w.at("small buttons");
+    let arrows = |w: &Walk| {
+        let s = w.a.screens[0].surface(STATUS).unwrap();
+        s.page.order().into_iter().filter(|p| s.page.spot(*p).is_some_and(|s| matches!(s.act, Act::TilePage(_)))).count()
+    };
+    w.a.open(What::Quick(Quick::Main), None, None);
+    w.wait(500);
+    // Two dots and two arrows.
+    same!(w, arrows(&w), 4);
+    w.press(STATUS, |a| matches!(a, Act::TilePage(1)));
+    same!(w, w.a.st.tiles, 1);
+    w.press(STATUS, |a| matches!(a, Act::Choosing));
+    ok!(w, w.a.st.choosing);
+    w.fits(STATUS);
+    for t in Tile::ALL[8..Tile::FIRST].iter().copied().chain([Tile::Notes, Tile::Notes, Tile::Quiet]) {
+        w.press(STATUS, |a| matches!(a, Act::TilePin(x) if *x == t));
+    }
+    same!(w, w.a.st.cfg.bar.tiles, Tile::ALL[1..8].to_vec());
+    w.press(STATUS, |a| matches!(a, Act::Choosing));
+    same!(w, (w.a.st.choosing, arrows(&w)), (false, 0), "one page needs no arrows");
+    w.fits(STATUS);
+    w.close();
+
+    w.at("the player next to the pill");
+    let pill = Slot::Bar(Island::Pill);
+    let other = smooth_platform::media::Source { key: 5, app: "MSEdge".into(), title: "A stream".into(), playing: true, can: true, can_next: true, ..Default::default() };
+    let song = smooth_platform::media::Track { app: "Spotify.exe".into(), title: "A song".into(), artist: "Somebody".into(), cover: None, playing: true, position: 5.0, duration: 200.0, at: Instant::now(), can_next: true, can_prev: true, can_seek: true, start: 0.0, sources: 2, others: vec![other] };
+    w.a.st.track = Some(song);
+    w.a.dirty |= topic::ALL;
+    w.wait(700);
+    let r = w.rect(pill);
+    w.move_to((r.cx(), r.cy()));
+    w.wait(900);
+    same!(w, w.a.panel(), Some(&What::Player));
+    if w.a.panel() == Some(&What::Player) {
+        w.fits(Slot::Pop);
+        // On the way there it stays, and all its buttons are there.
+        let at = w.find(Slot::Pop, |a| matches!(a, Act::Media(smooth_platform::media::Cmd::Next)));
+        w.find(Slot::Pop, |a| matches!(a, Act::Media(smooth_platform::media::Cmd::Preview(5, _))));
+        w.move_to(at);
+        w.wait(600);
+        same!(w, w.a.panel(), Some(&What::Player), "it left before one could press");
+    }
+    w.move_to((300.0, 300.0));
+    w.wait(900);
+    same!(w, w.a.panel(), None);
+    w.at("how loud an app is");
+    w.a.st.turned = Some(("C:\\x\\Spotify.exe".into(), 0.4));
+    w.a.st.volume_until = Some(Instant::now() + Duration::from_secs(2));
+    w.a.dirty |= topic::ALL;
+    w.wait(500);
+    ok!(w, w.rect(pill).w > 200.0, "{:?}", w.rect(pill));
+    (w.a.st.track, w.a.st.volume_until, w.a.st.turned) = (None, None, None);
+    w.a.dirty |= topic::ALL;
+    w.wait(300);
 
     w.at("names while pointing");
     for on in [true, false] {

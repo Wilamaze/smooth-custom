@@ -833,24 +833,32 @@ fn pill(f: &mut Flow, st: &State) {
             f.gap(18.0);
         }
         Pill::Volume => {
-            f.gap(16.0);
-            let v = match (st.turned, &st.track) {
-                // Only the player has been turned.
-                (Some(v), Some(t)) => {
-                    let app = t.app.clone();
-                    f.add(18.0, move |ui, r| ui.picture(&IconRef::App(app), r.center(18.0, 18.0)));
-                    v
+            f.gap(14.0);
+            // An app goes by its own picture and name, the whole PC by the speaker.
+            let v = match &st.turned {
+                Some((exe, v)) => {
+                    let (name, icon) = st.sound_name(exe);
+                    if icon.is_empty() {
+                        f.icon(g::SPEAKER, 17.0, c.text);
+                    } else {
+                        f.add(28.0, move |ui, r| ui.picture(&IconRef::App(icon), r.center(26.0, 26.0)));
+                    }
+                    f.gap(10.0);
+                    let w = f.sh.measure(&name, 13.0, 600, None).0.min(110.0).ceil() + 1.0;
+                    f.add(w, |ui, r| ui.text(&name, r, 13.0, 600, c.text));
+                    *v
                 }
-                _ => {
-                    f.icon(volume_glyph(st), 16.0, c.text);
+                None => {
+                    f.icon(volume_glyph(st), 17.0, c.text);
                     if st.sound.muted { 0.0 } else { st.sound.volume }
                 }
             };
             f.gap(12.0);
-            f.add(130.0, |ui, r| {
-                let b = rect(r.x, r.cy() - 3.0, r.w, 6.0);
-                ui.p.fill(b, 3.0, c.track);
-                ui.p.fill(rect(b.x, b.y, (b.w * v).max(if v > 0.0 { 6.0 } else { 0.0 }), b.h), 3.0, c.accent);
+            f.add(120.0, |ui, r| {
+                let b = rect(r.x, r.cy() - 4.0, r.w, 8.0);
+                let q = ui.lit_round(4.0);
+                ui.p.fill(b, q, c.track);
+                ui.p.fill(rect(b.x, b.y, (b.w * v).max(if v > 0.0 { 8.0 } else { 0.0 }), b.h), q, c.accent);
             });
             f.gap(12.0);
             f.sized(&percent(v), "100%", 13.0, 600, c.text);

@@ -67,6 +67,16 @@ choice!(
     /// How Alt+Tab shows the windows.
     Switching { Grid, Strip, Carousel, List, Icons }
 );
+choice!(
+    /// The small buttons in quick settings. Those up to `Lock` are there at first.
+    Tile {
+        Quiet, Focus, Dark, Screenshot, Picker, NightLight, Cast, Access, Look, Notes, Calculator, Spaces, TileWindows, Clipboard, TaskManager, Lock,
+        Awake, Record, Downloads, Explorer, Weather, Sleep
+    }
+);
+impl Tile {
+    pub const FIRST: usize = 16;
+}
 choice!(Speed { Kmh, Mph, Ms, Knots });
 choice!(Depth { Mm, Inch });
 choice!(
@@ -260,12 +270,14 @@ pub struct Colors {
     pub round: f32,
     /// What is behind the panels shows through.
     pub clear: bool,
+    /// Clear glass with bright edges, instead of frosted glass.
+    pub liquid: bool,
     /// A breath of the accent at the top.
     pub glow: bool,
 }
 impl Default for Colors {
     fn default() -> Self {
-        Colors { back: String::new(), fade: String::new(), text: String::new(), accent: String::new(), cards: 1.0, edges: 1.0, round: 1.0, clear: false, glow: false }
+        Colors { back: String::new(), fade: String::new(), text: String::new(), accent: String::new(), cards: 1.0, edges: 1.0, round: 1.0, clear: false, liquid: false, glow: false }
     }
 }
 impl Colors {
@@ -373,6 +385,8 @@ pub struct Bar {
     pub labels: bool,
     /// Pictures of the windows of an app under the pointer.
     pub previews: bool,
+    /// What plays, with its buttons, while pointing at the pill.
+    pub player: bool,
     pub disk: DiskShows,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
@@ -389,6 +403,8 @@ pub struct Bar {
     pub call_keys: String,
     /// The ring that comes while something is being downloaded.
     pub downloads: bool,
+    /// The small buttons in quick settings, in their order.
+    pub tiles: Vec<Tile>,
 }
 
 impl Bar {
@@ -665,6 +681,7 @@ impl Default for Bar {
             middle_click_closes: false,
             labels: true,
             previews: true,
+            player: true,
             disk: DiskShows::Free,
             pins: None,
             hidden_apps: vec![],
@@ -675,6 +692,7 @@ impl Default for Bar {
             calls: true,
             call_keys: String::new(),
             downloads: true,
+            tiles: Tile::ALL[..Tile::FIRST].to_vec(),
         }
     }
 }
@@ -851,6 +869,8 @@ impl Config {
             }
         }
         self.bar.settle();
+        let mut seen = vec![];
+        self.bar.tiles.retain(|t| !seen.contains(t) && { seen.push(*t); true });
         self.general.step = self.general.step.clamp(1, 20);
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         self.bar.magnify_by = if self.bar.magnify_by.is_finite() { self.bar.magnify_by.clamp(0.1, Bar::MAGNIFY_MAX) } else { Bar::GENTLE };
@@ -879,6 +899,7 @@ impl Config {
         let (g, b) = (&self.general, &self.bar);
         (c.general.name, c.general.language, c.general.welcomed) = (g.name.clone(), g.language.clone(), true);
         (c.bar.pins, c.bar.start_pins, c.bar.icons, c.bar.hidden_apps, c.bar.tray_pins) = (b.pins.clone(), b.start_pins.clone(), b.icons.clone(), b.hidden_apps.clone(), b.tray_pins.clone());
+        c.bar.tiles = b.tiles.clone();
         if b.order.contains(&Island::Tray) {
             c.bar.order.insert(0, Island::Tray);
         }
@@ -1043,5 +1064,16 @@ mod tests {
         assert_eq!(c, Config::parse(&toml::to_string_pretty(&c).unwrap()));
         c.look.design = Design::Classic;
         assert_eq!(c, Config::parse(&toml::to_string_pretty(&c).unwrap()));
+    }
+    #[test]
+    fn tiles_come_and_go() {
+        let mut c = Config::default();
+        assert_eq!((c.bar.tiles.len(), c.bar.tiles[15]), (16, Tile::Lock));
+        c.bar.tiles = vec![Tile::Awake, Tile::Quiet, Tile::Awake];
+        c.repair();
+        assert_eq!(c.bar.tiles, [Tile::Awake, Tile::Quiet]);
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        c.bar.tiles.clear();
+        assert!(Config::parse(&toml::to_string_pretty(&c).unwrap()).bar.tiles.is_empty());
     }
 }

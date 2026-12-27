@@ -464,13 +464,12 @@ impl App {
             return self.later(Tick::Notch, 520);
         }
         self.st.notch = None;
-        let name = self.st.app_name(id);
-        let words = match self.turn(&found, by) {
-            Some(v) => format!("{name}  {}", smooth_core::i18n::percent((v * 100.0).round())),
-            None => format!("{name} is not playing anything"),
-        };
-        self.shown.tip = Some(Panel { what: What::Tip(words), monitor, from: at, owner: None });
-        self.dirty |= topic::VIEW;
+        // The pill shows whose it is and how loud. Only that there is nothing to turn needs words.
+        if self.turn(&found, by).is_none() {
+            let words = format!("{} is not playing anything", self.st.app_name(id));
+            self.shown.tip = Some(Panel { what: What::Tip(words), monitor, from: at, owner: None });
+            self.dirty |= topic::VIEW;
+        }
     }
     /// The list of sounds has come, or it has taken too long.
     pub fn notched(&mut self) {
@@ -487,8 +486,12 @@ impl App {
     fn turn(&mut self, exes: &[String], by: i32) -> Option<f32> {
         let s = self.st.sound.sessions.iter().find(|s| exes.contains(&s.exe))?;
         let v = (if s.muted { 0.0 } else { s.volume } + by as f32 * 0.04).clamp(0.0, 1.0);
+        let mut done: Vec<String> = vec![];
         for exe in exes {
-            self.slide_to(&Slide::App(exe.clone()), v);
+            if !done.contains(exe) {
+                done.extend(self.st.family(exe));
+                self.slide_to(&Slide::App(exe.clone()), v);
+            }
         }
         Some(v)
     }
@@ -498,9 +501,7 @@ impl App {
         let found = self.st.player_sound().map(|s| s.exe.clone());
         match found {
             Some(exe) => {
-                self.st.turned = self.turn(&[exe], by);
-                self.st.volume_until = Some(Instant::now() + Duration::from_millis(1500));
-                self.dirty |= topic::SOUND | topic::PILL;
+                self.turn(&[exe], by);
             }
             None if self.st.heard.elapsed() < Duration::from_millis(500) => {
                 let by = by + self.st.notch.take().filter(|n| n.0.is_empty()).map_or(0, |n| n.1);

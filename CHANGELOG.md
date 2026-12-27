@@ -3,6 +3,22 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 2.4.0
+
+### New
+
+- Choose the small buttons in quick settings. The pencil below them takes away what you never use and adds others: Stay awake, Record, Downloads, Files, Weather and Sleep. Small arrows go to the next page, and with a single page there are none.
+- Point at the song on the bar and a small player comes up, with back, pause and next, and everything else that plays below it. It can be switched off in Settings under Bar.
+- Turning the volume of an app shows its picture, its name and how loud it is, right in the pill.
+- Liquid glass. In Settings under Appearance, switch on See-through and choose Liquid: clearer glass with light along its edges.
+- What else is playing has a next and a previous button where the app allows it.
+
+### Fixed
+
+- Apple Music is in the volume mixer once, and its slider turns all of it.
+- The volume in the large music view follows the pointer without a delay.
+- The time of a song can only be moved where that works. Apple Music does not follow, so there it only shows how far the song is.
+
 ## 2.3.1
 
 ### New

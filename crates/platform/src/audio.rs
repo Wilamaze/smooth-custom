@@ -46,7 +46,8 @@ pub enum Cmd {
     Step(i32),
     ToggleMute,
     Device(String),
-    Session(String, f32),
+    /// All the programs of one app, to the same level.
+    Session(Vec<String>, f32),
     SessionMute(String, bool),
     /// Mute the microphone that a program uses, or the usual one, for every program.
     MuteMic(bool, String),
@@ -251,6 +252,21 @@ impl Ears {
     }
 }
 
+/// Take what else comes from a slider that is being pulled, until it rests. `set` carries it out if it was more of the same.
+/// Gives back the first thing that was not.
+fn pull(rx: &std::sync::mpsc::Receiver<Cmd>, set: impl Fn(&Cmd) -> bool) -> Option<Cmd> {
+    let mut rest = std::time::Instant::now();
+    while rest.elapsed() < Duration::from_millis(220) {
+        match rx.recv_timeout(Duration::from_millis(60)) {
+            Ok(Cmd::Refresh) | Err(RecvTimeoutError::Timeout) => {}
+            Ok(c) if set(&c) => rest = std::time::Instant::now(),
+            Ok(c) => return Some(c),
+            Err(_) => break,
+        }
+    }
+    None
+}
+
 /// Runs until the sender is dropped.
 pub fn start(post: Post<Sound>) -> Sender<Cmd> {
     let (tx, rx) = channel();
@@ -318,8 +334,18 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
             if let Some((d, v, _)) = &open {
                 match &next {
                     Cmd::Volume(x) => {
-                        let _ = v.SetMasterVolumeLevelScalar(x.clamp(0.0, 1.0), std::ptr::null());
-                        let _ = v.SetMute(*x <= 0.001, std::ptr::null());
+                        let set = |x: f32| {
+                            let _ = v.SetMasterVolumeLevelScalar(x.clamp(0.0, 1.0), std::ptr::null());
+                            let _ = v.SetMute(x <= 0.001, std::ptr::null());
+                        };
+                        set(*x);
+                        kept = kept.take().or_else(|| pull(&rx, |c| match c {
+                            Cmd::Volume(x) => {
+                                set(*x);
+                                true
+                            }
+                            _ => false,
+                        }));
                     }
                     Cmd::Step(n) => {
                         let now = v.GetMasterVolumeLevelScalar().unwrap_or(0.0);
@@ -331,11 +357,23 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                         let m = v.GetMute().is_ok_and(|m| m.as_bool());
                         let _ = v.SetMute(!m, std::ptr::null());
                     }
-                    Cmd::Session(exe, x) => {
-                        for (_, s, _) in everywhere(&e, d, &id).iter().filter(|c| c.2 == *exe) {
-                            let _ = s.SetMasterVolume(x.clamp(0.0, 1.0), std::ptr::null());
-                            let _ = s.SetMute(false, std::ptr::null());
-                        }
+                    Cmd::Session(exes, x) => {
+                        let mine: Vec<ISimpleAudioVolume> = everywhere(&e, d, &id).into_iter().filter(|c| exes.contains(&c.2)).map(|c| c.1).collect();
+                        let set = |x: f32| {
+                            for s in &mine {
+                                let _ = s.SetMasterVolume(x.clamp(0.0, 1.0), std::ptr::null());
+                                let _ = s.SetMute(false, std::ptr::null());
+                            }
+                        };
+                        set(*x);
+                        // While somebody pulls there is no time to look at everything again.
+                        kept = kept.take().or_else(|| pull(&rx, |c| match c {
+                            Cmd::Session(o, x) if o == exes => {
+                                set(*x);
+                                true
+                            }
+                            _ => false,
+                        }));
                     }
                     Cmd::SessionMute(exe, m) => {
                         for (_, s, _) in everywhere(&e, d, &id).iter().filter(|c| c.2 == *exe) {
@@ -385,7 +423,7 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                 },
             };
             // A dragged slider sends many values; only the latest matters.
-            while let Ok(c) = rx.try_recv() {
+            while let Some(c) = kept.is_none().then(|| rx.try_recv().ok()).flatten() {
                 match (&next, &c) {
                     (_, Cmd::Refresh) => {}
                     (Cmd::Refresh, _) | (Cmd::Volume(_), Cmd::Volume(_)) => next = c,
@@ -610,6 +648,31 @@ fn fft(re: &mut [f32], im: &mut [f32]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_pulled_slider_ends_where_it_was_let_go() {
+        let (tx, rx) = channel();
+        let app = vec!["a".to_string()];
+        for i in 0..50 {
+            tx.send(Cmd::Session(app.clone(), i as f32)).unwrap();
+            tx.send(Cmd::Refresh).unwrap();
+        }
+        let last = std::cell::Cell::new(-1.0);
+        let set = |c: &Cmd| match c {
+            Cmd::Session(o, x) if *o == app => {
+                last.set(*x);
+                true
+            }
+            _ => false,
+        };
+        assert!(pull(&rx, set).is_none());
+        assert_eq!(last.get(), 49.0);
+        tx.send(Cmd::Session(app.clone(), 7.0)).unwrap();
+        tx.send(Cmd::ToggleMute).unwrap();
+        assert!(matches!(pull(&rx, set), Some(Cmd::ToggleMute)));
+        assert_eq!(last.get(), 7.0);
+        tx.send(Cmd::Session(vec!["b".into()], 1.0)).unwrap();
+        assert!(matches!(pull(&rx, set), Some(Cmd::Session(..))));
+    }
     #[test]
     fn a_tone_lights_up_its_band() {
         for (hz, band) in [(90.0, 0), (250.0, 1), (700.0, 2), (2000.0, 3), (6000.0, 4)] {

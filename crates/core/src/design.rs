@@ -61,8 +61,18 @@ impl Design {
 /// when it lets something through, 0.3–0.95.
 fn plain(dark: bool, accent: Color, body: f32, c: &Colors) -> Palette {
     let p = Palette::new(dark, accent, body);
-    let a = if c.clear { 0.5 + (body.clamp(0.3, 0.95) - 0.3) / 0.65 * 0.45 } else { 1.0 };
+    // Liquid glass covers much less of what is behind it.
+    let part = (body.clamp(0.3, 0.95) - 0.3) / 0.65;
+    let a = if !c.clear { 1.0 } else if c.liquid { 0.22 + part * 0.6 } else { 0.5 + part * 0.45 };
     let (w, k) = (Color::WHITE, Color::BLACK);
+    let p = Palette { liquid: c.clear && c.liquid, ..p };
+    if p.liquid {
+        // What lies on it is glass as well: brighter, not darker, with light along its edge.
+        let (card, tint) = if dark { (w.alpha(0.11), rgb(0x14161a)) } else { (w.alpha(0.42), rgb(0xf6f8fb)) };
+        let a = if dark { a } else { (a + 0.18).min(0.9) };
+        let ink = if dark { w } else { k };
+        return Palette { card, track: ink.alpha(if dark { 0.17 } else { 0.11 }), well: ink.alpha(if dark { 0.09 } else { 0.06 }), raised: w.alpha(if dark { 0.24 } else { 0.85 }), line: w.alpha(if dark { 0.2 } else { 0.6 }), rim: w.alpha(if dark { 0.55 } else { 0.95 }), dim: ink.alpha(0.78), faint: ink.alpha(0.55), solid: if dark { rgb(0x14161a) } else { rgb(0xf2f4f7) }, tint: (tint.alpha(a), tint.alpha((a + 0.06).min(0.95))), ..p };
+    }
     if dark {
         Palette { card: w.alpha(0.075), track: w.alpha(0.13), well: w.alpha(0.06), raised: w.alpha(0.18), line: w.alpha(0.09), rim: w.alpha(0.1), solid: rgb(0x0a0b0d), tint: (rgb(0x0c0d0f).alpha(a), rgb(0x08090b).alpha(a)), ..p }
     } else {
@@ -245,7 +255,7 @@ impl Colors {
         if self.glow {
             let (top, a) = (p.tint.0.alpha(1.0), p.tint.0.a);
             p.tint.0 = top.mix(p.accent, if p.dark { 0.2 } else { 0.16 }).alpha(a);
-            p.rim = p.accent.alpha(0.3);
+            p.rim = if p.liquid { p.rim.mix(p.accent, 0.35) } else { p.accent.alpha(0.3) };
         }
         self.finish(p)
     }
@@ -292,6 +302,9 @@ mod tests {
                 }
             }
         }
+        let glass = |body| Colors { clear: true, liquid: true, ..Default::default() }.on(true, Color::WHITE, body);
+        assert!(glass(0.3).tint.0.a < 0.25 && glass(0.95).tint.0.a > 0.7 && glass(0.5).liquid);
+        assert!(!Colors { liquid: true, ..Default::default() }.on(true, Color::WHITE, 0.5).liquid);
         assert!(Colors { clear: true, ..Default::default() }.on(true, Color::WHITE, 0.3).tint.0.a < 0.6);
     }
     #[test]

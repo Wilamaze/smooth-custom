@@ -60,7 +60,7 @@ const UNDER: f32 = 14.0 + 12.0 + 24.0 + 19.0 + 8.0 + 16.0 + 16.0 + 36.0 + 10.0 +
 /// What else plays, below the music.
 const OTHER: f32 = 42.0;
 fn others(st: &State) -> usize {
-    st.track.as_ref().filter(|_| st.cfg.home.media).map_or(0, |t| t.others.len().min(4))
+    st.track.as_ref().map_or(0, |t| t.others.len().min(4))
 }
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     let y = rest(st, ctx) + if st.cfg.home.media && st.track.is_some() { music(st, ctx).0 + 10.0 } else { 0.0 };
@@ -76,7 +76,7 @@ fn rest(st: &State, ctx: Ctx) -> f32 {
 fn without_list(st: &State) -> f32 {
     let h = &st.cfg.home;
     let mut y = PAD + 50.0 + 12.0;
-    if others(st) > 0 {
+    if h.media && others(st) > 0 {
         y += others(st) as f32 * OTHER + 8.0;
     }
     if h.timer {
@@ -309,7 +309,13 @@ fn other(ui: &mut Ui, r: Rect, i: usize) {
     let mut a = r.inset(11.0, 0.0);
     if o.can {
         let (glyph, label, b) = if o.playing { (g::PAUSE, tr("Pause"), Button::Pause) } else { (g::PLAY, tr("Play"), Button::Play) };
+        if o.can_next {
+            ui.icon_button(a.cut_right(30.0).center(28.0, 28.0), g::NEXT, tr("Next"), Act::Media(Cmd::Preview(o.key, Button::Next)));
+        }
         ui.icon_button(a.cut_right(30.0).center(30.0, 30.0), glyph, label, Act::Media(Cmd::Preview(o.key, b)));
+        if o.can_prev {
+            ui.icon_button(a.cut_right(30.0).center(28.0, 28.0), g::PREV, tr("Previous"), Act::Media(Cmd::Preview(o.key, Button::Previous)));
+        }
     } else {
         ui.p.icon(g::RIGHT, a.cut_right(30.0), 10.0, c.faint);
     }
@@ -322,6 +328,21 @@ fn other(ui: &mut Ui, r: Rect, i: usize) {
     ui.text(&o.title, a, 13.0, 600, if o.playing || !o.can { c.text } else { c.dim });
     if !o.artist.is_empty() && a.w - w > 50.0 {
         ui.text(&o.artist, rect(a.x + w + 9.0, a.y, a.w - w - 9.0, a.h), 12.0, 400, c.dim);
+    }
+}
+
+/// The card that comes when somebody points at the song on the bar: its buttons, and all else that plays.
+pub fn player_size(st: &State) -> (f32, f32) {
+    let n = others(st) as f32;
+    (420.0, 2.0 * 12.0 + small_music(st) + if n > 0.0 { 8.0 + n * OTHER } else { 0.0 })
+}
+pub fn player(ui: &mut Ui) {
+    let st = ui.st;
+    let mut a = ui.p.area().inset(12.0, 12.0);
+    media(ui, a.cut_top(small_music(st)));
+    a.cut_top(8.0);
+    for i in 0..others(st) {
+        other(ui, a.cut_top(OTHER).inset(0.0, 1.5), i);
     }
 }
 
@@ -402,7 +423,8 @@ fn media(ui: &mut Ui, r: Rect) {
             ui.p.fill(bar, 2.0, c.track);
             ui.p.fill(rect(bar.x, bar.y, (bar.w * v).max(4.0), 4.0), 2.0, ink);
         }
-        if t.duration > 0.0 {
+        // Only where it does something. Elsewhere it just shows how far the song is.
+        if st.can_seek(t) {
             if ui.d != Design::Equalizer {
                 ui.p.circle(bar.x + bar.w * v, bar.cy(), 5.0, ink.mix(c.text, 0.3));
             }
@@ -460,8 +482,10 @@ fn strip(ui: &mut Ui, r: Rect, tint: Color) {
         let bar = rect(r.x + 12.0, r.bottom() - 7.0, r.w - 24.0, 3.0);
         ui.p.fill(bar, 1.5, c.track);
         ui.p.fill(rect(bar.x, bar.y, (bar.w * v).max(3.0), 3.0), 1.5, tint);
-        let s = ui.spot(rect(bar.x, bar.y - 6.0, bar.w, 13.0), tr("Position"), 0.0, Act::Slide(Slide::Seek));
-        (s.role, s.glow, s.value) = (Role::Slider, None, v);
+        if st.can_seek(t) {
+            let s = ui.spot(rect(bar.x, bar.y - 6.0, bar.w, 13.0), tr("Position"), 0.0, Act::Slide(Slide::Seek));
+            (s.role, s.glow, s.value) = (Role::Slider, None, v);
+        }
     }
 }
 /// Colours that can be read on a full one.
@@ -537,11 +561,11 @@ fn large(ui: &mut Ui, r: Rect, below: bool) {
             let bar = rect(line.x, line.cy() - 2.5, line.w, 5.0);
             ui.p.fill(bar, 2.5, c.track);
             ui.p.fill(rect(bar.x, bar.y, (bar.w * v).max(5.0), 5.0), 2.5, ink);
-            if t.duration > 0.0 {
+            if st.can_seek(t) {
                 ui.p.circle(bar.x + bar.w * v, bar.cy(), 6.0, ink.mix(c.text, 0.3));
             }
         }
-        if t.duration > 0.0 {
+        if st.can_seek(t) {
             // Easier to hit than it is high.
             let s = ui.spot(line.inset(0.0, (line.h - 26.0) / 2.0), tr("Position"), 0.0, Act::Slide(Slide::Seek));
             (s.role, s.glow, s.value) = (Role::Slider, None, v);

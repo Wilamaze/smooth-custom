@@ -398,10 +398,12 @@ impl App {
                 self.dirty |= topic::SOUND;
             }
             Act::MuteApp(exe, on) => {
-                for s in self.st.sound.sessions.iter_mut().filter(|s| s.exe == exe) {
-                    s.muted = on;
+                for exe in self.st.family(&exe) {
+                    for s in self.st.sound.sessions.iter_mut().filter(|s| s.exe == exe) {
+                        s.muted = on;
+                    }
+                    let _ = self.to.audio.send(audio::Cmd::SessionMute(exe, on));
                 }
-                let _ = self.to.audio.send(audio::Cmd::SessionMute(exe, on));
                 self.dirty |= topic::SOUND;
             }
             Act::Mode(m) => {
@@ -467,9 +469,27 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Act::Picture => jobs::choose_picture(&self.link),
-            Act::Tiles => {
-                self.st.tiles ^= true;
+            Act::TilePage(i) => {
+                self.st.tiles = i;
                 self.dirty |= topic::VIEW;
+            }
+            Act::Choosing => {
+                let on = !self.st.choosing || self.panel() != Some(&What::Quick(Quick::Main));
+                if self.panel() != Some(&What::Quick(Quick::Main)) {
+                    self.open(What::Quick(Quick::Main), Some(at.monitor), None);
+                }
+                (self.st.choosing, self.st.mixer, self.st.tiles) = (on, false, 0);
+                self.dirty |= topic::ALL;
+            }
+            Act::TilePin(t) => {
+                self.set(|c| {
+                    let all = &mut c.bar.tiles;
+                    match all.iter().position(|x| *x == t) {
+                        Some(i) => drop(all.remove(i)),
+                        None => all.push(t),
+                    }
+                });
+                self.dirty |= topic::ALL;
             }
             Act::Calc(k) => self.calc_key(k),
             Act::CalcUse(i) => {

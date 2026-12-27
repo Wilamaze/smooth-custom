@@ -148,6 +148,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Home
         }
         "switcher" => What::Switcher,
+        "player" => What::Player,
         "windows" => What::Windows("Notes".into()),
         "media-preview" | "media-paused" => {
             let id = "MSEdge";
@@ -457,6 +458,14 @@ pub fn glass(p: &mut Painter, st: &State, r: Rect, radius: f32, pal: &Palette) {
         p.fill(rect(r.x - g, r.y - g + 5.0, r.w + 2.0 * g, r.h + 2.0 * g), radius + g, Color::BLACK.alpha(if st.pal.dark { 0.018 } else { 0.007 }));
     }
     p.fill_gradient(r, radius, &[(0.0, pal.tint.0), (1.0, pal.tint.1)], false);
+    if pal.liquid {
+        // Close to what the compositor does.
+        let w = |k: f32| Color::WHITE.alpha(k);
+        p.fill_gradient(r, radius, &[(0.0, w(0.1)), (0.4, w(0.0)), (0.75, w(0.0)), (1.0, w(0.06))], false);
+        p.stroke(r.inset(1.0, 1.0), (radius - 1.0).max(0.0), 4.0, pal.rim.alpha(pal.rim.a * 0.16));
+        p.stroke(r, radius, 1.0, pal.rim.alpha(pal.rim.a * 0.7));
+        return;
+    }
     p.stroke(r, radius, 1.0, pal.rim);
 }
 

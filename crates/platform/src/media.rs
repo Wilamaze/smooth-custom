@@ -44,6 +44,8 @@ pub struct Source {
     pub playing: bool,
     /// It can be started and stopped from here. A tab cannot, when Windows knows only the last one of a browser.
     pub can: bool,
+    pub can_prev: bool,
+    pub can_next: bool,
 }
 impl Track {
     pub fn now(&self) -> f64 {
@@ -199,7 +201,7 @@ impl Before {
             // Without the browser there are no tabs.
             if gone && was.playing && !was.title.is_empty() && crate::tabs::browser(&was.app) && new.iter().any(|n| n.app == was.app) {
                 self.next += 1;
-                self.tabs.push((Source { key: self.next | 1 << 63, playing: false, can: false, ..was.clone() }, false, Instant::now()));
+                self.tabs.push((Source { key: self.next | 1 << 63, playing: false, can: false, can_prev: false, can_next: false, ..was.clone() }, false, Instant::now()));
             }
         }
         let known = |t: &Source| new.iter().any(|n| n.app == t.app) && !new.iter().any(|n| n.app == t.app && n.title == t.title);
@@ -373,7 +375,7 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                 Cmd::Sessions | Cmd::Players | Cmd::Titles | Cmd::Song => {
                     let new = transports.iter().map(|p| {
                         let ((title, artist), state) = (p.title(), p.state().ok());
-                        Source { key: p.key, app: p.app.clone(), title, artist, playing: state.as_ref().is_some_and(|s| s.playing), can: state.is_some_and(|s| s.can_play_pause) }
+                        Source { key: p.key, app: p.app.clone(), title, artist, playing: state.as_ref().is_some_and(|s| s.playing), can: state.as_ref().is_some_and(|s| s.can_play_pause), can_prev: state.as_ref().is_some_and(|s| s.can_prev), can_next: state.is_some_and(|s| s.can_next) }
                     });
                     before.update(new.collect());
                 }
@@ -455,7 +457,7 @@ mod tests {
     use super::*;
     #[test]
     fn remembers_the_tabs_before() {
-        let s = |key, app: &str, title: &str, playing| Source { key, app: app.into(), title: title.into(), artist: String::new(), playing, can: true };
+        let s = |key, app: &str, title: &str, playing| Source { key, app: app.into(), title: title.into(), artist: String::new(), playing, can: true, ..Default::default() };
         let titles = |b: &Before, k| b.others(Some(k)).into_iter().map(|s| s.title).collect::<Vec<_>>();
         let mut b = Before::default();
         b.update(vec![s(1, "Apple", "Song", true), s(2, "MSEdge", "Video", true)]);
