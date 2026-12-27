@@ -7,6 +7,7 @@ use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
 use smooth_core::ics::Event;
+use smooth_core::map;
 use smooth_core::release::{Release, Version};
 use smooth_core::stash::{Sort, Stash};
 use smooth_core::store::{OwnEvent, ScreenTime, Todo};
@@ -37,6 +38,8 @@ pub enum What {
     Quick(Quick),
     Widget(Island),
     Weather,
+    /// The weather around the town.
+    Map,
     /// The windows of one app.
     Windows(String),
     /// One of them, taken from there by the pointer.
@@ -133,6 +136,8 @@ pub enum Slide {
     Seek,
     Tint,
     IconSize,
+    /// The time on the weather map.
+    Hour,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -244,6 +249,11 @@ pub enum Act {
     Reveal(String),
     Copy(String),
     Town(Town),
+    /// Closer or further away.
+    MapZoom(isize),
+    MapPlay,
+    /// Ask for the map again.
+    MapAgain,
     Set(Change),
     Autostart(bool),
     Claude(Claude),
@@ -302,6 +312,25 @@ pub enum To {
     /// A thread of T3 Code.
     Thread(String),
     Update,
+}
+
+/// The weather map.
+#[derive(Clone, Default)]
+pub struct Map {
+    pub view: Option<map::View>,
+    pub base: Rc<map::Base>,
+    /// The forecast by zoom, and when it came.
+    pub known: HashMap<usize, (Instant, Rc<map::Forecast>)>,
+    pub failed: bool,
+    /// Hours from now.
+    pub hour: f32,
+    pub playing: bool,
+}
+impl Map {
+    /// The forecast for what is looked at.
+    pub fn forecast(&self) -> Option<&Rc<map::Forecast>> {
+        self.known.get(&self.view?.zoom).map(|k| &k.1)
+    }
 }
 
 /// What is known about new versions.
@@ -420,6 +449,7 @@ pub struct State {
     pub tray: Vec<os::tray::Icon>,
 
     pub weather: Option<Weather>,
+    pub map: Map,
     pub towns: Vec<Town>,
     pub events: Vec<Event>,
     pub own: Vec<OwnEvent>,
@@ -517,6 +547,7 @@ impl State {
             volume_until: None,
             tray: vec![],
             weather: None,
+            map: Map::default(),
             towns: vec![],
             events: vec![],
             own: vec![],

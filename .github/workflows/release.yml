@@ -44,6 +44,8 @@ jobs:
           echo "fresh=$fresh" >> "$GITHUB_OUTPUT"
       - run: rustup update stable --no-self-update && rustup default stable
       - run: cargo test --workspace --locked
+      - name: The weather service answers the way the map needs it
+        run: for i in 1 2 3; do cargo test --locked -p smooth-shell -- --ignored the_weather_service && exit; sleep 30; done; exit 1
       - run: cargo build --release --locked -p smooth-shell
       - name: It says what it should
         run: test "$(target/release/smooth.exe --version | tr -d '\r')" = "Smooth ${{ steps.version.outputs.version }}"

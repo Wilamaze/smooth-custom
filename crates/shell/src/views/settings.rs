@@ -370,6 +370,7 @@ fn rows(l: &mut List, p: Page) {
                 Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
             }
             l.section(tr("Islands"));
+            l.toggle("Settings button", "The cog next to the clock", cfg.bar.cog, |c| c.bar.cog ^= true);
             l.note(tr("Drag islands along the bar to arrange them."));
             l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
             for i in Island::ALL.iter().copied().filter(|i| !i.fixed() && *i != Island::Tray && *i != Island::Github) {
@@ -549,7 +550,14 @@ fn rows(l: &mut List, p: Page) {
                     }
                 }
             }
-            l.pick(tr("Units"), "", picks!(cfg.weather.units, weather.units; "°C" => Units::Celsius, "°F" => Units::Fahrenheit));
+            let w = &cfg.weather;
+            l.pick("Temperature", "", picks!(w.units, weather.units; "°C" => Units::Celsius, "°F" => Units::Fahrenheit));
+            let wind = Some(w.wind());
+            l.pick(tr("Wind"), "", picks!(wind, weather.wind; "mph" => Some(Speed::Mph), tr("km/h") => Some(Speed::Kmh), "m/s" => Some(Speed::Ms), "knots" => Some(Speed::Knots)));
+            let rain = Some(w.rain());
+            l.pick("Rain on the map", "", picks!(rain, weather.rain; "inches" => Some(Depth::Inch), "mm" => Some(Depth::Mm)));
+            l.pick("Hourly forecast", "", picks!(w.step, weather.step; "Every hour" => 1, "2 hours" => 2, "3 hours" => 3));
+            l.pick("Days ahead", "", picks!(w.days, weather.days; "3" => 3, "5" => 5, "7" => 7));
             l.section(tr("Calendars"));
             for (i, u) in cfg.feeds.calendars.iter().enumerate() {
                 let f = st.calendars.get(u);
@@ -579,7 +587,7 @@ fn rows(l: &mut List, p: Page) {
             l.note(tr("Login codes are forgotten when Smooth closes, unless you pin one. Notifications are only read while the home panel, the pill or login codes need them."));
             l.toggle(tr("Remember what I copy"), tr("Passwords from password managers are always skipped"), cfg.feeds.clipboard, |c| c.feeds.clipboard ^= true);
             l.section(tr("What goes online"));
-            l.note("Weather, once you choose a town: the name you type and the place\u{2019}s coordinates go to Open-Meteo. Calendars, once you add a link: it is read from that address every half hour, and nothing is sent. GitHub is asked for a new version only when you click Check for updates. Nothing else goes online by itself. Web searches and links open in your browser.");
+            l.note("Weather, once you choose a town: the name you type and the place\u{2019}s coordinates go to Open-Meteo, and when you open the map also those of points around it. The map itself is part of Smooth. Calendars, once you add a link: it is read from that address every half hour, and nothing is sent. GitHub is asked for a new version only when you click Check for updates. Nothing else goes online by itself. Web searches and links open in your browser.");
             l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
         }
         Page::About => {

@@ -3,6 +3,15 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 1.4.0
+
+### New
+
+- The weather has a map of the area around your town. It shows rain, temperature or wind for the next 24 hours: drag along the time or press play. Zoom with the buttons or the mouse wheel.
+- Wind can be shown in mph, km/h, m/s or knots. Until you choose one, it goes with °F or °C.
+- You can choose how many days the forecast shows, and how far apart its hours are.
+- A settings button next to the clock. It can be switched off under Settings → Bar.
+
 ## 1.3.0
 
 The first version built on GitHub. Versions from 1.0 on are a modified copy; 0.6.0 and everything before it is the original Smooth.

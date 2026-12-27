@@ -6,12 +6,13 @@ use crate::{layout, views};
 use smooth_compose::{Bitmap, Gfx, Painter};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{rgb, Color, Palette};
-use smooth_core::config::{Agents, Config, Island};
+use smooth_core::config::{Agents, Config, Island, Layer};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Sky, Town, Weather};
 use smooth_core::i18n::tr;
 use smooth_core::ics::Event;
+use smooth_core::map;
 use smooth_core::release::{Note, Release, Version};
 use smooth_core::removal::{Entry, Remove};
 use smooth_core::stash::{Picture, Sort, StashKind};
@@ -204,6 +205,18 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "sound" => What::Quick(Quick::Sound),
         "power" => What::Quick(Quick::Power),
         "weather" => What::Weather,
+        "map" | "map-temperature" | "map-wind" | "map-loading" | "map-failed" => {
+            let w = &mut st.cfg.weather;
+            w.layer = match name {
+                "map-temperature" => Layer::Temperature,
+                "map-wind" => Layer::Wind,
+                _ => Layer::Rain,
+            };
+            let v = crate::views::map::view(w.town.as_ref()?, w.zoom, Ctx { apps: 0, monitor: 0, w: 1600.0, h: 900.0 });
+            let known = if name.contains('-') && w.layer == Layer::Rain { None } else { Some((v.zoom, (Instant::now(), Rc::new(sample_map(st.now))))) };
+            st.map = Map { view: Some(v), base: Rc::new(map::Base::new(&v, crate::views::map::ROUND)), known: known.into_iter().collect(), failed: name == "map-failed", hour: 5.0, playing: false };
+            What::Map
+        }
         "menu" => What::Menu(Menu::App("Notes".into())),
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
         "menu-language" => What::Menu(Menu::Language),
@@ -676,4 +689,20 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.wallpapers = os::wallpaper::choices(12);
     st.towns = vec![];
     st
+}
+
+/// Weather that somebody made up: a front that comes in from the west.
+fn sample_map(now: i64) -> map::Forecast {
+    let hour = |t: usize| {
+        let one = |x: f32, y: f32| {
+            let t = t as f32;
+            let d = x - 0.1 - t * 0.05 + 0.25 * y;
+            let bumps = 0.6 + 0.4 * (9.0 * x + 7.0 * y + t).sin();
+            let turn = (d * 4.0).clamp(-1.0, 1.0);
+            map::Spot { rain: 9.0 * bumps * (-(d * 6.0).powi(2)).exp(), temp: 6.0 + 8.0 * x + 7.0 * y - 5.0 * turn, wind: 14.0 + 30.0 * (-(d * 3.0).powi(2)).exp(), from: 230.0 - 50.0 * turn }
+        };
+        let (w, h) = (map::COLS, map::ROWS);
+        std::iter::once(one(0.5, 0.5)).chain((0..w * h).map(|i| one((i % w) as f32 / (w - 1) as f32, (i / w) as f32 / (h - 1) as f32))).collect()
+    };
+    map::Forecast { start: now - now.rem_euclid(3600), hours: (0..=map::HOURS).map(hour).collect() }
 }

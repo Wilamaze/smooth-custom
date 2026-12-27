@@ -14,6 +14,7 @@ use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, Theme};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
+use smooth_core::map;
 use smooth_core::release::{Memory, News, Version};
 use smooth_core::stash::StashKind;
 use smooth_core::store::{self, KeptTimer};
@@ -67,6 +68,10 @@ pub enum Tick {
     Towns,
     Rescan,
     Weather,
+    /// Ask for what the weather map shows.
+    Map,
+    /// The time on it goes on.
+    Play,
     Calendars,
     Github,
     Limits,
@@ -658,6 +663,22 @@ impl App {
                     self.after(Tick::Weather, 30 * 60_000);
                 }
             }
+            Tick::Map => {
+                if let (Some(What::Map), Some(v)) = (self.panel(), self.st.map.view) {
+                    jobs::map(&self.link, v);
+                }
+            }
+            Tick::Play => {
+                let open = self.panel() == Some(&What::Map);
+                let m = &mut self.st.map;
+                let last = m.forecast().map_or(0.0, |f| f.last());
+                m.playing &= open && m.hour < last;
+                if m.playing {
+                    m.hour = (m.hour + 0.2).min(last);
+                    self.after(Tick::Play, 90);
+                }
+                self.dirty |= topic::WEATHER;
+            }
             Tick::Calendars => {
                 let urls = self.st.cfg.feeds.calendars.clone();
                 if !urls.is_empty() {
@@ -1098,6 +1119,18 @@ impl App {
                 // Perhaps there is no network yet.
                 None => self.later(Tick::Weather, 60_000),
             },
+            Msg::Map(v, f) => {
+                // The town may be another one by now.
+                if st.map.view.is_some_and(|n| map::View { zoom: v.zoom, ..n } == v) {
+                    match f {
+                        Some(f) => {
+                            st.map.known.insert(v.zoom, (Instant::now(), Rc::new(f)));
+                        }
+                        None => st.map.failed |= st.map.view == Some(v) && st.map.forecast().is_none(),
+                    }
+                    self.dirty |= topic::WEATHER;
+                }
+            }
             Msg::Towns(v) => {
                 st.towns = v;
                 self.dirty |= topic::VIEW;
@@ -1628,11 +1661,14 @@ impl App {
         });
         let island = match &what {
             What::Widget(i) => *i,
-            What::Weather | What::Quick(_) => Island::Status,
+            What::Weather | What::Map | What::Quick(_) => Island::Status,
             What::Start if self.st.cfg.bar.floating_panels => Island::Apps,
             What::Windows(_) => Island::Apps,
             _ => Island::Pill,
         };
+        // From the forecast to the map and back it stays where it is.
+        let same = |w: &What| matches!(w, What::Weather | What::Map);
+        let from = from.or_else(|| self.shown.panel.as_ref().filter(|p| p.monitor == monitor && same(&p.what) && same(&what)).map(|p| p.from));
         let from = from.or_else(|| {
             let s = self.screen(monitor)?;
             if !self.st.cfg.bar.floating_panels || crate::overlay::panel_owner(&what).is_none() {
@@ -1726,6 +1762,10 @@ impl App {
                     _ => {}
                 }
             }
+            What::Map => {
+                (self.st.map.hour, self.st.map.playing, self.st.map.failed) = (0.0, false, false);
+                self.aim_map(0);
+            }
             What::Widget(Island::Wallpaper) => jobs::wallpapers(&self.link),
             What::Widget(Island::Ai) => self.after(Tick::Limits, 0),
             What::Widget(Island::ScreenTime) => {
@@ -1745,6 +1785,34 @@ impl App {
                 self.st.claude_ready = crate::install::claude_ready();
             }
             _ => {}
+        }
+    }
+    /// Point the weather map at the town. What is missing is asked for in `ms`.
+    fn aim_map(&mut self, ms: u64) {
+        let Some(ctx) = self.screen(self.st.monitor).map(|s| s.ctx) else { return };
+        let w = &self.st.cfg.weather;
+        let Some(v) = w.town.as_ref().map(|t| crate::views::map::view(t, w.zoom, ctx)) else { return };
+        let m = &mut self.st.map;
+        if m.view != Some(v) {
+            if m.view.is_none_or(|o| map::View { zoom: v.zoom, ..o } != v) {
+                m.known.clear();
+            }
+            (m.view, m.base, m.failed) = (Some(v), Rc::new(map::Base::new(&v, crate::views::map::ROUND)), false);
+        }
+        // It is about the hours from now on.
+        m.known.retain(|_, k| k.0.elapsed() < Duration::from_secs(20 * 60));
+        if m.forecast().is_none() {
+            m.playing = false;
+            self.later(Tick::Map, ms);
+        }
+        self.dirty |= topic::WEATHER;
+    }
+    pub fn zoom_map(&mut self, by: isize) {
+        let old = self.st.cfg.weather.zoom;
+        self.set(|c| c.weather.zoom = c.weather.zoom.saturating_add_signed(-by));
+        if self.st.cfg.weather.zoom != old {
+            // Somebody who goes on turning the wheel does not need what lies between.
+            self.aim_map(350);
         }
     }
     /// Close what is open. `back`: return the keyboard to whoever had it.
@@ -1811,7 +1879,7 @@ impl App {
     }
     /// Whether this is already open, in any of its variants.
     pub fn is_open(&self, w: &What, monitor: isize) -> bool {
-        self.shown.panel.as_ref().is_some_and(|p| p.monitor == monitor && (p.what == *w || matches!((&p.what, w), (What::Quick(_), What::Quick(_)))))
+        self.shown.panel.as_ref().is_some_and(|p| p.monitor == monitor && (p.what == *w || matches!((&p.what, w), (What::Quick(_), What::Quick(_)) | (What::Settings(_), What::Settings(_)) | (What::Map, What::Weather))))
     }
 
     // Things that happen to the user.
@@ -2139,6 +2207,7 @@ impl App {
         }
         if was.weather.town != now.weather.town {
             self.st.weather = None;
+            self.st.map = Map::default();
             self.st.towns.clear();
             self.later(Tick::Weather, 0);
         }

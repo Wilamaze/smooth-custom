@@ -349,6 +349,33 @@ impl<'a> Painter<'a> {
             unsafe { self.dc.DrawGeometry(&g, &b, width, &self.gfx.shared.round) }
         }
     }
+    /// Areas with straight edges, as one: where two of them overlap there is a hole.
+    pub fn areas(&self, shapes: &[Vec<(f32, f32)>], col: Color) {
+        let g = self.path(|s| unsafe {
+            s.SetFillMode(D2D1_FILL_MODE_ALTERNATE);
+            for p in shapes.iter().filter(|p| p.len() > 2) {
+                s.BeginFigure(v2(p[0].0, p[0].1), D2D1_FIGURE_BEGIN_FILLED);
+                s.AddLines(&p[1..].iter().map(|q| v2(q.0, q.1)).collect::<Vec<_>>());
+                s.EndFigure(D2D1_FIGURE_END_CLOSED);
+            }
+        });
+        if let (Some(g), Some(b)) = (g, self.brush(col)) {
+            unsafe { self.dc.FillGeometry(&g, &b, None) }
+        }
+    }
+    /// Lines from point to point.
+    pub fn lines(&self, lines: &[Vec<(f32, f32)>], width: f32, col: Color) {
+        let g = self.path(|s| unsafe {
+            for p in lines.iter().filter(|p| p.len() > 1) {
+                s.BeginFigure(v2(p[0].0, p[0].1), D2D1_FIGURE_BEGIN_HOLLOW);
+                s.AddLines(&p[1..].iter().map(|q| v2(q.0, q.1)).collect::<Vec<_>>());
+                s.EndFigure(D2D1_FIGURE_END_OPEN);
+            }
+        });
+        if let (Some(g), Some(b)) = (g, self.brush(col)) {
+            unsafe { self.dc.DrawGeometry(&g, &b, width, &self.gfx.shared.round) }
+        }
+    }
     /// One line, vertically centred in `a`, ending with an ellipsis when it does not fit.
     pub fn text(&self, s: &str, a: Rect, t: TextStyle) {
         if let Some(cut) = self.gfx.shared.cut.borrow_mut().as_mut() {

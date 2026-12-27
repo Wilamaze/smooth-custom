@@ -19,7 +19,7 @@ pub const PREVIEW: (f32, f32) = (230.0, 170.0);
 pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
     let max = ctx.h - 90.0;
     match w {
-        What::Weather => (400.0, 376.0),
+        What::Weather => (400.0, (285.0 + 27.0 * st.cfg.weather.days as f32).min(max)),
         What::Windows(id) => {
             let n = st.windows_on(id, ctx.monitor).len().max(1);
             let cols = n.min(4) as f32;
@@ -193,8 +193,17 @@ fn top(ui: &mut Ui, mut a: Rect, memory: bool) {
     }
 }
 
+/// Below the forecast and the map: the way from one to the other, and to the settings.
+pub fn weather_foot(ui: &mut Ui, mut r: Rect, map: bool) {
+    let set = r.cut_right(34.0);
+    r.cut_right(8.0);
+    ui.segments(r, &[("Forecast".into(), !map, Act::Open(What::Weather)), ("Map".into(), map, Act::Open(What::Map))]);
+    ui.icon_button(set, g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::Feeds)));
+}
 fn weather(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
+    weather_foot(ui, a.cut_bottom(34.0), false);
+    a.cut_bottom(8.0);
     let Some(w) = &st.weather else { return };
     let town = st.cfg.weather.town.as_ref().map_or("", |t| t.name.as_str());
     let mut h = a.cut_top(64.0);
@@ -206,7 +215,7 @@ fn weather(ui: &mut Ui, mut a: Rect) {
     a.cut_top(8.0);
     let row = a.cut_top(24.0).columns(3, 4.0);
     for (r, (l, v)) in
-        row.into_iter().zip([(tr("Feels like"), degrees(st, w.feels)), (tr("Wind"), format!("{:.0} {}", w.wind, tr("km/h"))), (tr("Humidity"), smooth_core::i18n::percent(w.humidity.round()))])
+        row.into_iter().zip([(tr("Feels like"), degrees(st, w.feels)), (tr("Wind"), st.cfg.weather.speed(w.wind)), (tr("Humidity"), smooth_core::i18n::percent(w.humidity.round()))])
     {
         let lw = ui.p.measure(l, 12.0, 400) + 5.0;
         ui.text(l, r, 12.0, 400, c.faint);
@@ -215,15 +224,15 @@ fn weather(ui: &mut Ui, mut a: Rect) {
     a.cut_top(10.0);
     let hours = a.cut_top(92.0);
     ui.card(hours);
-    for (r, (h, t, s, rain)) in hours.inset(8.0, 8.0).columns(7, 0.0).into_iter().zip(w.hours.iter().step_by(2)) {
+    for (r, (h, t, s, rain)) in hours.inset(8.0, 8.0).columns(7, 0.0).into_iter().zip(w.hours.iter().step_by(st.cfg.weather.step)) {
         ui.center(&st.clock(*h as i64 * 60), rect(r.x, r.y, r.w, 16.0), 10.8, 400, c.faint);
         ui.p.text(sky_glyph(*s, (6..21).contains(h)), rect(r.x, r.y + 18.0, r.w, 24.0), Ui::style(17.0, 400, c.text, smooth_compose::Align::Center));
         ui.center(&degrees(st, *t), rect(r.x, r.y + 43.0, r.w, 18.0), 13.0, 600, c.text);
         ui.center(&if *rain >= 10.0 { smooth_core::i18n::percent(rain.round()) } else { String::new() }, rect(r.x, r.y + 61.0, r.w, 14.0), 10.5, 400, c.accent);
     }
     a.cut_top(10.0);
-    let (lo, hi) = w.days.iter().take(5).fold((f32::MAX, f32::MIN), |m, d| (m.0.min(d.1), m.1.max(d.2)));
-    for (n, (d, l, h, s)) in w.days.iter().take(5).enumerate() {
+    let (lo, hi) = w.days.iter().take(st.cfg.weather.days).fold((f32::MAX, f32::MIN), |m, d| (m.0.min(d.1), m.1.max(d.2)));
+    for (n, (d, l, h, s)) in w.days.iter().take(st.cfg.weather.days).enumerate() {
         let mut r = a.cut_top(27.0);
         let name = if n == 0 { tr("Today").to_string() } else { capital(weekday(d.weekday())) };
         ui.text(&name, r.cut_left(108.0), 13.0, 400, c.text);

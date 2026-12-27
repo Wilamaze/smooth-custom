@@ -403,6 +403,23 @@ impl App {
                 self.set_field(None);
                 self.set(|c| c.weather.town = Some(t));
             }
+            Act::MapZoom(by) => self.zoom_map(by),
+            Act::MapPlay => {
+                let m = &mut self.st.map;
+                if let Some(last) = m.forecast().map(|f| f.last()) {
+                    m.playing ^= true;
+                    if m.playing && m.hour >= last {
+                        m.hour = 0.0;
+                    }
+                    self.dirty |= topic::WEATHER;
+                    self.later(Tick::Play, 0);
+                }
+            }
+            Act::MapAgain => {
+                self.st.map.failed = false;
+                self.dirty |= topic::WEATHER;
+                self.later(Tick::Map, 0);
+            }
             Act::Set(f) => self.set(|c| f(c)),
             Act::Autostart(on) => {
                 if let Err(e) = crate::install::set_autostart(on) {

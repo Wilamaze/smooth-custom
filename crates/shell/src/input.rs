@@ -621,6 +621,14 @@ impl App {
             }
             Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
+            Slide::Hour => {
+                let m = &mut self.st.map;
+                if let Some(last) = m.forecast().map(|f| f.last()) {
+                    // A full hour is what people look for; it is where there are numbers, too.
+                    (m.hour, m.playing) = ((last * v).round(), false);
+                    self.dirty |= topic::WEATHER;
+                }
+            }
         }
     }
     fn slide_end(&mut self, s: &Slide) {
@@ -729,6 +737,15 @@ impl App {
             if steps != 0 {
                 self.turned -= steps * 60;
                 self.volume(steps);
+            }
+            return;
+        }
+        if self.screens[n].surface(slot).is_some_and(|s| s.what == What::Map) {
+            self.turned += delta;
+            let steps = self.turned / 120;
+            if steps != 0 {
+                self.turned -= steps * 120;
+                self.zoom_map(steps as isize);
             }
             return;
         }

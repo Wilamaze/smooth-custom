@@ -55,6 +55,12 @@ choice!(MotionStyle { Springy, Calm });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
 choice!(Clock { Auto, H24, H12 });
 choice!(Units { Celsius, Fahrenheit });
+choice!(Speed { Kmh, Mph, Ms, Knots });
+choice!(Depth { Mm, Inch });
+choice!(
+    /// What the weather map shows.
+    Layer { Rain, Temperature, Wind }
+);
 choice!(Size { Normal, Small, Large, Larger });
 choice!(Engine { Google, DuckDuckGo, Bing, Brave });
 
@@ -206,6 +212,8 @@ pub struct Bar {
     pub start_pins: Option<Vec<String>>,
     /// Persistent notification icon identities, in the order they were pinned.
     pub tray_pins: Vec<String>,
+    /// The button for the settings next to the clock.
+    pub cog: bool,
 }
 
 impl Bar {
@@ -246,6 +254,46 @@ pub struct Home {
 pub struct WeatherCfg {
     pub town: Option<Town>,
     pub units: Units,
+    /// `None`: what goes with the unit of the temperature.
+    pub wind: Option<Speed>,
+    pub rain: Option<Depth>,
+    /// Hours from one column of the forecast to the next.
+    pub step: usize,
+    pub days: usize,
+    /// What the map shows, and how much of the world.
+    pub layer: Layer,
+    pub zoom: usize,
+}
+impl WeatherCfg {
+    pub fn wind(&self) -> Speed {
+        self.wind.unwrap_or(if self.units == Units::Fahrenheit { Speed::Mph } else { Speed::Kmh })
+    }
+    pub fn rain(&self) -> Depth {
+        self.rain.unwrap_or(if self.units == Units::Fahrenheit { Depth::Inch } else { Depth::Mm })
+    }
+    /// From km/h, with the unit.
+    pub fn speed(&self, kmh: f32) -> String {
+        let (k, unit) = match self.wind() {
+            Speed::Kmh => (1.0, crate::i18n::tr("km/h")),
+            Speed::Mph => (0.621_371, "mph"),
+            Speed::Ms => (1.0 / 3.6, "m/s"),
+            Speed::Knots => (0.539_957, "kn"),
+        };
+        format!("{:.0} {unit}", kmh * k)
+    }
+    /// From millimetres in an hour, with the unit.
+    pub fn depth(&self, mm: f32) -> String {
+        let s = match self.rain() {
+            Depth::Mm if mm >= 9.95 => format!("{mm:.0} mm/h"),
+            Depth::Mm => format!("{mm:.1} mm/h"),
+            Depth::Inch => format!("{:.2} in/h", mm / 25.4),
+        };
+        if crate::i18n::decimal_comma() {
+            s.replace('.', ",")
+        } else {
+            s
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -408,6 +456,7 @@ impl Default for Bar {
             icons: BTreeMap::new(),
             start_pins: None,
             tray_pins: vec![],
+            cog: true,
         }
     }
 }
@@ -418,7 +467,7 @@ impl Default for Home {
 }
 impl Default for WeatherCfg {
     fn default() -> Self {
-        Self { town: None, units: Units::Celsius }
+        Self { town: None, units: Units::Celsius, wind: None, rain: None, step: 2, days: 5, layer: Layer::Rain, zoom: 1 }
     }
 }
 impl Default for SearchCfg {
@@ -513,6 +562,9 @@ impl Config {
             self.look.accent.clear();
         }
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
+        self.weather.step = self.weather.step.clamp(1, 3);
+        self.weather.days = self.weather.days.clamp(3, 7);
+        self.weather.zoom = self.weather.zoom.min(crate::map::ZOOMS.len() - 1);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
     }
     pub fn load(path: &Path) -> Config {
@@ -629,6 +681,17 @@ mod tests {
         let copy = p.with_extension("broken.toml");
         assert_eq!(std::fs::read_to_string(&copy).unwrap(), "[look\ntint = 0.5");
         let _ = (std::fs::remove_file(p), std::fs::remove_file(copy));
+    }
+    #[test]
+    fn units_of_the_weather_go_together_until_one_is_chosen() {
+        let mut w = Config::parse("[weather]\nunits = \"fahrenheit\"").weather;
+        assert_eq!((w.speed(16.0), w.depth(2.54)), ("10 mph".into(), "0.10 in/h".into()));
+        w.wind = Some(Speed::Knots);
+        assert_eq!(w.speed(18.52), "10 kn");
+        w.units = Units::Celsius;
+        assert_eq!((w.speed(18.52), w.depth(2.5), w.depth(12.4)), ("10 kn".into(), "2.5 mm/h".into(), "12 mm/h".into()));
+        assert_eq!(WeatherCfg::default().speed(9.6), "10 km/h");
+        assert_eq!(Config::parse("[weather]\nzoom = 99\ndays = 0\nstep = 0").weather.zoom, crate::map::ZOOMS.len() - 1);
     }
     #[test]
     fn values_are_clamped() {

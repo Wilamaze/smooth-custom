@@ -5,6 +5,7 @@ use smooth_core::date::{self, Date};
 use smooth_core::feeds::{self, Town, Weather};
 use smooth_core::i18n::tr;
 use smooth_core::ics::{self, Event};
+use smooth_core::map;
 use smooth_core::removal::Remove;
 use smooth_core::stash::{is_shot, Picture, StashKind};
 use smooth_core::usage::{self, Plan};
@@ -52,6 +53,8 @@ pub enum Msg {
     Recent(Vec<(String, String)>),
     Files(String, Vec<os::files::Hit>),
     Weather(Option<Weather>),
+    /// The forecast for a piece of the map, if it came.
+    Map(map::View, Option<map::Forecast>),
     Towns(Vec<Town>),
     Events(Vec<Event>, std::collections::HashMap<String, Fetched>),
     Release(crate::update::Answer),
@@ -324,6 +327,10 @@ pub fn weather(link: &Link, t: &Town) {
     let link = link.clone();
     thread("weather", move || link.send(Msg::Weather(os::web::get(&url).ok().and_then(|j| feeds::weather(&j)))));
 }
+pub fn map(link: &Link, v: map::View) {
+    let link = link.clone();
+    thread("map", move || link.send(Msg::Map(v, os::web::get(&v.address()).ok().and_then(|j| map::forecast(&j)))));
+}
 pub fn towns(link: &Link, name: &str) {
     // It knows `zh`, but not `zh-tw`.
     let lang = smooth_core::i18n::language_code().split('-').next().unwrap_or("en");
@@ -551,4 +558,23 @@ pub fn choose_icon(link: &Link, id: String) {
             link.send(Msg::ChosenIcon(id, p));
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// Needs the network, so it only runs when it is asked for: before a release.
+    #[test]
+    #[ignore]
+    fn the_weather_service_knows_the_map() {
+        let town = Town { name: String::new(), region: String::new(), lat: 38.9, lon: -77.04 };
+        for zoom in [0, map::ZOOMS.len() - 1] {
+            let v = map::View::new(&town, zoom, 524.0, 320.0);
+            let f = map::forecast(&os::web::get(&v.address()).unwrap()).unwrap();
+            assert_eq!(f.last(), map::HOURS as f32);
+            assert!((os::util::now() - 5 * 3600 - f.start).abs() < 2 * 3600 + 3600);
+            assert!(f.hours.iter().flatten().all(|s| (-60.0..60.0).contains(&s.temp) && s.wind < 400.0));
+            assert!(f.hours[0].iter().any(|s| s.temp != f.hours[0][0].temp));
+        }
+    }
 }

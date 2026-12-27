@@ -23,6 +23,8 @@ blocks it, leave it blocked and open an issue here.
 - Start has folders, all apps by letter, and a place for hidden apps. It has no pins of its own.
 - The settings have a search, and can be moved and resized.
 - The lists in the home panel can be minimized.
+- The weather has a map of the area with rain, temperature and wind, and units for all of them.
+- There is a settings button next to the clock.
 - Calendars, such as a shared Apple calendar, show whether they could be read.
 - It looks for updates only when you click the button. GitHub activity was taken out.
 
@@ -31,7 +33,8 @@ blocks it, leave it blocked and open an issue here.
 - It watches the keyboard for shortcuts such as the Windows key and Alt+Tab.
 - It reads notifications to show them. It keeps a clipboard history on the PC, which can be switched off in the settings.
 - It goes online for the weather (Open-Meteo) once you search for a town, for calendar links you add, and to GitHub when you
-  check for updates. The town you search for and its coordinates go to Open-Meteo.
+  check for updates. The town you search for and its coordinates go to Open-Meteo, and when
+  you open the weather map also those of points around it.
 
 ## How releases are made
 
@@ -42,3 +45,6 @@ Windows and publishes it. Whether a download was really built here can be checke
 ## License
 
 GPL-3.0, like the original. See [LICENSE](LICENSE).
+
+Weather data by [Open-Meteo](https://open-meteo.com/) (CC BY 4.0). The outlines of the map are made with
+[Natural Earth](https://www.naturalearthdata.com/) (public domain).
