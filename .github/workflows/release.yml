@@ -51,7 +51,10 @@ jobs:
       - name: The buttons of another program are found and pressed
         run: cargo test --locked -p smooth-platform -- --ignored --nocapture presses_buttons_in_a_page 2>&1 | tee press.txt || { tail -4 press.txt | tr '\r\n' '  ' | sed 's/^/::error::/'; exit 1; }
       - name: Windows can give one app a microphone of its own
-        run: cargo test --locked -p smooth-platform -- --ignored --nocapture windows_gives_apps_devices_of_their_own 2>&1 | tee devices.txt || { grep -A3 panicked devices.txt | head -8 | tr '\r\n' '  ' | sed 's/^/::error::/'; exit 1; }
+        run: |
+          # Servers have the sound switched off.
+          net start audiosrv || true
+          cargo test --locked -p smooth-platform -- --ignored --nocapture windows_gives_apps_devices_of_their_own 2>&1 | tee devices.txt || { grep -A3 panicked devices.txt | head -8 | tr '\r\n' '  ' | sed 's/^/::error::/'; exit 1; }
       - name: Walk through every panel on a real screen
         env:
           SMOOTH_TEST: 1

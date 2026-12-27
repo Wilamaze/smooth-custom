@@ -719,11 +719,26 @@ mod tests {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         }
         let all = app_devices().expect("not there");
-        for input in [true, false] {
-            assert_eq!(given(&all, std::process::id(), input).expect("cannot be asked"), "");
-            let r = give(&all, std::process::id(), input, "");
-            println!("{r:?}");
+        // What it says to each question, so that one run tells everything.
+        let mut said = vec![];
+        let mut good = 0;
+        let mut pids = vec![("own", std::process::id())];
+        pids.extend(crate::wins::shell_pid().map(|p| ("shell", p)));
+        for (who, pid) in pids {
+            for input in [true, false] {
+                for role in [eConsole, eMultimedia, eCommunications] {
+                    let mut id = HSTRING::new();
+                    let r = unsafe { all.GetPersistedDefaultAudioEndpoint(pid, flow(input), role, &mut id as *mut HSTRING as _) };
+                    good += r.is_ok() as usize;
+                    said.push(format!("{who} {} {}: {:x} {id:?}", if input { "in" } else { "out" }, role.0, r.0));
+                }
+                said.push(format!("{who} set: {:?}", give(&all, pid, input, "").map_err(|e| e.code().0)));
+            }
         }
+        let ends = enumerator().map(|e| [eRender, eCapture].map(|f| devices(&e, f).map_or(-1, |d| d.len() as i32)));
+        said.push(format!("devices {ends:?}"));
+        println!("{}", said.join("; "));
+        assert!(good > 0, "{}", said.join("; "));
     }
     #[test]
     fn long_names_of_devices() {

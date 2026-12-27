@@ -707,6 +707,14 @@ pub fn describe(exe: &str) -> String {
     read().unwrap_or_else(|| file_stem(exe))
 }
 
+/// The process that shows the desktop.
+#[cfg(test)]
+pub fn shell_pid() -> Option<u32> {
+    let mut pid = 0;
+    unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(windows::Win32::UI::WindowsAndMessaging::GetShellWindow(), Some(&mut pid)) };
+    (pid != 0).then_some(pid)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
