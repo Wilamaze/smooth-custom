@@ -26,6 +26,12 @@ impl Walk {
     }
     fn wait(&mut self, ms: u64) {
         let end = Instant::now() + Duration::from_millis(ms);
+        // Windows Server has them off, but most people do not.
+        if !self.a.st.look.animations {
+            self.a.st.look.animations = true;
+            self.a.look();
+            self.a.dirty |= topic::ALL;
+        }
         while Instant::now() < end {
             // Something is always due, so that a turn never waits for long.
             self.a.after(Tick::Second, 15);
