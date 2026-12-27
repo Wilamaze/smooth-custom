@@ -322,18 +322,27 @@ fn walks_through_everything() {
     w.close();
 
     w.at("magnified icons");
+    w.a.set(|c| (c.bar.labels, c.bar.previews) = (false, false));
     for big in [false, true] {
-        w.a.set(|c| (c.bar.magnify_by, c.bar.magnify_bar) = (1.0, big));
+        w.a.set(|c| (c.bar.magnify, c.bar.magnify_bar) = (true, big));
         w.wait(200);
-        let (r, rest) = (w.rect(APPS), w.rect(APPS).h);
+        let r = w.rect(APPS);
+        let high = |w: &Walk| w.a.screens[0].surface(APPS).unwrap().glass.target().rect.h / w.a.screens[0].scale;
+        let rest = high(&w);
+        let mut painted = 0;
         for i in 0..30 {
+            w.a.dirty = 0;
             w.move_to((r.x + 6.0 + (r.w - 12.0) * i as f32 / 29.0, r.cy()));
+            painted += (w.a.dirty != 0) as u32;
             w.wait(16);
         }
-        same!(w, w.rect(APPS).h > rest, big, "the bar did not do what it was told");
+        same!(w, painted, 0, "going from icon to icon paints something");
+        let more = crate::views::bar::swell(&w.a.st);
+        ok!(w, (high(&w) - rest - more).abs() < 1.0 && (more > 0.0) == big, "{} and {} at rest, wanted {more} more", high(&w), rest);
+        same!(w, w.rect(APPS), r, "only the background may grow");
         w.move_to((300.0, 300.0));
         w.wait(300);
-        same!(w, w.rect(APPS).h, rest);
+        same!(w, high(&w), rest);
     }
 
     w.at("small buttons");
@@ -408,4 +417,48 @@ fn walks_through_everything() {
         let bad = w.bad.join(" | ");
         panic!("{} things: {bad}", w.bad.len());
     }
+}
+
+/// How long the things take that somebody does all the time. It only tells; nothing depends on it.
+#[test]
+#[ignore]
+fn tells_how_fast_it_is() {
+    let mut w = Walk::new();
+    let sys = |n: &str| format!("C:\\Windows\\System32\\{n}.exe");
+    w.a.set(|c| c.bar.pins = Some(["notepad", "mspaint", "cmd", "taskmgr", "charmap", "mmc", "regedt32", "msinfo32"].map(sys).to_vec()));
+    w.a.set(|c| (c.bar.magnify, c.bar.labels, c.bar.previews) = (true, false, false));
+    w.a.after(Tick::Windows, 0);
+    w.wait(2500);
+    let r = w.rect(APPS);
+    let mut out = format!("{} apps; ", w.a.st.tasks.len());
+    let mut all = vec![];
+    for turn in 0..6 {
+        let n = (r.w / 3.0) as i32;
+        for i in 0..n {
+            let i = if turn % 2 == 0 { i } else { n - 1 - i };
+            let t = Instant::now();
+            w.move_to((r.x + 2.0 + i as f32 * 3.0, r.cy()));
+            w.a.settle();
+            all.push(t.elapsed().as_secs_f64() * 1000.0);
+            std::thread::sleep(Duration::from_millis(4));
+        }
+        w.move_to((300.0, 300.0));
+        w.wait(200);
+    }
+    all.sort_by(f64::total_cmp);
+    let sum: f64 = all.iter().sum();
+    out += &format!("moving over them: {:.2} ms each, 90% {:.2}, worst {:.2}; ", sum / all.len() as f64, all[all.len() * 9 / 10], all[all.len() - 1]);
+    for (name, what) in [("Start", What::Start), ("Home", What::Home), ("Quick", What::Quick(Quick::Main)), ("Look", What::Settings(Page::Look)), ("Bar", What::Settings(Page::Bar)), ("Switcher", What::Switcher)] {
+        let mut v = vec![];
+        for _ in 0..4 {
+            let t = Instant::now();
+            w.a.open(what.clone(), None, None);
+            w.a.settle();
+            v.push(t.elapsed().as_secs_f64() * 1000.0);
+            w.wait(500);
+            w.close();
+        }
+        out += &format!("{name} {:.1}/{:.1} ms; ", v[0], v[1..].iter().sum::<f64>() / 3.0);
+    }
+    println!("::notice::{out}");
 }

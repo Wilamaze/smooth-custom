@@ -1,6 +1,6 @@
 //! A piece of glass together with what is in it. Painting happens only here; everything that
 //! moves is handed to the compositor.
-use crate::state::{Field, State, What};
+use crate::state::{Act, Field, State, What};
 use crate::ui::{draw_sprite, Ctx, Drawn, Out, Spot, Sprite, Ui};
 use crate::views;
 use smooth_compose::glass::{fade, go, scale, zoom};
@@ -8,7 +8,7 @@ use smooth_compose::parts::{glide, soft_edges, Caret, Frame, Lens, Marquee, Wave
 use smooth_compose::play;
 use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Edge, Island};
+use smooth_core::config::Edge;
 use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Spring};
 use std::collections::{BTreeMap, HashMap};
@@ -55,8 +55,8 @@ pub enum Place {
 }
 
 /// The scrolled part. It is painted in strips, and only the ones near the view exist.
-/// How many places away from the pointer an icon begins to grow: only the one it is on, and a little the ones beside it.
-pub const REACH: f32 = 1.5;
+/// How far from the pointer icons begin to grow.
+const REACH: f32 = 92.0;
 
 struct Body {
     pal: Palette,
@@ -243,8 +243,8 @@ pub const STEP: f32 = 6.0;
 pub struct Page {
     /// The colours of the panel it is on.
     pal: Palette,
-    /// It has another height: nothing on it is to glide there.
-    still: bool,
+    /// The app under the pointer. Its dot is a bar.
+    over: Option<String>,
     root: ContainerVisual,
     above: ContainerVisual,
     chrome: Layer,
@@ -275,7 +275,7 @@ impl Page {
         glass.above.Children()?.InsertAtTop(&above)?;
         Ok(Page {
             pal: cx.st.pal,
-            still: false,
+            over: None,
             root,
             above,
             chrome,
@@ -315,8 +315,6 @@ impl Page {
         let k = cx.scale;
         self.pal = cx.st.paint(w);
         let p = px(at, k);
-        // A bar that has only become higher keeps its foot where it is, and so do the pictures that stand on it.
-        self.still = p.h != self.size.h && self.size.h > 0.0 && matches!(w, What::Island(Island::Apps));
         if (p.w, p.h) != (self.size.w, self.size.h) {
             self.size = p;
             glass.pin(&self.root, p.w, p.h)?;
@@ -464,7 +462,7 @@ impl Page {
         let first = self.sprites.is_empty();
         let mut old = std::mem::take(&mut self.sprites);
         for s in &list {
-            let r = px(s.r, k);
+            let r = px(self.dash(s), k);
             let was = old.remove(&s.key);
             let fresh = was.is_none();
             let mut live = was.unwrap_or(Live { sprite: s.clone(), pic: None, dot: None });
@@ -480,7 +478,7 @@ impl Page {
                     if live.sprite.draw != s.draw {
                         d.color(cx.gfx, *col)?;
                     }
-                    d.go(r, q, cx.motion.follow().filter(|_| !self.still), cx.motion.content_in())?;
+                    d.go(r, q, cx.motion.follow(), cx.motion.content_in())?;
                 }
                 _ => {
                     let changed = live.sprite.draw != s.draw || live.sprite.r.w != s.r.w;
@@ -510,11 +508,11 @@ impl Page {
                     if fresh && s.magnify {
                         holder.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: self.ground(cx, r.h), Z: 0.0 })?;
                         if cx.st.cfg.bar.magnify && !cx.motion.reduced {
-                            cx.lens.attach(&holder.cast()?, REACH * cx.st.cfg.bar.slot() * k, 1.0 + cx.st.cfg.bar.swell() / s.r.w.max(1.0))?;
+                            cx.lens.attach(&holder.cast()?, REACH * k, views::bar::growth(&cx.st.cfg.bar))?;
                         }
                     }
                     if self.held.as_deref() != Some(&s.key) {
-                        glide(holder, r.x, r.y, cx.motion.follow().filter(|_| !fresh && !self.still))?;
+                        glide(holder, r.x, r.y, cx.motion.follow().filter(|_| !fresh))?;
                     }
                     if fresh && !first {
                         fade(holder, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
@@ -539,6 +537,27 @@ impl Page {
             self.gone.push((self.above.clone(), v, Instant::now() + out));
         }
         self.out.sprites = list;
+        Ok(())
+    }
+    /// Where a sprite belongs. The dot under the pointer is wider.
+    fn dash(&self, s: &Sprite) -> Rect {
+        match &self.over {
+            Some(o) if s.key.strip_prefix(views::bar::DOTS) == Some(o) => rect(s.r.cx() - views::bar::DASH / 2.0, s.r.y, views::bar::DASH, s.r.h),
+            _ => s.r,
+        }
+    }
+    /// The pointer is at another app: only two dots change, and nothing is painted for that.
+    fn point_at(&mut self, cx: &Cx, app: Option<String>) -> Result<()> {
+        if self.over == app {
+            return Ok(());
+        }
+        let was = std::mem::replace(&mut self.over, app);
+        for a in [&was, &self.over].into_iter().flatten() {
+            if let Some((d, s)) = self.sprites.get(&format!("{}{a}", views::bar::DOTS)).and_then(|l| Some((l.dot.as_ref()?, &l.sprite))) {
+                let r = px(self.dash(s), cx.scale);
+                d.go(r, r.h / 2.0, cx.motion.follow(), cx.motion.content_in())?;
+            }
+        }
         Ok(())
     }
     /// Put a held sprite under the pointer.
@@ -690,6 +709,8 @@ impl Page {
 
     pub fn hover(&mut self, cx: &Cx, p: Option<Place>) -> Result<()> {
         let k = cx.scale;
+        let app = p.and_then(|p| self.spot(p)).and_then(|s| if let Act::App(id) = &s.act { Some(id.clone()) } else { None });
+        self.point_at(cx, app)?;
         let glow = p.and_then(|p| self.spot(p).and_then(|s| Some((p, s.lit.unwrap_or(s.r), s.glow?))));
         let (time, spring) = (cx.motion.content_in().mul_f32(0.6), cx.motion.feedback());
         // Within a list the highlight slides, across the page it does not.
@@ -729,10 +750,6 @@ impl Page {
         Ok(())
     }
 
-    /// The page has another size and lost its highlight on the way.
-    pub fn regain(&mut self, cx: &Cx, p: Place) -> Result<()> {
-        if self.hover.is_some() { Ok(()) } else { self.hover(cx, Some(p)) }
-    }
     /// The frame that shows where the keyboard is.
     pub fn focus(&mut self, cx: &Cx, w: &What, p: Option<Place>) -> Result<()> {
         if let Some(f) = &self.focus {
@@ -842,6 +859,8 @@ pub struct Surface {
     old: Vec<(Page, Instant)>,
     /// Where it is or is heading, in units of the interface.
     pub rect: Rect,
+    /// How much higher only its background is.
+    swell: f32,
     style: GlassStyle,
 }
 
@@ -854,13 +873,23 @@ impl Surface {
         }
         glass.style(style, &cx.st.paint(what))?;
         glass.set_anchor(anchor.0, anchor.1)?;
-        let mut s = Surface { what: what.clone(), key: views::key(cx.st, what), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r, style: style.clone() };
+        let mut s = Surface { what: what.clone(), key: views::key(cx.st, what), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r, swell: 0.0, style: style.clone() };
         s.glass.move_to(s.shape(cx, r), None)?;
         s.page.paint(cx, &s.glass, what, r, false)?;
         Ok(s)
     }
     fn shape(&self, cx: &Cx, r: Rect) -> Shape {
-        Shape { rect: px(r, cx.scale), radius: views::radius(cx.st, &self.what, r.h) * cx.scale }
+        let more = if matches!(self.what, What::Island(_)) { self.swell } else { 0.0 };
+        let up = if cx.st.cfg.bar.edge == Edge::Bottom { more } else { 0.0 };
+        Shape { rect: px(rect(r.x, r.y - up, r.w, r.h + more), cx.scale), radius: views::radius(cx.st, &self.what, r.h) * cx.scale }
+    }
+    /// Its background gets higher, away from the edge of the screen. What is on it stays where it is and is not painted again.
+    pub fn swell(&mut self, cx: &Cx, by: f32) -> Result<()> {
+        if self.swell == by {
+            return Ok(());
+        }
+        self.swell = by;
+        self.glass.move_to(self.shape(cx, self.rect), cx.motion.follow())
     }
     /// Show `what` at `r`. Paints only when `dirty` touches what is shown.
     pub fn update(&mut self, cx: &Cx, what: &What, r: Rect, dirty: u32, spring: Option<Spring>) -> Result<()> {

@@ -166,7 +166,6 @@ pub enum Slide {
     Round,
     IconSize,
     /// How large icons get under the pointer.
-    Magnify,
     /// The time on the weather map.
     Hour,
     /// How much of the picture behind the panels shows.
@@ -346,6 +345,8 @@ pub enum Act {
     Mix(Option<Mix>),
     MixNew,
     Accent(&'static str),
+    /// Back to the one that comes with the colours.
+    AccentWith,
     /// Change something about the look that goes with the colours.
     Dress(fn(&mut Colors)),
     Finer,
@@ -565,6 +566,8 @@ pub struct State {
     /// Local time in seconds.
     pub now: i64,
     pub user: String,
+    /// The picture that goes with the account in Windows.
+    pub face: Option<Rc<Bitmap>>,
 
     pub apps: Vec<os::apps::App>,
     pub wins: Vec<os::wins::Win>,
@@ -648,8 +651,6 @@ pub struct State {
     pub choosing: bool,
     /// The pointer goes along the letters of Start.
     pub sliding: bool,
-    /// The screen on which the pointer is over the apps, and the app it is on, if any.
-    pub over: Option<(isize, Option<String>)>,
     /// Sums and what they came to.
     pub tape: Vec<(String, String)>,
     pub notes_kept: Vec<Note>,
@@ -781,6 +782,7 @@ impl State {
             accent,
             now,
             user: String::new(),
+            face: None,
             apps: vec![],
             wins: vec![],
             owner: Default::default(),
@@ -844,7 +846,6 @@ impl State {
             part: None,
             tiles: 0,
             choosing: false,
-            over: None,
             sliding: false,
             tape: vec![],
             notes_kept: vec![],

@@ -25,6 +25,8 @@ use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 pub enum Msg {
     Key(os::keys::Key),
     Track(Option<os::media::Track>),
+    /// The file with the picture of the account, and the picture.
+    Face(Option<String>, Option<Pixels>),
     Players(Vec<os::media::Player>),
     Levels([f32; os::audio::BANDS]),
     Sound(os::audio::Sound),
@@ -344,6 +346,17 @@ pub fn picture(link: &Link, path: &str) {
     thread("picture", move || {
         let p = os::image::load(&path, 1400).ok();
         link.send(Msg::Picture(path, p));
+    });
+}
+/// The picture of the account, unless it is the one that is there already.
+pub fn face(link: &Link, known: Option<String>) {
+    let link = link.clone();
+    thread("face", move || {
+        let now = os::util::user_picture();
+        if now != known {
+            let p = now.as_ref().and_then(|p| os::image::load(p, 192).ok());
+            link.send(Msg::Face(now, p));
+        }
     });
 }
 pub fn choose_picture(link: &Link) {

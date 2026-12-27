@@ -308,10 +308,6 @@ impl App {
             return;
         }
         let was = std::mem::replace(&mut self.hover, hit);
-        if over_apps || matches!(was, Some((_, Slot::Bar(Island::Apps), _))) {
-            // The dots.
-            self.dirty |= topic::SIZE;
-        }
         // Another surface than before: that one loses its highlight.
         if let Some((w, slot, _)) = was.filter(|w| hit.is_none_or(|h| (h.0, h.1) != (w.0, w.1))) {
             if let Some(k) = self.index(w) {
@@ -320,7 +316,7 @@ impl App {
                     self.screens[k].lift(&self.st, i, false, self.motion);
                 }
                 if slot == Slot::Bar(Island::Apps) {
-                    self.screens[k].magnify(None, self.motion);
+                    self.screens[k].magnify(&self.st, None, self.motion);
                 }
             }
         }
@@ -330,7 +326,7 @@ impl App {
                 self.screens[n].lift(&self.st, i, true, self.motion);
             }
             if over_apps && !matches!(was, Some((w, Slot::Bar(Island::Apps), _)) if w == win) {
-                self.screens[n].magnify(at.map(|a| a.0), self.motion);
+                self.screens[n].magnify(&self.st, at.map(|a| a.0), self.motion);
             }
         }
         let spot = hit.and_then(|(_, s, p)| self.screens[n].spot(s, p?)).map(|(s, _)| s.clone());
@@ -390,7 +386,7 @@ impl App {
     }
     /// An icon of the bar as large as it is under the pointer, for what goes next to it.
     fn raised(&self, slot: Slot, r: Rect) -> Rect {
-        let by = crate::views::bar::rise(&self.st);
+        let by = crate::views::bar::swell(&self.st);
         if slot != Slot::Bar(Island::Apps) || by == 0.0 {
             return r;
         }
@@ -722,7 +718,6 @@ impl App {
             }
             Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
-            Slide::Magnify => self.set(|c| c.bar.magnify_by = 0.3 + 0.7 * v),
             Slide::Picture => self.set(|c| c.look.picture_strength = v.max(0.05)),
             Slide::Hour => {
                 let m = &mut self.st.map;

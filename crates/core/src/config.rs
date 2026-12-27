@@ -377,9 +377,7 @@ pub struct Bar {
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
     pub magnify: bool,
-    /// How much larger the icon under the pointer gets, 0.1–1.
-    pub magnify_by: f32,
-    /// The bar grows with them, instead of the icons coming out of it.
+    /// The bar grows with them. Without that they only get as large as the bar has room for.
     pub magnify_bar: bool,
     pub middle_click_closes: bool,
     pub labels: bool,
@@ -435,21 +433,8 @@ impl Bar {
 impl Bar {
     pub const ICON_SIZE_MIN: f32 = 16.0;
     pub const ICON_SIZE_MAX: f32 = 32.0;
-    /// The largest an icon gets, as a multiple of its size.
-    pub const MAGNIFY_MAX: f32 = 1.0;
-    /// What stays inside the bar, and where it begins to come out of it.
-    pub const GENTLE: f32 = 0.16;
-    pub const LARGE: f32 = 0.45;
-
-    /// How much an icon under the pointer grows, in units of the interface.
-    pub fn swell(&self) -> f32 {
-        if self.magnify { (self.icon_size * self.magnify_by).round() } else { 0.0 }
-    }
-    /// The room for each app: wide enough that two neighbours do not touch, however large they get.
-    pub fn slot(&self) -> f32 {
-        // The one next to the pointer has a little more than half of the growth.
-        (self.icon_size + self.swell() * 0.8 + 3.0).max(42.0).ceil()
-    }
+    /// How large the icon under the pointer gets.
+    pub const GROWTH: f32 = 1.4;
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -676,8 +661,7 @@ impl Default for Bar {
             reserve_space: true,
             icon_size: 26.0,
             magnify: true,
-            magnify_by: Bar::GENTLE,
-            magnify_bar: false,
+            magnify_bar: true,
             middle_click_closes: false,
             labels: true,
             previews: true,
@@ -807,13 +791,16 @@ fn older(mut t: toml::Table) -> toml::Table {
     look.insert("design".into(), Text(old(&now).map_or("classic", |n| n.1).into()));
     let parts = parts.into_iter().filter_map(|(k, d)| Some((k, Text(old(d.as_str()?)?.1.into())))).collect();
     look.insert("parts".into(), Table(parts));
-    if let Some(Table(bar)) = t.get_mut("bar") {
-        // Who wanted the bar to grow with them keeps the large ones.
-        if bar.get("magnify_bar").and_then(|b| b.as_bool()) != Some(true) {
-            bar.insert("magnify_by".into(), Float(Bar::GENTLE as f64));
+    t
+}
+/// From 2.1 to 2.4 there were several ways for the icons to grow, and none of them was good. Now there is the one from before.
+fn one_way_to_grow(t: &mut toml::Table) {
+    if let Some(toml::Value::Table(bar)) = t.get_mut("bar") {
+        if bar.remove("magnify_by").is_some() {
+            bar.insert("magnify".into(), true.into());
+            bar.insert("magnify_bar".into(), true.into());
         }
     }
-    t
 }
 impl Config {
     /// One bad value must not throw away the whole file, so each section is read on its own.
@@ -835,7 +822,9 @@ impl Config {
             }
             toml::Value::Table(good).try_into().unwrap_or_default()
         }
-        let t = &older(t);
+        let mut t = older(t);
+        one_way_to_grow(&mut t);
+        let t = &t;
         let mut c = Config {
             general: section(t, "general"),
             look: section(t, "look"),
@@ -873,7 +862,6 @@ impl Config {
         self.bar.tiles.retain(|t| !seen.contains(t) && { seen.push(*t); true });
         self.general.step = self.general.step.clamp(1, 20);
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
-        self.bar.magnify_by = if self.bar.magnify_by.is_finite() { self.bar.magnify_by.clamp(0.1, Bar::MAGNIFY_MAX) } else { Bar::GENTLE };
         self.look.picture_strength = if self.look.picture_strength.is_finite() { self.look.picture_strength.clamp(0.05, 1.0) } else { 0.35 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
@@ -1049,10 +1037,10 @@ mod tests {
         let c = Config::parse("[look]\ndesign = \"frost\"\naccent = \"#afd033\"\n[look.parts]\nhome = \"wire\"\nbar = \"dials\"\n[bar]\nmagnify_by = 0.45\n");
         assert_eq!((c.look.design, c.look.colors.clear, c.look.of(Part::Home), c.look.of(Part::Bar)), (Design::Classic, true, Design::List, Design::Gauges));
         assert!(c.look.colors_of(Some(Part::Home)).outline() && !c.look.colors.outline() && !c.look.colors_of(Some(Part::Bar)).clear);
-        assert_eq!((c.look.accent.as_str(), c.bar.magnify_by, c.look.themes.len()), ("#afd033", Bar::GENTLE, 0));
+        assert_eq!((c.look.accent.as_str(), c.bar.magnify, c.look.themes.len()), ("#afd033", true, 0));
         // What somebody has put together is there as a theme.
         let c = Config::parse("[look]\ndesign = \"steps\"\ntint = 0.3\naccent = \"#afd033\"\n[look.colors]\nback = \"#281638\"\nfade = \"#160c20\"\nround = 1.5\n[bar]\nmagnify_bar = true\nmagnify_by = 0.5\n");
-        assert_eq!((c.look.design, c.look.colors.back.as_str(), c.look.colors.round, c.look.colors.clear, c.bar.magnify_by), (Design::Equalizer, "#281638", 1.5, true, 0.5));
+        assert_eq!((c.look.design, c.look.colors.back.as_str(), c.look.colors.round, c.look.colors.clear), (Design::Equalizer, "#281638", 1.5, true));
         assert_eq!((c.look.themes.len(), c.look.theme(None)), (1, Some(0)));
         let c = Config::parse("[look]\ndesign = \"paper\"\n");
         assert_eq!((c.look.design, c.look.colors.back.as_str(), c.look.theme(None)), (Design::Classic, "#2b251d", Some(0)));
@@ -1060,7 +1048,7 @@ mod tests {
         let again = Config::parse(&toml::to_string_pretty(&c).unwrap());
         assert_eq!(c, again);
         let mut c = Config::default();
-        (c.look.design, c.bar.magnify_by) = (Design::Mosaic, 0.8);
+        c.look.design = Design::Mosaic;
         assert_eq!(c, Config::parse(&toml::to_string_pretty(&c).unwrap()));
         c.look.design = Design::Classic;
         assert_eq!(c, Config::parse(&toml::to_string_pretty(&c).unwrap()));
@@ -1075,5 +1063,14 @@ mod tests {
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
         c.bar.tiles.clear();
         assert!(Config::parse(&toml::to_string_pretty(&c).unwrap()).bar.tiles.is_empty());
+    }
+    #[test]
+    fn icons_grow_in_one_way() {
+        let c = Config::parse("[bar]\nmagnify = false\nmagnify_by = 0.16\nmagnify_bar = false\n");
+        assert!(c.bar.magnify && c.bar.magnify_bar, "what was tried before is forgotten once");
+        let mut c = Config::parse("[bar]\nmagnify = false\nmagnify_bar = false\n");
+        assert!(!c.bar.magnify && !c.bar.magnify_bar);
+        c.bar.magnify = true;
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }
 }

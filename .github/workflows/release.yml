@@ -59,6 +59,12 @@ jobs:
         env:
           SMOOTH_TEST: 1
         run: cargo test --locked -p smooth-shell -- --ignored --nocapture walks_through_everything 2>&1 | tee walk.txt || { grep -A3 panicked walk.txt | head -8 | tr '\r\n' '  ' | sed 's/^/::error::/'; exit 1; }
+      - name: How fast it is, just to know
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          SMOOTH_TEST: 1
+        run: cargo test --locked -p smooth-shell -- --ignored --nocapture tells_how_fast
       - run: cargo build --release --locked -p smooth-shell
       - name: It says what it should
         run: test "$(target/release/smooth.exe --version | tr -d '\r')" = "Smooth ${{ steps.version.outputs.version }}"

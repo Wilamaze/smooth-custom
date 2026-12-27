@@ -3,6 +3,23 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 2.4.1
+
+### Better
+
+- Icons grow under the pointer the way they did in 1.3, right with your hand. The bar grows around them, so no icon ever sticks out of it, and there is no box behind them any more. Settings, under Bar, has one switch for each instead of three sizes. If you had them off, they are on again after this update.
+- The bar is lighter to move over: going from app to app no longer paints it again, and every panel has fewer layers to draw.
+- Appearance is simpler. Colours are pictures with plain names, "Same as Windows" is one of them, and each brings its accent along. Auto takes you back to that accent. Solid, Frosted and Liquid are one choice now.
+- Liquid glass is clearer and has no outline.
+
+### New
+
+- Start shows the picture of your Windows account instead of a letter, if you have one.
+
+### Fixed
+
+- The song that plays is no longer listed a second time in the player and the home panel.
+
 ## 2.4.0
 
 ### New

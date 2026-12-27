@@ -345,7 +345,7 @@ impl Overlay {
         let parked = mine(&shown.parked).filter(|_| !panel.as_ref().is_some_and(|p| in_the_middle(&p.what)));
         let owner = panel.as_ref().and_then(|p| grows_from(st, p));
         // An island that is not on this screen cannot grow; then it floats.
-        let owner = owner.filter(|o| layout::islands(st, &sh, &mut self.ctx, None).iter().any(|i| i.0 == *o));
+        let owner = owner.filter(|o| self.bar.iter().any(|b| b.0 == *o) || layout::islands(st, &sh, &mut self.ctx, None).iter().any(|i| i.0 == *o));
         self.grown = owner;
         let grown = panel.as_ref().and_then(|p| Some((owner?, views::size(st, &sh, self.ctx, &p.what))));
         let mut places = layout::islands(st, &sh, &mut self.ctx, grown);
@@ -671,7 +671,7 @@ impl Overlay {
             v.push((0, y, self.m.w, y + strip, 0));
         }
         let resting: Vec<Rect> = self.bar.iter().filter(|b| self.side.shows(b.0) && matches!(b.1.what, What::Island(_))).map(|b| self.to_the_edge(st, b.0, b.1.rect)).collect();
-        for r in resting.into_iter().chain(self.out_of_the_bar(st)) {
+        for r in resting.into_iter() {
             let r = px(r, k);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, 0));
         }
@@ -690,12 +690,6 @@ impl Overlay {
         }
     }
 
-    /// Where the icon under the pointer is larger than the bar is high. It can be clicked there, too.
-    fn out_of_the_bar(&self, st: &State) -> Option<Rect> {
-        let by = views::bar::rise(st);
-        let r = self.surface(Slot::Bar(Island::Apps)).filter(|s| matches!(s.what, What::Island(_))).map(|s| s.rect).filter(|_| by > 0.0 && st.over.as_ref().is_some_and(|o| o.0 == self.m.id) && self.side.shows(Island::Apps))?;
-        Some(if st.cfg.bar.edge == Edge::Bottom { rect(r.x, r.y - by, r.w, by) } else { rect(r.x, r.bottom(), r.w, by) })
-    }
     /// The part between the middle of an island and the edge of the screen. It belongs to the island
     /// too: the edge is easy to hit, and the pointer is there when it has called the bar. The button for the
     /// desktop has all of its corner.
@@ -758,8 +752,7 @@ impl Overlay {
             let f = self.surface(s)?;
             let below = || {
                 let What::Island(i) = f.what else { return None };
-                let out = i == Island::Apps && self.out_of_the_bar(st).is_some_and(|r| r.contains(x, y));
-                (out || self.to_the_edge(st, i, f.rect).contains(x, y)).then(|| ((x - f.rect.x).min(f.rect.w - 1.0), f.rect.h / 2.0))
+                self.to_the_edge(st, i, f.rect).contains(x, y).then(|| ((x - f.rect.x).min(f.rect.w - 1.0), f.rect.h / 2.0))
             };
             let (lx, ly) = f.local(x, y).or_else(below)?;
             Some((s, f.page.hit(lx, ly)))
@@ -774,19 +767,17 @@ impl Overlay {
     }
 
     /// The pointer is over the apps, at `x` in units of the interface, or no longer there.
-    pub fn magnify(&self, x: Option<f32>, motion: Motion) {
-        let _ = match x {
-            Some(x) => {
-                let left = self.island(Island::Apps).map_or(0.0, |r| r.x);
-                self.lens.jump((x - left) * self.scale)
-            }
-            None => Ok(()),
+    pub fn magnify(&mut self, st: &State, x: Option<f32>, motion: Motion) {
+        if let Some(x) = x {
+            self.lens_to(x);
         }
-        .and_then(|_| self.lens.strength(x.is_some() as u8 as f32, motion.popover().mul_f32(1.5)));
+        let _ = self.lens.strength(x.is_some() as u8 as f32, motion.popover());
+        let by = if x.is_some() { views::bar::swell(st) } else { 0.0 };
+        self.with(st, motion, Slot::Bar(Island::Apps), |cx, s| s.swell(cx, by));
     }
     pub fn lens_to(&self, x: f32) {
         let left = self.island(Island::Apps).map_or(0.0, |r| r.x);
-        let _ = self.lens.follow((x - left) * self.scale, Duration::from_millis(110));
+        let _ = self.lens.follow((x - left) * self.scale);
     }
 
     pub fn levels(&self, v: &[f32; 5], time: Duration) {

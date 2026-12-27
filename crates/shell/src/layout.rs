@@ -24,9 +24,8 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let n = st.tasks_on(ctx.monitor).len();
     loop {
         let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + GAP).sum();
-        let slot = st.cfg.bar.slot();
-        let (least, room) = (10.0 + slot, ctx.w - MARGIN * 2.0 - others);
-        ctx.apps = fit_apps(n, slot, least, room);
+        let (least, room) = (10.0 + bar::SLOT, ctx.w - MARGIN * 2.0 - others);
+        ctx.apps = fit_apps(n, bar::SLOT, least, room);
         if ctx.apps >= n.min(4) && room >= least {
             break;
         }
@@ -64,7 +63,6 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         let h = match grown {
             Some((i, s)) if i == p.kind => s.1,
             _ if p.kind == Island::Pill => bar::pill_height(st),
-            _ if p.kind == Island::Apps => bar::apps_height(st, ctx.monitor),
             _ => bar::H,
         };
         // Panels grow away from the edge.
@@ -147,35 +145,24 @@ mod tests {
     }
 
     #[test]
-    fn the_bar_stays_while_its_icons_grow() {
-        let sh = shared();
-        for (by, size) in [(0.1, 20.0), (0.45, 26.0), (1.0, 32.0)] {
-            let (mut ctx, mut st) = screen(1920.0, 1080.0);
-            (st.cfg.bar.magnify_by, st.cfg.bar.icon_size) = (by, size);
-            st.tasks = ["a", "b", "c"].map(|id| smooth_core::tasks::Task { id: id.into(), windows: vec![], pinned: true }).to_vec();
-            let rest = islands(&st, &sh, &mut ctx, None);
-            st.over = Some((ctx.monitor, Some("a".into())));
-            assert_eq!(islands(&st, &sh, &mut ctx, None), rest);
-            // Two neighbours do not touch, even with the pointer between them.
-            assert!(st.cfg.bar.slot() >= size + st.cfg.bar.swell() * 0.5, "{by} {size}");
-            assert!(bar::rise(&st) < st.cfg.bar.swell());
-            // For those who want it, the bar grows instead, on this screen and away from the edge.
-            st.cfg.bar.magnify_bar = true;
-            for edge in [Edge::Bottom, Edge::Top] {
-                st.cfg.bar.edge = edge;
-                let apps = |st: &State, ctx: &mut Ctx| islands(st, &sh, ctx, None).iter().find(|i| i.0 == Island::Apps).unwrap().1;
-                let grown = apps(&st, &mut ctx);
-                let over = st.over.replace((ctx.monitor + 1, None));
-                let rest = apps(&st, &mut ctx);
-                st.over = over;
-                assert_eq!((grown.x, grown.w, grown.h, rest.h), (rest.x, rest.w, bar::H + st.cfg.bar.swell(), bar::H));
-                assert!(if edge == Edge::Bottom { grown.bottom() == rest.bottom() } else { grown.y == rest.y });
-                assert_eq!(bar::rise(&st), 0.0);
+    fn no_icon_comes_out_of_its_background() {
+        let (_, mut st) = screen(1920.0, 1080.0);
+        for size in 16..=32 {
+            st.cfg.bar.icon_size = size as f32;
+            for with_bar in [true, false] {
+                (st.cfg.bar.magnify, st.cfg.bar.magnify_bar) = (true, with_bar);
+                // It stands on its foot and grows away from the edge of the screen.
+                let (size, foot) = (size as f32, bar::H / 2.0 - 1.0 + size as f32 / 2.0);
+                let top = foot - size * bar::growth(&st.cfg.bar);
+                assert!(top + bar::swell(&st) >= 1.9, "{size} {with_bar} {top}");
+                assert!(bar::swell(&st) <= 14.0 && (with_bar || bar::swell(&st) == 0.0));
+                // Two neighbours do not touch with the pointer between them.
+                assert!(size * bar::growth(&st.cfg.bar) < bar::SLOT + 6.0);
             }
-            st.cfg.bar.magnify_bar = false;
-            st.cfg.bar.magnify = false;
-            assert_eq!(bar::rise(&st), 0.0);
         }
+        st.cfg.bar.magnify = false;
+        st.cfg.bar.magnify_bar = true;
+        assert_eq!(bar::swell(&st), 0.0);
     }
     #[test]
     fn a_call_and_downloads_only_take_space_while_there_are_any() {

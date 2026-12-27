@@ -368,7 +368,7 @@ fn rows(l: &mut List, p: Page) {
                 super::look::page(l.ui, r);
             }
             l.section("Colour");
-            let high = super::colors::height(st, l.a.w);
+            let high = super::colors::height(st);
             if let Some(r) = l.block("Colour theme dark light background add your own", high) {
                 super::colors::page(l.ui, r);
             }
@@ -378,31 +378,37 @@ fn rows(l: &mut List, p: Page) {
                     super::colors::mixer(l.ui, r, m);
                 }
             }
-            let sub = match (look.accent_of(at).as_str(), at) {
-                ("", _) => "Follows your wallpaper",
-                ("windows", _) => "The one that Windows has",
-                _ => "Switches, sliders and whatever is chosen",
-            };
-            if let Some(q) = l.row(tr("Accent"), sub, super::colors::accents_width(st)) {
-                super::colors::accents(l.ui, q);
+            // While somebody makes a colour, its accent is chosen there.
+            if !matches!(st.mix, Some(Mix::Theme(_))) {
+                let (own, with) = (look.accent_of(at), look.accent_with(at, st.dark));
+                let sub = match own.as_str() {
+                    "windows" => "The one that Windows has",
+                    o if o != with => "Your own choice, for switches and sliders",
+                    "" => "Taken from your wallpaper",
+                    _ => "Goes with the colour",
+                };
+                if let Some(q) = l.row(tr("Accent"), sub, super::colors::accents_width()) {
+                    super::colors::accents(l.ui, q);
+                }
             }
             if st.mix == Some(Mix::Accent) {
                 if let Some(r) = l.block("Accent colour wheel", super::colors::mixer_height(Mix::Accent)) {
                     super::colors::mixer(l.ui, r, Mix::Accent);
                 }
             }
-            if at.is_none() {
-                let (on, dark) = (look.follows(), st.dark);
-                l.switch("Light and dark together with Windows", "Changes between Ink and Cloud", on, Act::Set(Rc::new(move |c| c.look.follow(!on, dark))));
-            }
-            l.section("Extras");
-            l.switch("See-through", "What is behind the panels shows through, as frosted or liquid glass", now.clear, Act::Dress(|c| c.clear ^= true));
+            l.section("Panels");
+            let kind = match (now.clear, now.liquid) {
+                (false, _) => "Nothing shows through",
+                (_, false) => "Soft, like milk glass",
+                _ => "Clear, you see what is behind it",
+            };
+            l.choose("Background", kind, &[
+                ("Solid".into(), !now.clear, Act::Dress(|c| c.clear = false)),
+                ("Frosted".into(), now.clear && !now.liquid, Act::Dress(|c| (c.clear, c.liquid) = (true, false))),
+                ("Liquid".into(), now.clear && now.liquid, Act::Dress(|c| (c.clear, c.liquid) = (true, true))),
+            ]);
             if now.clear {
-                l.choose("Kind of glass", if now.liquid { "Clear, with light on its edges. Windows itself decides how much is blurred behind it" } else { "Soft and calm" }, &[
-                    ("Frosted".into(), !now.liquid, Act::Dress(|c| c.liquid = false)),
-                    ("Liquid".into(), now.liquid, Act::Dress(|c| c.liquid = true)),
-                ]);
-                l.slide("How solid", "", (look.tint - 0.3) / 0.65, Slide::Tint);
+                l.slide("How solid", "Further left, more shows through", (look.tint - 0.3) / 0.65, Slide::Tint);
             }
             l.switch("Outlines", "A line around panels and cards", now.outline(), Act::Dress(|c| c.edges = if c.outline() { 1.0 } else { 2.0 }));
             l.switch("Glow", "A breath of the accent at the top", now.glow, Act::Dress(|c| c.glow ^= true));
@@ -498,16 +504,9 @@ fn rows(l: &mut List, p: Page) {
                 let color = l.ui.c.text;
                 l.ui.right(&format!("{} px", size as u32), rect(q.right() - 58.0, q.y, 58.0, q.h), 12.5, 400, color);
             }
-            let b = &cfg.bar;
-            let large = b.magnify && b.magnify_by > 0.25;
-            l.pick("Icons under the pointer", "", &[
-                ("Stay as they are", !b.magnify, Rc::new(|c: &mut Config| c.bar.magnify = false) as Change),
-                ("Grow a little", b.magnify && !large, Rc::new(|c: &mut Config| (c.bar.magnify, c.bar.magnify_by, c.bar.magnify_bar) = (true, Bar::GENTLE, false)) as Change),
-                ("Grow a lot", large, Rc::new(|c: &mut Config| (c.bar.magnify, c.bar.magnify_by) = (true, Bar::LARGE)) as Change),
-            ]);
-            if large {
-                l.slide("How much", "They come out of the bar", (b.magnify_by - 0.3) / 0.7, Slide::Magnify);
-                l.toggle("Grow the bar with the icons", "The bar gets higher under the pointer, with a highlight behind the icon", b.magnify_bar, |c| c.bar.magnify_bar ^= true);
+            l.toggle(tr("Magnify icons"), "The one under the pointer grows, and a little the ones next to it", cfg.bar.magnify, |c| c.bar.magnify ^= true);
+            if cfg.bar.magnify {
+                l.toggle("Grow the bar with the icons", if cfg.bar.magnify_bar { "The background gets higher under the pointer" } else { "The bar stays as it is, and icons grow only as far as it reaches" }, cfg.bar.magnify_bar, |c| c.bar.magnify_bar ^= true);
             }
             l.toggle(tr("Show names while pointing"), "", cfg.bar.labels, |c| c.bar.labels ^= true);
             l.toggle("Player while pointing at the song", "With buttons to pause and skip, and all else that plays", cfg.bar.player, |c| c.bar.player ^= true);

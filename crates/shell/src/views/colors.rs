@@ -9,18 +9,20 @@ use smooth_core::design::PRESETS;
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
 
-const TILE: f32 = 84.0;
+const TILE: f32 = 76.0;
+/// The name below it.
+const NAME: f32 = 23.0;
 const GAP: f32 = 8.0;
 const WHEEL: f32 = 176.0;
 const PAD: f32 = 16.0;
 
-fn columns(w: f32) -> usize {
-    if w > 520.0 { 7 } else { 5 }
-}
+const COLUMNS: usize = 4;
 /// How high the themes are.
-pub fn height(st: &State, w: f32) -> f32 {
-    let n = PRESETS.len() + st.cfg.look.themes.len() + (st.cfg.look.themes.len() < THEMES_KEPT) as usize;
-    n.div_ceil(columns(w - 6.0)) as f32 * (TILE + GAP) - GAP + 3.0
+pub fn height(st: &State) -> f32 {
+    let themes = st.cfg.look.themes.len();
+    // Only for everything together there is one that follows Windows.
+    let n = PRESETS.len() + themes + (themes < THEMES_KEPT) as usize + st.part.is_none() as usize;
+    n.div_ceil(COLUMNS) as f32 * (TILE + GAP) - GAP + 3.0
 }
 /// How high the wheel is with everything that goes with it.
 pub fn mixer_height(m: Mix) -> f32 {
@@ -42,30 +44,32 @@ fn wheel() -> Rc<Bitmap> {
     Bitmap::new(N, N, px)
 }
 
-/// A theme as a picture: its background, a line of text and its accent.
-fn tile(ui: &mut Ui, r: Rect, name: &str, t: &Colors, dark: bool, on: bool, own: bool, act: Act) {
-    let (st, c) = (ui.st, ui.c);
-    let q = rect(r.x, r.y, r.w, TILE - 24.0);
-    let round = ui.round().clamp(0.0, 16.0);
-    let accent = Color::parse(&t.accent).or(Color::parse(&st.cfg.look.accent_of(st.part))).unwrap_or(st.accent_now);
-    let p = Colors { accent: String::new(), clear: false, ..t.clone() }.on(dark, accent, 0.62);
-    ui.p.fill_gradient(q, round, &[(0.0, p.tint.0.alpha(1.0)), (1.0, p.tint.1.alpha(1.0))], false);
-    ui.p.stroke(q.inset(0.5, 0.5), round, 1.0, c.rim);
-    ui.p.circle(q.x + 17.0, q.bottom() - 17.0, 7.0, p.accent);
-    ui.p.fill(rect(q.x + 30.0, q.bottom() - 19.0, (q.w - 44.0).max(6.0), 4.0), 2.0, p.text.alpha(0.85));
+/// The frame around one, its name, and what a click does.
+fn cell(ui: &mut Ui, r: Rect, name: &str, on: bool, act: Act) {
+    let c = ui.c;
+    let q = rect(r.x, r.y, r.w, TILE - NAME);
+    let round = ui.round().clamp(0.0, 14.0);
     if on {
-        ui.p.stroke(rect(q.x - 1.5, q.y - 1.5, q.w + 3.0, q.h + 3.0), round + 1.5, 2.2, c.accent);
-        // In the corner of one's own there is the button to delete it.
-        if !own {
-            let b = rect(q.right() - 26.0, q.y + 7.0, 19.0, 19.0);
-            ui.p.circle(b.cx(), b.cy(), 9.5, c.accent);
-            ui.p.icon(g::CHECK, b, 9.5, c.on_accent);
-        }
+        ui.p.stroke(rect(q.x - 2.0, q.y - 2.0, q.w + 4.0, q.h + 4.0), round + 2.0, 2.0, c.accent);
     }
     ui.center(name, rect(r.x, q.bottom() + 5.0, r.w, 17.0), 12.0, if on { 600 } else { 400 }, if on { c.text } else { c.dim });
     let s = ui.spot(rect(r.x, r.y, r.w, TILE), name, round, act);
     s.role = Role::Radio(on);
     s.lit = Some(q);
+}
+/// Some colours as a small panel: its background, a line of text, and a button in the accent.
+fn picture(ui: &Ui, q: Rect, t: &Colors, dark: bool) {
+    let (st, c) = (ui.st, ui.c);
+    let round = ui.round().clamp(0.0, 14.0);
+    let accent = Color::parse(&t.accent).or(Color::parse(&st.cfg.look.accent_of(st.part))).unwrap_or(st.accent_now);
+    let p = Colors { accent: String::new(), clear: false, glow: false, ..t.clone() }.on(dark, accent, 0.62);
+    ui.p.fill_gradient(q, round, &[(0.0, p.tint.0.alpha(1.0)), (1.0, p.tint.1.alpha(1.0))], false);
+    ui.p.stroke(q.inset(0.5, 0.5), round, 1.0, c.rim);
+    let a = q.inset(12.0, 12.0);
+    ui.p.fill(rect(a.x, a.y + 1.0, a.w * 0.5, 4.0), 2.0, p.text.alpha(0.85));
+    ui.p.fill(rect(a.x, a.y + 9.0, a.w * 0.32, 4.0), 2.0, p.text.alpha(0.35));
+    let w = (a.w * 0.36).min(34.0);
+    ui.p.fill(rect(a.right() - w, a.bottom() - 11.0, w, 11.0), ui.round().min(5.5), p.accent);
 }
 
 /// The themes. The last place is for a new one.
@@ -74,29 +78,39 @@ pub fn page(ui: &mut Ui, a: Rect) {
     // Room for the frame around the chosen one, which would be cut off at the edge.
     let mut a = rect(a.x + 3.0, a.y + 3.0, a.w - 6.0, a.h - 3.0);
     let (look, at) = (&st.cfg.look, st.part);
-    let worn = look.theme(at);
-    let now = look.preset(at, st.dark).filter(|_| worn.is_none());
+    let (follows, worn) = (at.is_none() && look.follows(), look.theme(at));
+    let now = look.preset(at, st.dark).filter(|_| worn.is_none() && !follows);
     let mut cells = vec![];
     while a.h > TILE / 2.0 {
-        cells.extend(a.cut_top(TILE).columns(columns(a.w), GAP));
+        cells.extend(a.cut_top(TILE).columns(COLUMNS, GAP + 4.0));
         a.cut_top(GAP);
     }
     let mut cells = cells.into_iter();
+    let shown = |r: Rect| rect(r.x, r.y, r.w, TILE - NAME);
+    let preset = |i: usize| Colors { back: PRESETS[i].back.into(), fade: PRESETS[i].fade.into(), accent: PRESETS[i].accent.into(), ..Default::default() };
+    if at.is_none() {
+        let Some(r) = cells.next() else { return };
+        for (i, q) in shown(r).columns(2, 3.0).into_iter().enumerate() {
+            picture(ui, q, &preset(i), i == 0);
+        }
+        cell(ui, r, "Same as Windows", follows, Act::Set(Rc::new(|c| c.look.follow(true, true))));
+    }
     for (i, p) in PRESETS.iter().enumerate() {
         let Some(r) = cells.next() else { return };
-        let t = Colors { back: p.back.into(), fade: p.fade.into(), accent: p.accent.into(), ..Default::default() };
-        tile(ui, r, p.name, &t, i != 1, now == Some(i), false, Act::Preset(i));
+        picture(ui, shown(r), &preset(i), i != 1);
+        cell(ui, r, p.name, now == Some(i), Act::Preset(i));
     }
     for (i, t) in look.themes.iter().enumerate() {
         let Some(r) = cells.next() else { return };
         let on = worn == Some(i);
-        tile(ui, r, &t.name, &t.colors, st.dark, on, true, Act::Theme(i));
-        let b = rect(r.right() - 27.0, r.y + 6.0, 21.0, 21.0);
+        picture(ui, shown(r), &t.colors, st.dark);
+        cell(ui, r, &t.name, on, Act::Theme(i));
+        let b = rect(r.right() - 26.0, r.y + 5.0, 21.0, 21.0);
         ui.p.circle(b.cx(), b.cy(), 10.5, c.solid.alpha(0.75));
         ui.p.icon(g::CLOSE, b, 8.5, c.text);
         ui.spot(b, &format!("Delete {}", t.name), 10.5, Act::ThemeDelete(i)).tip = Some("Delete".into());
         if on {
-            let b = rect(r.x + 6.0, r.y + 6.0, 21.0, 21.0);
+            let b = rect(r.right() - 50.0, r.y + 5.0, 21.0, 21.0);
             ui.p.circle(b.cx(), b.cy(), 10.5, c.solid.alpha(0.75));
             ui.p.icon(g::EDIT, b, 10.5, c.text);
             let open = st.mix == Some(Mix::Theme(i));
@@ -106,13 +120,9 @@ pub fn page(ui: &mut Ui, a: Rect) {
     }
     if look.themes.len() < THEMES_KEPT {
         let Some(r) = cells.next() else { return };
-        let q = rect(r.x, r.y, r.w, TILE - 24.0);
-        let round = ui.round().clamp(0.0, 16.0);
-        ui.p.fill(q, round, c.well);
-        ui.p.stroke(q.inset(0.5, 0.5), round, 1.0, c.faint);
-        ui.p.icon(g::ADD, q, 18.0, c.text);
-        ui.center("Add your own", rect(r.x, q.bottom() + 5.0, r.w, 17.0), 12.0, 400, c.dim);
-        ui.spot(rect(r.x, r.y, r.w, TILE), "Add your own", round, Act::MixNew).lit = Some(q);
+        ui.p.fill(shown(r), ui.round().clamp(0.0, 14.0), c.track);
+        ui.p.icon(g::ADD, shown(r), 16.0, c.text);
+        cell(ui, r, "Make your own", false, Act::MixNew);
     }
 }
 
@@ -174,60 +184,46 @@ pub fn mixer(ui: &mut Ui, r: Rect, m: Mix) {
     ui.field(line, Field::Hex, "#rrggbb", None, 13.0);
 }
 
-/// Automatic, as in Windows, and eight colours. The last place is for any other.
-pub const ACCENTS: [&str; 10] = ["", "windows", "#7aa2f7", "#a78bfa", "#f472b6", "#fb7185", "#fb923c", "#facc15", "#4ade80", "#2dd4bf"];
-const DOT: f32 = 31.0;
-pub fn accents_width(st: &State) -> f32 {
-    (ACCENTS.len() + 1) as f32 * DOT - if st.part.is_some() { DOT } else { 0.0 }
+const ACCENTS: [&str; 8] = ["#7aa2f7", "#a78bfa", "#f472b6", "#fb7185", "#fb923c", "#facc15", "#4ade80", "#2dd4bf"];
+const DOT: f32 = 30.0;
+const AUTO: f32 = 56.0;
+pub fn accents_width() -> f32 {
+    (ACCENTS.len() + 1) as f32 * DOT + AUTO
 }
-pub fn swatch(ui: &mut Ui, r: Rect, hex: &'static str) {
-    use smooth_core::i18n::tr;
+/// The accent that goes with the colours, some others, and the wheel for any.
+pub fn accents(ui: &mut Ui, q: Rect) {
     let (st, c) = (ui.st, ui.c);
     let now = st.cfg.look.accent_of(st.part);
-    let on = now == hex;
-    let letter = match hex {
-        "" => "A",
-        "windows" => "W",
-        _ => "",
-    };
-    let own = st.look.accent.filter(|_| hex == "windows").map(|c| smooth_core::color::readable(smooth_core::color::rgb(c)));
-    let col = own.or(Color::parse(hex)).unwrap_or(st.accent);
-    ui.p.circle(r.cx(), r.cy(), 10.0, col);
-    if !letter.is_empty() {
-        ui.center(letter, r, 11.0, 600, smooth_core::color::rgb(0x101014));
-    }
+    let with = st.cfg.look.accent_with(st.part, st.dark);
+    let mut a = rect(q.right() - accents_width(), q.cy() - 15.0, accents_width(), 30.0);
+    let auto = a.cut_left(AUTO);
+    let auto = rect(auto.x, auto.y + 1.0, auto.w - 8.0, 28.0);
+    let on = now == with;
+    let round = ui.small_round(28.0);
     if on {
-        ui.p.ring(r.cx(), r.cy(), 12.6, 1.8, 1.0, c.text, c.text);
+        ui.p.fill(auto, round, c.raised);
     }
-    let name = match hex {
-        "" => tr("Automatic"),
-        "windows" => tr("As in Windows"),
-        _ => hex,
-    };
-    let s = ui.spot(r, name, 13.0, Act::Accent(hex));
-    s.role = Role::Radio(on);
-    s.tip = (!letter.is_empty()).then(|| name.into());
-}
-pub fn accents(ui: &mut Ui, q: Rect) {
-    let st = ui.st;
-    let now = st.cfg.look.accent_of(st.part);
-    let mut x = q.right();
+    ui.center("Auto", auto, 12.5, if on { 600 } else { 400 }, if on { c.text } else { c.dim });
+    let s = ui.spot(auto, "The accent that goes with the colour", round, Act::AccentWith);
+    (s.role, s.tip) = (Role::Radio(on), Some("The accent that goes with the colour".into()));
+    let ring = |ui: &Ui, r: Rect| ui.p.ring(r.cx(), r.cy(), 12.4, 1.8, 1.0, c.text, c.text);
+    for hex in ACCENTS {
+        let r = a.cut_left(DOT);
+        let on = !on && now == hex;
+        ui.p.circle(r.cx(), r.cy(), 9.0, Color::parse(hex).unwrap_or(st.accent));
+        if on {
+            ring(ui, r);
+        }
+        ui.spot(r.center(28.0, 28.0), hex, 14.0, Act::Accent(hex)).role = Role::Radio(on);
+    }
     // Any other colour: the wheel, or the one that was taken from it.
-    let r = rect(x - 28.0, q.cy() - 13.0, 26.0, 26.0);
-    let own = !ACCENTS.contains(&now.as_str());
+    let r = a.cut_left(DOT);
     let open = st.mix == Some(Mix::Accent);
-    ui.p.image(st.wheel.get_or_init(wheel), r.center(20.0, 20.0), 10.0, 1.0);
-    if own {
-        ui.p.circle(r.cx(), r.cy(), 6.5, Color::parse(&now).unwrap_or(st.accent));
-        ui.p.ring(r.cx(), r.cy(), 12.6, 1.8, 1.0, ui.c.text, ui.c.text);
-    } else {
-        ui.p.icon(g::ADD, r, 9.0, smooth_core::color::rgb(0x101014));
+    ui.p.image(st.wheel.get_or_init(wheel), r.center(18.0, 18.0), 9.0, 1.0);
+    if !on && !ACCENTS.contains(&now.as_str()) {
+        ui.p.circle(r.cx(), r.cy(), 6.0, st.palette(st.cfg.look.colors_of(st.part)).accent);
+        ring(ui, r);
     }
-    let s = ui.spot(r, "Any colour", 13.0, Act::Mix((!open).then_some(Mix::Accent)));
+    let s = ui.spot(r.center(28.0, 28.0), "Any colour", 14.0, Act::Mix((!open).then_some(Mix::Accent)));
     (s.role, s.tip) = (Role::Toggle(open), Some("Any colour".into()));
-    x -= DOT;
-    for hex in ACCENTS.iter().rev().filter(|h| st.part.is_none() || **h != "windows") {
-        swatch(ui, rect(x - 28.0, q.cy() - 13.0, 26.0, 26.0), hex);
-        x -= DOT;
-    }
 }

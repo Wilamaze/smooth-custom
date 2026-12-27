@@ -5,7 +5,7 @@ use smooth_compose::painter::Shared;
 use smooth_compose::Align;
 use smooth_core::agents::Phase;
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, Count, Design, Detail, DiskShows, Edge, Island};
+use smooth_core::config::{Ai, Bar, Count, Detail, DiskShows, Edge, Island};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, span, tr, weekday_short};
@@ -13,23 +13,27 @@ use smooth_core::{rect, Rect};
 
 pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
-/// How much higher the island with the apps is on that screen, for those who want it to grow with the icons.
-fn grown(st: &State, monitor: isize) -> f32 {
-    let here = st.over.as_ref().is_some_and(|o| o.0 == monitor);
-    if here && st.cfg.bar.magnify_bar && st.look.animations { st.cfg.bar.swell() } else { 0.0 }
+/// The room for each app.
+pub const SLOT: f32 = 42.0;
+/// Where an icon ends that stands in the bar, seen from the side away from the screen's edge.
+fn foot(icon: f32) -> f32 {
+    H / 2.0 - 1.0 + icon / 2.0
 }
-pub fn apps_height(st: &State, monitor: isize) -> f32 {
-    H + grown(st, monitor)
-}
-/// How far an icon under the pointer comes out of the bar, when that stays as it is.
-pub fn rise(st: &State) -> f32 {
+/// How much higher the background gets under the pointer, so that no icon ever comes out of it.
+pub fn swell(st: &State) -> f32 {
     let b = &st.cfg.bar;
-    if b.swell() > 0.0 && !b.magnify_bar && st.look.animations { (b.swell() + b.icon_size / 2.0 + 1.0 - H / 2.0).max(0.0) } else { 0.0 }
+    if b.magnify && b.magnify_bar && st.look.animations { (b.icon_size * Bar::GROWTH - foot(b.icon_size) + 4.0).max(0.0).ceil() } else { 0.0 }
+}
+/// How large an icon gets under the pointer: as large as it is meant to be, or as the bar has room for.
+pub fn growth(b: &Bar) -> f32 {
+    if b.magnify_bar { Bar::GROWTH } else { Bar::GROWTH.min((foot(b.icon_size) - 2.0) / b.icon_size).max(1.0) }
 }
 /// The sprite of the mark, among those of the apps.
 const START: &str = "start:";
-/// The dot under an app that is open.
+/// The dot under an app that is open, how wide it is under the pointer, and how its sprite is called.
 const DOT: f32 = 4.0;
+pub const DASH: f32 = 18.0;
+pub const DOTS: &str = "dot:";
 /// The picture of a screenshot in the pill.
 const SHOT_H: f32 = 34.0;
 const SHOT_GAP: f32 = 6.0;
@@ -71,7 +75,6 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
     let h = match i {
         Island::Pill => pill_height(st),
-        Island::Apps => apps_height(st, ctx.monitor),
         _ => H,
     };
     let mut f = Flow { ui: None, sh, c: st.paint(&What::Island(i)), x: 0.0, h };
@@ -487,41 +490,27 @@ pub fn level_color(c: &Palette, level: u8) -> Color {
 fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let c = f.c;
     let icon = st.cfg.bar.icon_size;
-    let slot = st.cfg.bar.slot();
-    // An icon that grows says enough; only without that there is a highlight behind it.
-    let glow = (st.cfg.bar.swell() == 0.0 || st.cfg.bar.magnify_bar || !st.look.animations).then_some(if matches!(st.design(&What::Island(Island::Apps)), Design::Mosaic) { 0.0 } else { 11.0 });
-    let more = f.h - H;
-    // Everything stands on the side of the screen's edge; what is new above it is for the icons to grow into.
-    let bottom = st.cfg.bar.edge == Edge::Bottom;
-    let foot = move |r: Rect| if bottom { rect(r.x, r.bottom() - H, r.w, H) } else { rect(r.x, r.y, r.w, H) };
-    let lit = move |q: Rect| {
-        // Around the icon as large as it is right under the pointer.
-        let w = icon + more + 10.0;
-        (more > 0.0).then(|| rect(q.cx() - w / 2.0, if bottom { q.bottom() + 5.0 - w } else { q.y - 5.0 }, w, w))
-    };
-    let over = st.over.as_ref().filter(|o| o.0 == ctx.monitor).and_then(|o| o.1.as_deref());
     f.gap(5.0);
-    f.add(slot, |ui, all| {
-        let r = foot(all);
+    f.add(SLOT, |ui, r| {
         let a = r.center(36.0, 32.0);
         ui.out.sprites.push(Sprite { key: START.into(), r: a.center(icon, icon), draw: Drawn::Mark, magnify: true });
-        let s = ui.spot(if more > 0.0 { all.inset(1.0, 3.0) } else { a }, tr("Start"), 11.0, Act::Toggle(What::Start));
-        (s.glow, s.lit) = (glow, lit(a.center(icon, icon)));
+        let s = ui.spot(a, tr("Start"), 11.0, Act::Toggle(What::Start));
+        // Growing says enough. There is nothing behind an icon.
+        s.glow = None;
         s.alt = Act::Open(What::Menu(Menu::Power));
         s.pic = Some(START.into());
     });
     let tasks = st.tasks_on(ctx.monitor);
     let n = tasks.len().min(ctx.apps);
     for t in &tasks[..n] {
-        f.add(slot, |ui, all| {
-            let r = foot(all);
+        f.add(SLOT, |ui, r| {
             let name = st.app_name(&t.id);
             let on = t.windows.contains(&st.active);
             let alert = st.alert(t);
             let open = if t.windows.is_empty() { String::new() } else { format!(", {}", plural(t.windows.len() as u64, "window", "windows")) };
             let pic = rect(r.cx() - icon / 2.0, r.cy() - icon / 2.0 - 1.0, icon, icon);
-            let s = ui.spot(if more > 0.0 { all.inset(1.0, 3.0) } else { r.center(slot - 2.0, 36.0) }, &format!("{name}{open}"), 11.0, Act::App(t.id.clone()));
-            (s.glow, s.lit) = (glow, lit(pic));
+            let s = ui.spot(r.center(SLOT, 36.0), &format!("{name}{open}"), 11.0, Act::App(t.id.clone()));
+            s.glow = None;
             s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
             s.tip = Some(name.clone());
             s.drag = Some(t.id.clone());
@@ -533,8 +522,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             };
             ui.out.sprites.push(Sprite { key: t.id.clone(), r: pic, draw, magnify: true });
             if !t.windows.is_empty() {
-                // A dot says that it is open. Under the pointer it stretches into a bar.
-                let w = if over == Some(&t.id) { 18.0 } else { DOT };
+                // A dot says that it is open. Under the pointer the page stretches it into a bar.
                 let col = if alert {
                     c.warn
                 } else if on {
@@ -542,13 +530,12 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 } else {
                     c.faint
                 };
-                ui.out.sprites.push(Sprite { key: format!("dot:{}", t.id), r: rect(r.cx() - w / 2.0, r.bottom() - 6.4, w, DOT), draw: Drawn::Dot(col), magnify: false });
+                ui.out.sprites.push(Sprite { key: format!("{DOTS}{}", t.id), r: rect(r.cx() - DOT / 2.0, r.bottom() - 6.4, DOT, DOT), draw: Drawn::Dot(col), magnify: false });
             }
         });
     }
     if n < tasks.len() {
-        f.add(slot, |ui, all| {
-            let r = foot(all);
+        f.add(SLOT, |ui, r| {
             let alert = tasks[n..].iter().any(|t| st.alert(t));
             ui.p.icon(g::MORE, r, 16.0, if alert { c.warn } else { c.dim });
             ui.spot(r.center(36.0, 32.0), tr("More apps"), 11.0, Act::Toggle(What::Widget(Island::Apps)));

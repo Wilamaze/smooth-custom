@@ -41,6 +41,7 @@ blocks it, leave it blocked and open an issue here.
 - It watches the keyboard for shortcuts such as the Windows key and Alt+Tab.
 - It writes down which apps were open and where, to bring them back when you ask. This stays on the PC and can be
   switched off.
+- It shows the picture of your Windows account in Start. That picture stays on the PC.
 - It reads notifications to show them. It keeps a clipboard history on the PC, which can be switched off in the settings.
 - During a call in Discord its buttons press Discord's own Mute and Deafen, the way a screen reader does. It reads whether
   those are on and whether the call goes on, and nothing else there. When it cannot find them it mutes the microphone in

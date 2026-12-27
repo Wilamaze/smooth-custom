@@ -188,6 +188,8 @@ pub struct App {
     pub pressed: Option<Island>,
     /// Where the lens goes before the next picture: the screen and the place.
     pub lens_at: Option<(usize, f32)>,
+    /// Where the picture of the account came from.
+    face: Option<String>,
     /// To the buttons of Discord, during a call.
     pub voice: Option<Sender<os::discord::Cmd>>,
     /// Whether somebody looks for downloads.
@@ -329,6 +331,7 @@ impl App {
             broken: 0,
             pressed: None,
             lens_at: None,
+            face: None,
             unsaved: Unsaved::default(),
             lister: wins::Lister::default(),
             walls: HashMap::new(),
@@ -391,6 +394,7 @@ impl App {
         a.take_over();
         // Everything else arrives while the bar is already there.
         wins::watch(a.link.post(Msg::Windows));
+        jobs::face(&a.link, None);
         os::privacy::watch(a.link.post(Msg::InUse));
         os::apps::watch(a.link.post(|()| Msg::AppsChanged));
         a.refresh_apps();
@@ -482,7 +486,7 @@ impl App {
     }
 
     /// Repaint what changed and find out when something happens next.
-    fn settle(&mut self) -> Option<Instant> {
+    pub fn settle(&mut self) -> Option<Instant> {
         if let Some((n, x)) = self.lens_at.take() {
             if let Some(s) = self.screens.get(n) {
                 s.lens_to(x);
@@ -503,20 +507,8 @@ impl App {
         self.timers.iter().map(|t| t.1).chain(next).min()
     }
 
-    fn refresh(&mut self, mut dirty: u32) {
+    fn refresh(&mut self, dirty: u32) {
         let mut failed = false;
-        // The app under the pointer: its dot is a bar.
-        let over = match self.hover {
-            Some((win, slot @ Slot::Bar(Island::Apps), place)) => self.index(win).map(|n| {
-                let app = place.and_then(|p| self.screens[n].spot(slot, p)).and_then(|(s, _)| if let Act::App(id) = &s.act { Some(id.clone()) } else { None });
-                (self.screens[n].m.id, app)
-            }),
-            _ => None,
-        };
-        if self.st.over != over {
-            self.st.over = over;
-            dirty |= topic::APPS;
-        }
         // Once for every picture, however often the pointer has pulled at the map in between.
         let m = &mut self.st.map;
         if let Some(v) = m.view.filter(|v| m.drawn != Some(*v)) {
@@ -537,11 +529,6 @@ impl App {
             self.restyle();
             for s in &mut self.screens {
                 let _ = s.refresh(&self.st, self.motion, &self.shown, topic::ALL);
-            }
-        }
-        if let Some((win, slot @ Slot::Bar(Island::Apps), Some(place))) = self.hover {
-            if let Some(n) = self.index(win) {
-                let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.regain(cx, place));
             }
         }
         let wanted: Vec<String> = self.st.wanted.borrow_mut().drain().collect();
@@ -1322,6 +1309,11 @@ impl App {
             Msg::ChosenIcon(id, path) => self.set(move |c| {
                 c.bar.icons.insert(id.clone(), path.clone());
             }),
+            Msg::Face(from, p) => {
+                self.face = from;
+                st.face = p.map(|p| Bitmap::new(p.w, p.h, p.bgra));
+                self.dirty |= topic::ICONS;
+            }
             Msg::Picked(p) => self.picked(p),
             Msg::Picture(path, p) => {
                 if path == self.st.cfg.look.picture {
@@ -1905,6 +1897,7 @@ impl App {
                 self.open_folder(None);
                 (self.st.hidden_open, self.st.lift) = (false, None);
                 self.refresh_apps();
+                jobs::face(&self.link, self.face.clone());
                 if self.st.cfg.search.recent {
                     jobs::recent(&self.link);
                 }
@@ -2461,7 +2454,7 @@ impl App {
         if (was.bar.order != now.bar.order || was.bar.disk != now.bar.disk) && now.bar.order.contains(&Island::Disk) {
             self.later(Tick::Stats, 0);
         }
-        if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify || was.bar.magnify_by != now.bar.magnify_by || was.bar.magnify_bar != now.bar.magnify_bar || was.bar.icon_size != now.bar.icon_size {
+        if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify || was.bar.magnify_bar != now.bar.magnify_bar || was.bar.icon_size != now.bar.icon_size {
             self.after(Tick::Restyle, 0);
         }
         self.dirty = topic::ALL;

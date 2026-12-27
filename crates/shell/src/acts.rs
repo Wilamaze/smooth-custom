@@ -631,6 +631,14 @@ impl App {
                 }
                 self.dress(|_, a| *a = hex.into());
             }
+            Act::AccentWith => {
+                self.set_field(None);
+                if self.st.mix == Some(Mix::Accent) {
+                    self.st.mix = None;
+                }
+                let hex = self.st.cfg.look.accent_with(self.st.part, self.st.dark);
+                self.dress(|_, a| *a = hex);
+            }
             Act::Dress(f) => {
                 self.dress(|c, _| f(c));
                 if self.st.cfg.look.colors_of(self.st.part).clear && self.st.cfg.look.glass == smooth_core::config::Glass::Solid {

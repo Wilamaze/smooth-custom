@@ -331,6 +331,28 @@ pub fn idle_seconds() -> u32 {
     }
 }
 
+/// The file with the picture of the account that is signed in, if somebody has chosen one. Another picture is another file.
+pub fn user_picture() -> Option<String> {
+    use windows::Win32::Foundation::{LocalFree, HLOCAL};
+    use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
+    use windows::Win32::Security::{GetTokenInformation, TokenUser, TOKEN_QUERY, TOKEN_USER};
+    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    let sid = unsafe {
+        let mut t = HANDLE::default();
+        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut t).ok()?;
+        let (mut b, mut n) = ([0u64; 32], 0u32);
+        let ok = GetTokenInformation(t, TokenUser, Some(b.as_mut_ptr() as _), size_of_val(&b) as u32, &mut n);
+        let _ = windows::Win32::Foundation::CloseHandle(t);
+        ok.ok()?;
+        let mut p = PWSTR::null();
+        ConvertSidToStringSidW((*(b.as_ptr() as *const TOKEN_USER)).User.Sid, &mut p).ok()?;
+        let s = p.to_string().ok();
+        let _ = LocalFree(Some(HLOCAL(p.0 as _)));
+        s?
+    };
+    let key = format!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\AccountPicture\Users\{sid}");
+    ["Image192", "Image240", "Image448", "Image208", "Image96", "Image64"].iter().filter_map(|n| reg_text(HKEY_LOCAL_MACHINE, &key, n)).find(|p| std::path::Path::new(p).is_file())
+}
 pub fn user_name() -> String {
     use windows::Win32::Security::Authentication::Identity::*;
     unsafe {
