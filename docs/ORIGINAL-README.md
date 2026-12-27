@@ -198,19 +198,19 @@ may be left out. For several accounts, give a list of these, or `{"accounts": [.
 
 | | |
 |---|---|
-| [`crates/motion`](crates/motion) | springs that can be interrupted at any moment |
-| [`crates/shapes`](crates/shapes) | colours, palettes from a wallpaper, rectangles |
-| [`crates/compose`](crates/compose) | glass, shadows, text and springs on the Windows compositor |
-| [`crates/core`](crates/core) | everything decided without asking Windows; fully unit-tested |
-| [`crates/platform`](crates/platform) | windows, sound, media, notifications, network, taskbar |
-| [`crates/shell`](crates/shell) | the program |
+| [`crates/motion`](../crates/motion) | springs that can be interrupted at any moment |
+| [`crates/shapes`](../crates/shapes) | colours, palettes from a wallpaper, rectangles |
+| [`crates/compose`](../crates/compose) | glass, shadows, text and springs on the Windows compositor |
+| [`crates/core`](../crates/core) | everything decided without asking Windows; fully unit-tested |
+| [`crates/platform`](../crates/platform) | windows, sound, media, notifications, network, taskbar |
+| [`crates/shell`](../crates/shell) | the program |
 
-[docs/DESIGN.md](docs/DESIGN.md) explains how it works and why. [CONTRIBUTING.md](https://github.com/fursonek/smooth/blob/main/CONTRIBUTING.md) says how to change it.
-The film and the banner above are code too: see [`film`](film).
+[docs/DESIGN.md](DESIGN.md) explains how it works and why. [CONTRIBUTING.md](https://github.com/fursonek/smooth/blob/main/CONTRIBUTING.md) says how to change it.
+The film and the banner above are code too: see [`film`](https://github.com/fursonek/smooth/tree/main/film).
 
 ## Licence
 
-The program is free software under the [GNU GPL, version 3](LICENSE). `motion`, `shapes` and `compose` can be used in anything, under
+The program is free software under the [GNU GPL, version 3](../LICENSE). `motion`, `shapes` and `compose` can be used in anything, under
 MIT or Apache 2.0. Weather data by [Open-Meteo](https://open-meteo.com), CC BY 4.0.
 
 Smooth is an independent project, not affiliated with or endorsed by Microsoft. Windows is a trademark of Microsoft.

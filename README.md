@@ -8,7 +8,7 @@ own description is in [docs/ORIGINAL-README.md](docs/ORIGINAL-README.md).
 
 ## Install or update
 
-1. Download `Smooth.zip` from the latest release on this page.
+1. Download [Smooth.zip](https://github.com/Wilamaze/smooth-custom/releases/latest/download/Smooth.zip).
 2. Right-click it and choose **Extract All**.
 3. Open the folder and double-click **Install or Update Smooth**.
 4. Delete the zip and the folder.
