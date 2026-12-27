@@ -3,6 +3,18 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 2.5.0
+
+### New
+
+- Emoji, kaomoji and GIFs, under Win+. or behind the new button next to the clipboard search. Type what you look for, press Enter or click, and it lands where you were writing. A right-click collects several. What you used last comes first, and the hand at the end of the row changes the skin tone.
+- GIFs come from KLIPY, which wants a key. It is free, takes a minute, and you enter it once. Until you do, nothing is asked there. In Settings, Shortcuts you can give Win+. back to Windows.
+- The time of a song can be moved in Apple Music, too. Apple does not let other programs do that, so Smooth moves the slider in the window of Apple Music itself. That window has to be open, minimized is fine. If the song does not move, Smooth says so.
+
+### Fixed
+
+- One notch of the wheel changes the volume by what the settings say. Over music and over apps it was always 8 percent.
+
 ## 2.4.4
 
 ### New

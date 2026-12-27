@@ -65,6 +65,15 @@ const WINDOW_DRAG: f32 = 14.0;
 /// How far one notch of the wheel scrolls.
 const NOTCH: f32 = 92.0;
 
+/// How many percent louder or quieter a turn of the wheel makes something: one notch, which is 120, is one step of the
+/// settings. Fine wheels send many small parts of a notch; `turned` keeps what is not a whole percent yet.
+fn percent(turned: &mut i32, delta: i32, step: i32) -> i32 {
+    *turned += delta * step;
+    let by = *turned / 120;
+    *turned -= by * 120;
+    by
+}
+
 impl App {
     pub fn index(&self, win: isize) -> Option<usize> {
         self.screens.iter().position(|s| s.input == win)
@@ -127,6 +136,7 @@ impl App {
             Grab::None => {
                 self.point(n, Some((x, y)));
                 self.point_clip();
+                self.point_picked();
             }
             Grab::Press { slot, place, x: px, y: py, tile: Some(id), button: Button::Left, .. } => {
                 if (x - px).hypot(y - py) > TAKE_DRAG {
@@ -781,6 +791,16 @@ impl App {
             self.dirty |= topic::MEDIA;
         }
     }
+    /// The slider of a player could not be moved, or went back. After a few times it is not offered any more.
+    pub fn not_moved(&mut self, app: &str, times: u32) {
+        self.st.sought = None;
+        if times >= 3 && !self.st.stuck.iter().any(|s| s == app) {
+            self.st.stuck.push(app.into());
+        }
+        self.dirty |= topic::MEDIA;
+        let exe = self.st.player_sound().map_or(app.to_string(), |s| s.exe.clone());
+        self.say("The time did not change", &format!("{} has to be open for that, minimized is fine", self.st.app_name(&exe)));
+    }
     /// News from the player after its song was told to go somewhere: has it?
     pub fn has_moved(&mut self) {
         let (Some((when, to, title)), Some(t)) = (self.st.sought.clone(), self.st.track.clone()) else { return };
@@ -894,19 +914,12 @@ impl App {
         let Some((slot, _)) = self.screens[n].hit(&self.st, x, y) else { return };
         let bar = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(Island::Pill | Island::Status)));
         if bar && self.st.cfg.general.wheel {
-            // Fine wheels send many small steps.
-            self.turned += delta;
             let pill = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(Island::Pill)));
             let player = pill && self.st.cfg.tools.wheel && self.st.track.as_ref().is_some_and(|t| t.playing);
-            let of = if player { 2 } else { self.st.cfg.general.step };
-            let steps = self.turned * of / 120;
-            if steps != 0 {
-                self.turned -= steps * 120 / of;
-                if player {
-                    self.player_volume(steps);
-                } else {
-                    self.volume(steps);
-                }
+            match percent(&mut self.turned, delta, self.st.cfg.general.step) {
+                0 => {}
+                by if player => self.player_volume(by),
+                by => self.volume(by),
             }
             return;
         }
@@ -916,12 +929,10 @@ impl App {
                 _ => None,
             });
             if let Some((id, r)) = over {
-                self.turned += delta;
-                let steps = self.turned / 60;
-                self.turned -= steps * 60;
-                if steps != 0 {
+                let by = percent(&mut self.turned, delta, self.st.cfg.general.step);
+                if by != 0 {
                     let r = self.raised(slot, r);
-                    self.app_volume(&id, steps, self.screens[n].m.id, r);
+                    self.app_volume(&id, by, self.screens[n].m.id, r);
                 }
                 return;
             }
@@ -946,6 +957,7 @@ impl App {
         self.hover = None;
         self.point(n, Some((x, y)));
         self.point_clip();
+        self.point_picked();
     }
     /// Louder or quieter, and show how much.
     pub fn volume(&mut self, steps: i32) {
@@ -969,6 +981,7 @@ impl App {
         match self.panel()? {
             What::Start => Some(Field::Search),
             What::Clips => Some(Field::Clips),
+            What::Emoji => Some(if self.st.picker.tab == Shelf::Gifs && !self.st.has_gif_key() { Field::GifKey } else { Field::Emoji }),
             What::Settings(_) => Some(Field::Settings),
             What::Calc => Some(Field::Calc),
             What::Notes if self.st.note.is_none() => Some(Field::NoteFind),
@@ -1105,6 +1118,7 @@ impl App {
             Field::Town => self.later(Tick::Towns, 350),
             Field::Filter => self.filter_switcher(),
             Field::Clips => self.first_clip(),
+            Field::Emoji => self.picker_list(),
             Field::Line => self.note_typed(),
             Field::NoteFind => self.dirty |= topic::LISTS,
             _ => {}
@@ -1129,7 +1143,7 @@ impl App {
             VK_ESCAPE if menu => return self.close_menu(),
             VK_ESCAPE => {
                 match self.st.field {
-                    Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips | Field::Settings) => {
+                    Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips | Field::Emoji | Field::Settings) => {
                         self.st.drafts.insert(f, TextBox::default());
                         self.dirty |= topic::EDIT;
                         self.edited(f);
@@ -1146,7 +1160,7 @@ impl App {
                 }
                 return;
             }
-            _ if self.clips_key(k, ctrl) => return,
+            _ if self.clips_key(k, ctrl) || self.picker_key(k, ctrl, shift) => return,
             _ if !menu && self.note_key(k, ctrl, shift) => return,
             VK_TAB => return self.step(if shift { -1 } else { 1 }),
             VK_UP | VK_DOWN if menu => return self.step(if k == VK_UP { -1 } else { 1 }),
@@ -1307,6 +1321,7 @@ impl App {
         let Some((w, slot, p)) = self.focus else { return false };
         let Some(n) = self.index(w) else { return false };
         let Some((Act::Slide(s), v)) = self.screens[n].spot(slot, p).map(|(s, _)| (s.act.clone(), s.value)) else { return false };
+        let by = if matches!(s, Slide::Volume | Slide::App(_)) { by.signum() * self.st.cfg.general.step as f32 / 100.0 } else { by };
         self.slide_to(&s, (v + by).clamp(0.0, 1.0));
         self.slide_end(&s);
         true
@@ -1384,6 +1399,7 @@ impl App {
             Key::Win => toggle(self, What::Start, true),
             Key::Search => toggle(self, What::Start, false),
             Key::Clips => toggle(self, What::Clips, false),
+            Key::Emoji => toggle(self, What::Emoji, false),
             Key::Sound => toggle(self, What::Quick(Quick::Sound), false),
             Key::Quick => toggle(self, What::Quick(Quick::Main), false),
             Key::Notifications => {
@@ -1671,6 +1687,16 @@ mod walk;
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_notch_is_one_step_of_the_settings() {
+        for step in [1, 2, 5, 10] {
+            let mut turned = 0;
+            assert_eq!((percent(&mut turned, 120, step), percent(&mut turned, -120, step), percent(&mut turned, 360, step), turned), (step, -step, 3 * step, 0));
+            // A touchpad sends it in small parts.
+            assert_eq!((0..12).map(|_| percent(&mut turned, 10, step)).sum::<i32>(), step);
+            assert_eq!((0..40).map(|_| percent(&mut turned, -3, step)).sum::<i32>(), -step);
+        }
+    }
     #[test]
     fn win_b_skips_controls_and_hidden_icons() {
         let controls = [(Place::Chrome(0), &Act::Wifi(true))];

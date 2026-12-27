@@ -453,7 +453,7 @@ impl App {
             self.later(Tick::Unheard, 4_000);
         }
     }
-    /// The wheel was turned over an app: make only that one louder or quieter.
+    /// The wheel was turned over an app: make only that one louder or quieter, by so many percent.
     pub fn app_volume(&mut self, id: &str, by: i32, monitor: isize, at: Rect) {
         self.hear();
         let found = self.st.sounds_of(id);
@@ -482,10 +482,10 @@ impl App {
             }
         }
     }
-    /// Make these programs louder or quieter, all to the same level.
+    /// Make these programs louder or quieter by so many percent, all to the same level.
     fn turn(&mut self, exes: &[String], by: i32) -> Option<f32> {
         let s = self.st.sound.sessions.iter().find(|s| exes.contains(&s.exe))?;
-        let v = (if s.muted { 0.0 } else { s.volume } + by as f32 * 0.04).clamp(0.0, 1.0);
+        let v = (if s.muted { 0.0 } else { s.volume } + by as f32 / 100.0).clamp(0.0, 1.0);
         let mut done: Vec<String> = vec![];
         for exe in exes {
             if !done.contains(exe) {
@@ -636,6 +636,7 @@ impl App {
             'C' => open(self, What::Calc),
             'L' => open(self, What::Settings(Page::Look)),
             'S' => open(self, What::Spaces),
+            'E' => open(self, What::Emoji),
             'T' => self.tile(),
             '0' => self.space_open(usize::MAX),
             _ => self.space_open(k as usize - '1' as usize),

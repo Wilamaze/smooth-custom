@@ -45,7 +45,23 @@ pub fn github(url: &str, limit: usize, so_far: impl FnMut(usize)) -> Result<Vec<
     if !["https://api.github.com/", "https://github.com/"].iter().any(|h| url.starts_with(h)) {
         return Err(E_ACCESSDENIED.into());
     }
-    fetch_telling(url, limit, true, so_far)
+    fetch_telling(url, limit, Some(true), so_far)
+}
+/// What KLIPY answers, and the GIFs it has. Only asked while somebody looks for one.
+pub fn klipy(url: &str, limit: usize) -> Result<Vec<u8>> {
+    if !smooth_core::gif::trusted(url) {
+        return Err(E_ACCESSDENIED.into());
+    }
+    let b = fetch_telling(url, limit, None, |_| {})?;
+    if b.len() > limit {
+        return Err(E_INVALIDARG.into());
+    }
+    Ok(b)
+}
+/// What the server has said instead of an answer, as a number.
+pub fn said(e: &Error) -> Option<u16> {
+    let c = e.code().0 as u32;
+    (c & 0xFFFF_0000 == 0x8019_0000).then_some(c as u16)
 }
 /// The server has answered that there is no such thing.
 pub fn missing(e: &Error) -> bool {
@@ -57,10 +73,11 @@ fn status(code: u32) -> HRESULT {
 
 /// Not more than about `limit` bytes. `chosen`: the user has chosen this address.
 fn fetch(url: &str, limit: usize, chosen: bool) -> Result<Vec<u8>> {
-    fetch_telling(url, limit, chosen, |_| {})
+    fetch_telling(url, limit, Some(chosen), |_| {})
 }
-/// `so_far` hears how many bytes there are.
-fn fetch_telling(url: &str, limit: usize, chosen: bool, mut so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
+/// `so_far` hears how many bytes there are. `chosen`: as above; `None` is for an address that was looked at already, and
+/// that may not point anywhere else.
+fn fetch_telling(url: &str, limit: usize, chosen: Option<bool>, mut so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
     unsafe {
         let wide: Vec<u16> = url.encode_utf16().collect();
         // A length of 0 tells WinHTTP to look for a terminating NUL, which wide does not have.
@@ -74,7 +91,7 @@ fn fetch_telling(url: &str, limit: usize, chosen: bool, mut so_far: impl FnMut(u
             return Err(E_INVALIDARG.into());
         }
         let host = HSTRING::from_wide(std::slice::from_raw_parts(u.lpszHostName.0, u.dwHostNameLength as usize));
-        if !chosen && !allowed(&host.to_string_lossy(), u.nPort) {
+        if chosen == Some(false) && !allowed(&host.to_string_lossy(), u.nPort) {
             return Err(E_ACCESSDENIED.into());
         }
         // SAFETY: the host pointer lies inside wide, which outlives this block.
@@ -87,7 +104,7 @@ fn fetch_telling(url: &str, limit: usize, chosen: bool, mut so_far: impl FnMut(u
         let c = Handle::new(WinHttpConnect(s.0, &host, u.nPort, 0))?;
         let r = Handle::new(WinHttpOpenRequest(c.0, w!("GET"), &path, None, None, std::ptr::null(), WINHTTP_FLAG_SECURE))?;
         // An answer that points somewhere else is not followed, or for a calendar only to another https address.
-        let policy = if chosen { WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP } else { WINHTTP_OPTION_REDIRECT_POLICY_NEVER };
+        let policy = if chosen == Some(true) { WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP } else { WINHTTP_OPTION_REDIRECT_POLICY_NEVER };
         WinHttpSetOption(Some(r.0 as _), WINHTTP_OPTION_REDIRECT_POLICY, Some(&policy.to_ne_bytes()))?;
         WinHttpSendRequest(r.0, None, None, 0, 0, 0)?;
         WinHttpReceiveResponse(r.0, std::ptr::null_mut())?;

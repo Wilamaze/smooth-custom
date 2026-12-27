@@ -117,7 +117,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             v.push(app_hit(st, &a.id, s + known));
         }
     }
-    let commands: [(&'static str, char, Act); 18] = [
+    let commands: [(&'static str, char, Act); 19] = [
         ("Look", g::BRUSH, Act::Open(What::Settings(Page::Look))),
         ("Notes", g::EDIT, Act::Open(What::Notes)),
         ("Calculator", g::CALC, Act::Open(What::Calc)),
@@ -133,6 +133,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         ("Quick settings", g::SETTINGS, Act::Open(What::Quick(Quick::Main))),
         ("Screenshot", g::PICTURE, Act::Url("ms-screenclip:".into())),
         ("Clipboard", g::STASH, Act::Open(What::Clips)),
+        ("Emoji, kaomoji and GIFs", g::SMILE, Act::Open(What::Emoji)),
         ("Colour picker", g::PICKER, Act::ColorPicker),
         ("Task Manager", g::SPEED, Act::Url("taskmgr.exe".into())),
         ("Weather", g::SUN, Act::Open(What::Weather)),

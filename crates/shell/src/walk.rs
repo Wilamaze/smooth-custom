@@ -191,7 +191,7 @@ fn walks_through_everything() {
 
     let all = {
         let mut v: Vec<What> = [Quick::Main, Quick::Sound, Quick::Power, Quick::Wifi, Quick::Bluetooth, Quick::Tray].map(What::Quick).to_vec();
-        v.extend([What::Home, What::Start, What::Clips, What::Calc, What::Notes, What::Spaces, What::Weather]);
+        v.extend([What::Home, What::Start, What::Clips, What::Emoji, What::Calc, What::Notes, What::Spaces, What::Weather]);
         v.extend([Island::Memory, Island::Cpu, Island::Disk, Island::Ai].map(What::Widget));
         v.extend(Page::ALL.map(What::Settings));
         v
@@ -399,7 +399,7 @@ fn walks_through_everything() {
     w.at("the player next to the pill");
     let pill = Slot::Bar(Island::Pill);
     let other = smooth_platform::media::Source { key: 5, app: "MSEdge".into(), title: "A stream".into(), playing: true, can: true, can_next: true, ..Default::default() };
-    let song = smooth_platform::media::Track { app: "Spotify.exe".into(), title: "A song".into(), artist: "Somebody".into(), cover: None, playing: true, position: 5.0, duration: 200.0, at: Instant::now(), can_next: true, can_prev: true, can_seek: true, start: 0.0, sources: 2, others: vec![other] };
+    let song = smooth_platform::media::Track { app: "Spotify.exe".into(), title: "A song".into(), artist: "Somebody".into(), cover: None, playing: true, position: 5.0, duration: 200.0, at: Instant::now(), can_next: true, can_prev: true, can_seek: true, start: 0.0, refused: 0, sources: 2, others: vec![other] };
     w.a.st.track = Some(song);
     w.a.dirty |= topic::ALL;
     w.wait(700);
@@ -447,6 +447,25 @@ fn walks_through_everything() {
         same!(w, w.a.panel(), None);
     }
     w.a.set(|c| c.bar.floating_panels = false);
+    w.at("one notch of the wheel");
+    let exe = "C:\\x\\Spotify.exe";
+    for step in [2, 5, 10] {
+        w.a.set(|c| c.general.step = step);
+        for (where_, plays) in [(STATUS, true), (pill, true), (pill, false)] {
+            if let Some(t) = &mut w.a.st.track {
+                t.playing = plays;
+            }
+            w.a.st.sound.volume = 0.5;
+            w.a.st.sound.sessions = vec![smooth_platform::audio::Session { exe: exe.into(), volume: 0.5, muted: false, playing: true }];
+            let (s, r) = (&w.a.screens[0], w.rect(where_));
+            let (h, x, y) = (s.input, s.m.x + (r.cx() * s.scale) as i32, s.m.y + (r.cy() * s.scale) as i32);
+            w.a.input(Ev::Wheel(h, -120, x, y));
+            let now = (w.a.st.sound.volume, w.a.st.sound.sessions.first().map_or(0.0, |s| s.volume));
+            let down = 0.5 - step as f32 / 100.0;
+            let want = if where_ == pill && plays { (0.5, down) } else { (down, 0.5) };
+            ok!(w, (now.0 - want.0).abs() < 0.001 && (now.1 - want.1).abs() < 0.001, "{step} over {where_:?} playing {plays}: {now:?}, not {want:?}");
+        }
+    }
     w.at("how loud an app is");
     w.a.st.turned = Some(("C:\\x\\Spotify.exe".into(), 0.4));
     w.a.st.volume_until = Some(Instant::now() + Duration::from_secs(2));
@@ -456,6 +475,66 @@ fn walks_through_everything() {
     (w.a.st.track, w.a.st.volume_until, w.a.st.turned) = (None, None, None);
     w.a.dirty |= topic::ALL;
     w.wait(300);
+
+    w.at("emoji");
+    w.a.set(|c| c.emoji = Default::default());
+    w.a.open(What::Emoji, None, None);
+    w.wait(500);
+    w.fits(pill);
+    same!(w, (w.a.st.field, w.a.st.picker.split, w.a.st.picker.found[0].as_str()), (Some(Field::Emoji), 0, "😀"));
+    "rocket".chars().for_each(|c| w.a.input(Ev::Char(c)));
+    w.wait(200);
+    same!(w, w.a.st.picker.found.first().map(String::as_str), Some("🚀"));
+    w.a.act(Act::PickMore(0), w.a.keyboard());
+    w.a.act(Act::PickMore(0), w.a.keyboard());
+    w.wait(200);
+    same!(w, w.a.st.picker.gathered.as_str(), "🚀🚀");
+    // Escape empties the search first.
+    w.a.input(Ev::Key(VK_ESCAPE.0));
+    w.wait(200);
+    same!(w, (w.a.panel(), w.a.st.draft(Field::Emoji)), (Some(&What::Emoji), ""));
+    w.press(pill, |a| matches!(a, Act::PickGroup(4)));
+    ok!(w, w.a.st.picker.found.iter().any(|e| e == "🍕"));
+    w.press(pill, |a| matches!(a, Act::PickTone));
+    same!(w, w.a.st.cfg.emoji.tone, 1);
+    let at = w.find(pill, |a| matches!(a, Act::Pick(3)));
+    w.move_to(at);
+    w.wait(100);
+    same!(w, w.a.st.picker.selected, 3, "the pointer chooses nothing");
+    w.a.input(Ev::Key(VK_DOWN.0));
+    same!(w, w.a.st.picker.selected, 12);
+    w.press(pill, |a| matches!(a, Act::PickTab(Shelf::Faces)));
+    let face = w.a.st.picker.found[5].clone();
+    w.press(pill, |a| matches!(a, Act::Pick(5)));
+    ok!(w, w.a.panel().is_none(), "it stays open");
+    same!(w, (w.a.st.cfg.emoji.recent.clone(), w.a.st.cfg.emoji.faces.clone()), (vec!["🚀".to_string()], vec![face]));
+    w.at("GIFs");
+    w.a.open(What::Emoji, None, None);
+    w.wait(400);
+    same!(w, (w.a.st.picker.split, w.a.st.picker.found[0].as_str()), (1, "🚀"), "what was used is not the first");
+    w.press(pill, |a| matches!(a, Act::PickTab(Shelf::Gifs)));
+    if option_env!("SMOOTH_GIF_KEY").is_none_or(str::is_empty) {
+        same!(w, (w.a.st.field, w.a.st.has_gif_key()), (Some(Field::GifKey), false));
+        "abcdefgh123".chars().for_each(|c| w.a.input(Ev::Char(c)));
+        w.a.input(Ev::Key(VK_RETURN.0));
+        w.wait(200);
+        same!(w, (w.a.st.field, w.a.st.cfg.emoji.key.as_str()), (Some(Field::Emoji), "abcdefgh123"));
+    }
+    let gif = |i: usize| smooth_core::gif::Gif { small: format!("https://static.klipy.com/{i}"), full: String::new(), ratio: 0.6 + 0.1 * i as f32, name: "GIF".into() };
+    w.a.gifs_here(String::new(), Ok((0..6).map(gif).collect()));
+    w.wait(200);
+    w.fits(pill);
+    let frame = |c: u8| (smooth_platform::image::Pixels { w: 8, h: 5, bgra: vec![c; 160] }, 60);
+    w.a.film_here(gif(0).small, vec![frame(90), frame(200), frame(255)]);
+    let mut seen = vec![];
+    for _ in 0..30 {
+        w.wait(16);
+        seen.extend(w.a.st.picker.film.as_ref().map(|f| f.at));
+    }
+    ok!(w, [0, 1, 2].iter().all(|i| seen.contains(i)), "it does not move: {seen:?}");
+    w.close();
+    ok!(w, w.a.st.picker.gifs.is_empty() && w.a.st.picker.film.is_none(), "GIFs are kept");
+    w.a.set(|c| c.emoji = Default::default());
 
     w.at("settings on another screen");
     let m = w.a.screens[0].m.clone();
@@ -547,7 +626,7 @@ fn tells_how_fast_it_is() {
     all.sort_by(f64::total_cmp);
     let sum: f64 = all.iter().sum();
     out += &format!("moving over them: {:.2} ms each, 90% {:.2}, worst {:.2}; ", sum / all.len() as f64, all[all.len() * 9 / 10], all[all.len() - 1]);
-    for (name, what) in [("Start", What::Start), ("Home", What::Home), ("Quick", What::Quick(Quick::Main)), ("Look", What::Settings(Page::Look)), ("Bar", What::Settings(Page::Bar)), ("Switcher", What::Switcher)] {
+    for (name, what) in [("Start", What::Start), ("Home", What::Home), ("Quick", What::Quick(Quick::Main)), ("Look", What::Settings(Page::Look)), ("Bar", What::Settings(Page::Bar)), ("Emoji", What::Emoji), ("Switcher", What::Switcher)] {
         let mut v = vec![];
         for _ in 0..4 {
             let t = Instant::now();

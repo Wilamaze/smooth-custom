@@ -2,6 +2,7 @@
 pub mod bar;
 pub mod clips;
 pub mod colors;
+pub mod emoji;
 pub mod home;
 pub mod look;
 pub mod map;
@@ -62,6 +63,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Start => tr("Start").into(),
         What::Code => tr("Login code").into(),
         What::Clips => tr("Clipboard").into(),
+        What::Emoji => "Emoji".into(),
         What::Shot => tr("Screenshot").into(),
         What::Update => tr("New version").into(),
         What::Quick(_) => tr("Quick settings").into(),
@@ -104,6 +106,7 @@ pub fn topics(w: &What) -> u32 {
         What::Start => SEARCH | ICONS | APPS | EDIT | VIEW,
         What::Code => PILL | VIEW,
         What::Clips => LISTS | ICONS | EDIT | VIEW | CLOCK,
+        What::Emoji => LISTS | ICONS | EDIT | VIEW,
         What::Shot => PILL | LISTS | ICONS | VIEW,
         What::Update => UPDATE | VIEW,
         What::Switcher => VIEW | ICONS | EDIT,
@@ -163,6 +166,7 @@ pub fn key(st: &State, w: &What) -> Key {
         What::Player => ("player".into(), String::new()),
         What::Home => ("home".into(), format!("{:?}{}", st.tab, st.cfg.home.lists)),
         What::Clips => ("clips".into(), format!("{:?}", st.sort)),
+        What::Emoji => ("emoji".into(), format!("{:?}{}{}", st.picker.tab, st.picker.group, st.draft(Field::Emoji).trim().is_empty())),
         // The results are chrome, not a list, and the panel changes size: a page change.
         What::Start => (format!("start{}", st.draft(Field::Search).is_empty()), format!("{:?}{}", st.folder, st.picking)),
         What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
@@ -183,6 +187,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Start => start::size(st, ctx),
         What::Code => bar::CODE_SIZE,
         What::Clips => clips::size(ctx),
+        What::Emoji => emoji::size(ctx),
         What::Shot => clips::shot_size(st),
         What::Update => update::size(st, sh, ctx),
         What::Switcher => switcher::size(st, ctx),
@@ -233,6 +238,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Start => start::draw(ui),
         What::Code => bar::code(ui),
         What::Clips => clips::draw(ui),
+        What::Emoji => emoji::draw(ui),
         What::Shot => clips::shot(ui),
         What::Update => update::draw(ui),
         What::Switcher => switcher::draw(ui),
@@ -279,6 +285,7 @@ pub fn body(ui: &mut Ui, w: &What) {
         What::Calc | What::Notes | What::Spaces => tools::body(ui, w),
         What::Start => start::body(ui),
         What::Clips => clips::body(ui),
+        What::Emoji => emoji::body(ui),
         What::Quick(q) => quick::body(ui, *q),
         What::Settings(p) => settings::body(ui, *p),
         What::Update => update::body(ui),

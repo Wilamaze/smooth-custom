@@ -32,6 +32,8 @@ pub enum What {
     Code,
     /// What was copied, to choose from.
     Clips,
+    /// Emoji, kaomoji and GIFs.
+    Emoji,
     /// The screenshot that was just taken.
     Shot,
     /// A new version, and what is new in it.
@@ -138,6 +140,9 @@ pub enum Field {
     Filter,
     /// The search in what was copied.
     Clips,
+    /// The search among emoji and GIFs, and the key for those.
+    Emoji,
+    GifKey,
     /// The search in the settings.
     Settings,
     /// The name of the open folder.
@@ -244,6 +249,15 @@ pub enum Act {
     StashDelete(u64),
     StashClear,
     Sort(Sort),
+    /// Emoji and the like: another shelf, another group, another colour of skin; take one, one of several, all of those.
+    PickTab(Shelf),
+    PickGroup(usize),
+    PickTone,
+    Pick(usize),
+    PickMore(usize),
+    PickDone,
+    PickClear,
+    GifsAgain,
     /// Draw on a picture.
     Edit(String),
     TodoDone(usize),
@@ -411,6 +425,52 @@ pub enum To {
     Update,
     /// Bring back what was open.
     Spaces,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Shelf {
+    #[default]
+    Emoji,
+    Faces,
+    Gifs,
+}
+/// What is on the shelves with emoji, kaomoji and GIFs.
+#[derive(Default)]
+pub struct Picker {
+    pub tab: Shelf,
+    /// 0 is what was used last.
+    pub group: usize,
+    /// The ones to choose from, or what they are called. The first `split` of them are the ones that were used last.
+    pub found: Vec<String>,
+    pub split: usize,
+    pub selected: usize,
+    /// Several that go together, and what each of them was: a face?
+    pub gathered: String,
+    pub used: Vec<(bool, String)>,
+    pub gifs: Vec<smooth_core::gif::Gif>,
+    pub waiting: bool,
+    pub failed: Option<String>,
+    /// One was chosen and is on its way.
+    pub fetching: bool,
+    /// The one that is to move, and its pictures once they are here.
+    pub moving: Option<String>,
+    pub film: Option<Film>,
+}
+impl Picker {
+    /// How many stand next to each other.
+    pub fn cols(&self) -> usize {
+        match self.tab {
+            Shelf::Emoji => 9,
+            Shelf::Faces => 3,
+            Shelf::Gifs => 2,
+        }
+    }
+}
+/// A GIF that plays: its pictures, and how many milliseconds each of them stays.
+pub struct Film {
+    pub url: String,
+    pub frames: Vec<(Rc<smooth_compose::Bitmap>, u32)>,
+    pub at: usize,
 }
 
 /// What a colour can be chosen for.
@@ -624,6 +684,7 @@ pub struct State {
     /// Since when we listen to who makes a sound, and a turn of the wheel that waits for the answer: app, steps, screen, place.
     pub heard: Instant,
     pub notch: Option<(String, i32, isize, smooth_core::Rect)>,
+    pub picker: Picker,
     /// The music in the home panel is the large one.
     pub big_music: bool,
     pub tray: Vec<os::tray::Icon>,
@@ -713,13 +774,21 @@ impl What {
             What::Start => Part::Start,
             What::Weather | What::Map => Part::Weather,
             What::Switcher => Part::Switcher,
-            What::Clips | What::Calc | What::Notes | What::Spaces => Part::Tools,
+            What::Clips | What::Emoji | What::Calc | What::Notes | What::Spaces => Part::Tools,
             What::Widget(_) | What::Windows(_) | What::Carried(_) => Part::Widgets,
             What::Settings(_) | What::Welcome(_) | What::Menu(_) => Part::Settings,
         }
     }
 }
 impl State {
+    /// Whoever builds this may put a key for GIFs in it; one's own goes first.
+    pub fn gif_key(&self) -> String {
+        let own = self.cfg.emoji.key.trim();
+        if own.is_empty() { option_env!("SMOOTH_GIF_KEY").unwrap_or("").trim() } else { own }.to_string()
+    }
+    pub fn has_gif_key(&self) -> bool {
+        !self.gif_key().is_empty()
+    }
     pub fn open_note(&self) -> Option<&Note> {
         let id = self.note.as_ref()?;
         self.notes_kept.iter().find(|n| n.id == *id)
@@ -828,6 +897,7 @@ impl State {
             stuck: vec![],
             heard: Instant::now(),
             notch: None,
+            picker: Picker::default(),
             big_music: false,
             tray: vec![],
             weather: None,
@@ -1011,7 +1081,7 @@ impl State {
     }
     /// Whether a song can be moved to another place. Videos in a browser can; some players only say so.
     pub fn can_seek(&self, t: &os::media::Track) -> bool {
-        t.duration > 0.0 && (os::tabs::browser(&t.app) || t.can_seek && !t.app.to_lowercase().contains("applemusic") && !self.stuck.contains(&t.app))
+        t.duration > 0.0 && (os::tabs::browser(&t.app) || (t.can_seek || os::scrub::needed(&t.app)) && !self.stuck.contains(&t.app))
     }
     /// The programs of the same app that make a sound, such as Apple Music and its helper.
     pub fn family(&self, exe: &str) -> Vec<String> {
@@ -1159,9 +1229,10 @@ mod tests {
     fn a_song_can_be_moved_where_that_works() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         let song = |app: &str, can_seek| {
-            os::media::Track { app: app.into(), title: String::new(), artist: String::new(), cover: None, playing: true, position: 0.0, duration: 200.0, at: Instant::now(), can_next: true, can_prev: true, can_seek, start: 0.0, sources: 1, others: vec![] }
+            os::media::Track { app: app.into(), title: String::new(), artist: String::new(), cover: None, playing: true, position: 0.0, duration: 200.0, at: Instant::now(), can_next: true, can_prev: true, can_seek, start: 0.0, refused: 0, sources: 1, others: vec![] }
         };
-        assert!(!st.can_seek(&song("AppleInc.AppleMusicWin_nzyj5cx40ttqa!App", true)));
+        // Not through Windows, but it has a slider of its own.
+        assert!(st.can_seek(&song("AppleInc.AppleMusicWin_nzyj5cx40ttqa!App", false)));
         assert!(st.can_seek(&song("MSEdge", true)) && st.can_seek(&song("Spotify.exe", true)));
         st.stuck.push("Spotify.exe".into());
         assert!(!st.can_seek(&song("Spotify.exe", true)));

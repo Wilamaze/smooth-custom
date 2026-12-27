@@ -29,6 +29,8 @@ pub struct Track {
     pub can_seek: bool,
     /// Where its time begins, for those that do not begin at zero.
     pub start: f64,
+    /// It was told to go somewhere and has not, for so many times in a row.
+    pub refused: u32,
     /// How many apps offer something to play.
     pub sources: usize,
     /// Everything else that plays or waits.
@@ -64,8 +66,8 @@ impl PartialEq for Track {
             (a, b) => a.is_none() && b.is_none(),
         };
         same_cover
-            && (&self.app, &self.title, &self.artist, self.playing, self.duration, self.can_next, self.can_prev, self.can_seek, self.sources)
-                == (&o.app, &o.title, &o.artist, o.playing, o.duration, o.can_next, o.can_prev, o.can_seek, o.sources)
+            && (&self.app, &self.title, &self.artist, self.playing, self.duration, self.can_next, self.can_prev, self.can_seek, self.sources, self.refused)
+                == (&o.app, &o.title, &o.artist, o.playing, o.duration, o.can_next, o.can_prev, o.can_seek, o.sources, o.refused)
             && self.others == o.others
             && (self.now() - o.now()).abs() < 1.5
     }
@@ -91,6 +93,8 @@ pub enum Cmd {
     /// Somebody looks at the list: are the tabs from before still there?
     Look,
     Tab(u64, bool),
+    /// Whether the slider of the player has moved the song.
+    Moved(bool),
     Preview(u64, Button),
 }
 
@@ -301,9 +305,46 @@ fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), sources: usiz
         can_prev: c.IsPreviousEnabled()?,
         can_seek: c.IsPlaybackPositionEnabled()? && end > 0.0,
         start,
+        refused: 0,
         sources,
         others,
     })
+}
+
+/// A song that is moved with the slider of its player. Windows hears of it late, and until then what it says is old.
+#[derive(Default)]
+struct Pull {
+    to: Option<(f64, Instant, String)>,
+    /// How many are on their way.
+    open: u32,
+    refused: u32,
+}
+impl Pull {
+    /// Nobody holds on to it for longer.
+    const LONGEST: Duration = Duration::from_secs(12);
+    fn begin(&mut self, to: f64, song: String) {
+        self.to = Some((to, Instant::now(), song));
+        self.open += 1;
+    }
+    fn end(&mut self, moved: bool) {
+        self.open = self.open.saturating_sub(1);
+        if moved {
+            self.refused = 0;
+        } else if self.open == 0 {
+            (self.to, self.refused) = (None, self.refused + 1);
+        }
+    }
+    fn apply(&mut self, t: &mut Track) {
+        t.refused = self.refused;
+        let Some((to, since, song)) = &self.to else { return };
+        let now = to + if t.playing { since.elapsed().as_secs_f64() } else { 0.0 };
+        let known = self.open == 0 && (t.now() - now).abs() < 3.0;
+        if known || *song != t.title || since.elapsed() > Pull::LONGEST {
+            self.to = None;
+        } else {
+            (t.position, t.at) = (now, Instant::now());
+        }
+    }
 }
 
 pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Sender<Cmd> {
@@ -332,6 +373,7 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
         let mut all: Vec<Session> = vec![];
         let mut check: Option<Instant> = None;
         let mut before = Before::default();
+        let mut pull = Pull::default();
         loop {
             if check.is_some_and(|t| Instant::now() >= t) {
                 (check, last) = (None, None);
@@ -400,6 +442,20 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                     Cmd::Toggle => s.TryTogglePlayPauseAsync().map(|_| ()),
                     Cmd::Next => s.TrySkipNextAsync().map(|_| ()),
                     Cmd::Prev => s.TrySkipPreviousAsync().map(|_| ()),
+                    Cmd::Seek(t) if crate::scrub::needed(&name(s)) => {
+                        let duration = last.as_ref().map_or(0.0, |l| l.duration);
+                        pull.begin(t, song.0.clone());
+                        let tx = own.clone();
+                        crate::util::thread("scrub", move || {
+                            let _ = tx.send(Cmd::Moved(crate::scrub::seek(t, duration).is_ok()));
+                        });
+                        Ok(())
+                    }
+                    Cmd::Moved(yes) => {
+                        pull.end(yes);
+                        last = None;
+                        Ok(())
+                    }
                     Cmd::Seek(t) => {
                         // Whatever comes of it is told a moment later: not every player says that it has moved.
                         check = Some(Instant::now() + Duration::from_millis(900));
@@ -425,7 +481,11 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
             }
             let now = watch.as_ref().and_then(|w| {
                 // Windows gives another object for the same player every time one asks, so they cannot be compared.
-                read(&w.session, &song, all.len(), before.others(&name(&w.session), &song.0)).ok()
+                let mut t = read(&w.session, &song, all.len(), before.others(&name(&w.session), &song.0)).ok()?;
+                if crate::scrub::needed(&t.app) {
+                    pull.apply(&mut t);
+                }
+                Some(t)
             }).filter(|t| !t.title.is_empty());
             if now != last {
                 last = now.clone();
@@ -455,6 +515,41 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn holds_a_song_where_it_was_pulled() {
+        let track = |position: f64, title: &str| Track {
+            app: "AppleMusic".into(), title: title.into(), artist: String::new(), cover: None, playing: false, position, duration: 200.0, at: Instant::now(),
+            can_next: true, can_prev: true, can_seek: false, start: 0.0, refused: 0, sources: 1, others: vec![],
+        };
+        let after = |p: &mut Pull, position, title| {
+            let mut t = track(position, title);
+            p.apply(&mut t);
+            (t.position, t.refused)
+        };
+        let mut p = Pull::default();
+        assert_eq!(after(&mut p, 10.0, "A"), (10.0, 0));
+        p.begin(100.0, "A".into());
+        assert_eq!(after(&mut p, 10.0, "A"), (100.0, 0));
+        p.end(true);
+        // It is there, only Windows does not know yet.
+        assert_eq!(after(&mut p, 10.0, "A"), (100.0, 0));
+        assert_eq!(after(&mut p, 101.0, "A"), (101.0, 0));
+        assert_eq!(after(&mut p, 10.0, "A"), (10.0, 0));
+        // It does not want to.
+        p.begin(100.0, "A".into());
+        p.end(false);
+        assert_eq!(after(&mut p, 10.0, "A"), (10.0, 1));
+        // Two in a hurry: the last one counts.
+        p.begin(50.0, "A".into());
+        p.begin(100.0, "A".into());
+        p.end(false);
+        assert_eq!(after(&mut p, 10.0, "A"), (100.0, 1));
+        p.end(true);
+        assert_eq!(after(&mut p, 100.0, "A"), (100.0, 0));
+        // Another song begins at its beginning.
+        p.begin(100.0, "A".into());
+        assert_eq!(after(&mut p, 0.0, "B"), (0.0, 0));
+    }
     #[test]
     fn remembers_the_tabs_before() {
         let s = |key, app: &str, title: &str, playing| Source { key, app: app.into(), title: title.into(), artist: String::new(), playing, can: true, ..Default::default() };

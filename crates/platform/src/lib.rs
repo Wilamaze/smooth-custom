@@ -14,8 +14,11 @@ pub mod keys;
 pub mod media;
 pub mod net;
 pub mod notify;
+#[cfg(test)]
+mod page;
 pub mod power;
 pub mod privacy;
+pub mod scrub;
 pub mod sqlite;
 pub mod stats;
 pub mod tabs;

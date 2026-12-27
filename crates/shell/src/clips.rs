@@ -22,9 +22,17 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
+/// What is put where the user was writing: over the clipboard, or typed.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Give {
+    Kind(StashKind),
+    Letters(String),
+}
 /// On its way to where the user was writing.
 pub struct Pasting {
-    what: Option<StashKind>,
+    what: Give,
+    /// It is on the clipboard, if it goes there, and the window was called.
+    ready: bool,
     to: isize,
     since: Instant,
     /// Since when that window has the keyboard.
@@ -255,29 +263,52 @@ impl App {
     /// Copy it, go back to the window the user was in, and press Ctrl+V there.
     pub fn paste(&mut self, id: u64) {
         let Some(k) = self.st.stash.get(id).map(|i| i.kind.clone()) else { return };
-        let to = self.before();
-        // Windows does not pass keys on to a program that may do more than we may.
-        let blocked = to == 0 || !wins::exists(to) || wins::is_shell(wins::pid(util::hwnd(to))) || wins::elevated(wins::pid(util::hwnd(to))) && !wins::elevated(std::process::id());
-        if blocked || self.run.hands_off {
-            return self.copy_item(id);
-        }
+        let Some(to) = self.writing() else { return self.copy_item(id) };
         // Moving up is for when nobody is looking any more.
         self.close(false);
         self.keep(k.clone());
-        self.pasting = Some(Pasting { what: Some(k), to, since: Instant::now(), there: None });
+        self.send(Give::Kind(k), to);
+    }
+    /// The window the user was in, if keys can be pressed there.
+    fn writing(&self) -> Option<isize> {
+        let to = self.before();
+        // Windows does not pass keys on to a program that may do more than we may.
+        let blocked = to == 0 || !wins::exists(to) || wins::is_shell(wins::pid(util::hwnd(to))) || wins::elevated(wins::pid(util::hwnd(to))) && !wins::elevated(std::process::id());
+        (!blocked && !self.run.hands_off).then_some(to)
+    }
+    fn send(&mut self, what: Give, to: isize) {
+        self.pasting = Some(Pasting { what, ready: false, to, since: Instant::now(), there: None });
         self.later(Tick::Paste, 0);
+    }
+    /// Close, and put this where the user was writing. Where that does not go it can be pasted by hand.
+    pub fn deliver(&mut self, what: Give) {
+        if let Some(to) = self.writing() {
+            self.close(false);
+            return self.send(what, to);
+        }
+        let done = match &what {
+            Give::Kind(k) => self.put(k),
+            Give::Letters(t) => self.copy(t),
+        };
+        self.close(true);
+        if done {
+            self.say(tr("Copied"), "");
+        }
     }
     /// The next step on the way. It waits for the keys that chose it to be released: an Enter that is
     /// still down would repeat in the other window, and in a chat that sends the message.
     pub fn go_on_pasting(&mut self) {
         let Some(mut p) = self.pasting.take() else { return };
-        if let Some(k) = p.what.take() {
-            if !self.put(&k) {
+        if !std::mem::replace(&mut p.ready, true) {
+            if matches!(&p.what, Give::Kind(k) if !self.put(k)) {
                 return;
             }
             wins::activate(p.to);
         }
         if p.since.elapsed() > Duration::from_secs(3) || !wins::exists(p.to) {
+            if let Give::Letters(t) = &p.what {
+                self.copy(t);
+            }
             return self.say(tr("Copied"), tr("Ctrl+V puts it where you want it"));
         }
         if wins::foreground() != p.to {
@@ -285,7 +316,10 @@ impl App {
         } else if !keys::busy() {
             // The window needs a moment to give the keyboard to the field that had it.
             if p.there.get_or_insert_with(Instant::now).elapsed() >= Duration::from_millis(30) {
-                return keys::paste();
+                return match &p.what {
+                    Give::Kind(_) => keys::paste(),
+                    Give::Letters(t) => keys::write(t),
+                };
             }
         }
         self.pasting = Some(p);

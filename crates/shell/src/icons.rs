@@ -1,7 +1,9 @@
 //! Where pictures come from. A key is an app id, a path, or one of these prefixes.
 use smooth_platform::image::Pixels;
 use smooth_platform::{apps, image, wins};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
+use std::sync::{Arc, Mutex};
 
 /// Pixels of an app icon; depends on how fine the screens are.
 pub static SIZE: AtomicI32 = AtomicI32::new(64);
@@ -12,10 +14,32 @@ pub const FACE: &str = "face:";
 /// Pictures to look at closely: only a few of them are kept.
 pub const BIG: &str = "big:";
 
+/// Small GIFs to choose from. They are kept as they came until the panel closes, never on the disk.
+pub const GIF: &str = "gif:";
+static GIFS: Mutex<Option<HashMap<String, Arc<Vec<u8>>>>> = Mutex::new(None);
+/// How large one of those may be.
+const SMALL: usize = 6 << 20;
+
+pub fn forget_gifs() {
+    *GIFS.lock().unwrap() = None;
+}
+pub fn gif(url: &str) -> Option<Arc<Vec<u8>>> {
+    if let Some(b) = GIFS.lock().unwrap().as_ref().and_then(|g| g.get(url).cloned()) {
+        return Some(b);
+    }
+    let b = Arc::new(smooth_platform::web::klipy(url, SMALL).ok()?);
+    GIFS.lock().unwrap().get_or_insert_default().insert(url.into(), b.clone());
+    Some(b)
+}
+
 /// Slow; runs on a worker thread. `window` is one of the app's, if it has any.
 pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
     if let Some(p) = key.strip_prefix("preview:") {
         return apps::preview(p, 256);
+    }
+    if let Some(url) = key.strip_prefix(GIF) {
+        let f = smooth_core::gif::film(&gif(url)?, 1, 24 << 20)?;
+        return Some(Pixels { w: f.w, h: f.h, bgra: f.frames.into_iter().next()?.bgra });
     }
     if let Some(p) = key.strip_prefix(BIG) {
         return image::load(p, crate::jobs::BIG).ok().or_else(|| apps::preview(p, 256));

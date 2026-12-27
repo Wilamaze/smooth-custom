@@ -575,6 +575,7 @@ fn rows(l: &mut List, p: Page) {
                 cfg.general.clips_key,
                 |c| c.general.clips_key ^= true,
             );
+            l.toggle("Win+.", "Emoji, kaomoji and GIFs. Off: the panel of Windows", cfg.general.emoji_key, |c| c.general.emoji_key ^= true);
             l.toggle("Win+Alt", "With a letter or a number: notes, calculator, look, spaces", cfg.tools.keys, |c| c.tools.keys ^= true);
             l.section("Alt+Tab");
             l.pick("Style", "", picks!(cfg.tools.switching, tools.switching; "Grid" => Switching::Grid, "Strip" => Switching::Strip, "Carousel" => Switching::Carousel, "List" => Switching::List, "Icons" => Switching::Icons));
@@ -594,6 +595,7 @@ fn rows(l: &mut List, p: Page) {
                 ("Win + N", tr("Notifications")),
                 ("Win + B", tr("Apps in the background")),
                 ("Win + V", tr("What you copied")),
+                ("Win + .", "Emoji, kaomoji and GIFs"),
                 ("Win + Ctrl + V", tr("Sound")),
                 ("Win + Alt + N", "Notes"),
                 ("Win + Alt + C", "Calculator"),
@@ -716,16 +718,24 @@ fn rows(l: &mut List, p: Page) {
             }
             l.field(tr("Add a calendar"), "Paste the shared link and press Enter", Field::Calendar, "webcal://\u{2026}");
             l.note("For Apple: open Calendar on your iPhone, tap Calendars, then the info button next to the calendar. Turn on Public Calendar, tap Share Link and send the link to yourself. Anyone who has that link can see the calendar.");
+            l.section("GIFs");
+            if cfg.emoji.key.is_empty() {
+                l.field("Key from KLIPY", "For the GIFs next to the emoji. It is free", Field::GifKey, "Paste it, then Enter");
+                l.button("Get a key", "Opens partner.klipy.com in your browser", "Open", Act::Url("https://partner.klipy.com".into()));
+            } else {
+                l.button("Key from KLIPY", "For the GIFs next to the emoji", tr("Remove"), Act::Set(Rc::new(|c| c.emoji.key.clear())));
+            }
         }
         Page::Privacy => {
             l.section(tr("What stays here"));
             l.note(tr("There is no account and no tracking. Notes, clipboard and screen time live in one folder on this PC and are never sent anywhere."));
             l.note(tr("Login codes are forgotten when Smooth closes, unless you pin one. Notifications are only read while the home panel, the pill or login codes need them."));
             l.note("During a Discord call the buttons on the bar press Discord\u{2019}s own Mute and Deafen, the way a screen reader does. Smooth reads whether those are on and whether the call goes on, and nothing else there.");
+            l.note("When you move the time of a song in Apple Music, Smooth moves the slider in the window of Apple Music, and looks for nothing but that slider.");
             l.note("A click on a song or video from a browser goes to its tab. For that Smooth looks for its title among the names of the open tabs, only then and while the home panel shows other tabs that play. It never looks at the pages.");
             l.toggle(tr("Remember what I copy"), tr("Passwords from password managers are always skipped"), cfg.feeds.clipboard, |c| c.feeds.clipboard ^= true);
             l.section(tr("What goes online"));
-            l.note("Weather, once you choose a town: the name you type and the place\u{2019}s coordinates go to Open-Meteo, and when you open the map also those of points on it, wherever you move it. The map itself is part of Smooth. Calendars, once you add a link: it is read from that address every half hour, and nothing is sent. GitHub is asked for a new version only when you click Check for updates. Nothing else goes online by itself. Web searches and links open in your browser.");
+            l.note("Weather, once you choose a town: the name you type and the place\u{2019}s coordinates go to Open-Meteo, and when you open the map also those of points on it, wherever you move it. The map itself is part of Smooth. Calendars, once you add a link: it is read from that address every half hour, and nothing is sent. GitHub is asked for a new version only when you click Check for updates. GIFs come from KLIPY: it is asked only while the page with GIFs is open, and gets your key and the words you search for. Emoji and kaomoji are part of Smooth. Nothing else goes online by itself. Web searches and links open in your browser.");
             l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
         }
         Page::About => {
@@ -743,6 +753,7 @@ fn rows(l: &mut List, p: Page) {
                 (Stage::Rest, None) => l.button(&title, "Asks GitHub only when you click", "Check for updates", Act::LookForUpdate),
             }
             l.note(&format!("A modified copy of Smooth {} by fursonek and contributors, changed by somebody else. Please do not report its problems to them.", smooth_core::release::BASE));
+            l.note("Names of emoji: unicode-emoji-json and emojilib by Mu-An Chiou (MIT). GIFs: KLIPY.");
             l.note(tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."));
             l.button(tr("Quit"), tr("The Windows taskbar comes back at once"), tr("Quit"), Act::Quit);
         }

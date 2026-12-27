@@ -27,6 +27,7 @@ blocks it, leave it blocked and open an issue here.
 - During a call in Discord there are buttons for its Mute and Deafen, and while something downloads there is a ring that shows how far it is.
 - Notes in plain text files, a calculator, spaces that open apps in their places and websites with them, and tiling of windows.
 - Quick settings with the small buttons you choose, and a player that comes up when you point at the song on the bar.
+- Emoji with a search, kaomoji and GIFs under Win+. in the look of the rest.
 - Alt+Tab in five styles, and the volume of a single app with the mouse wheel.
 - Start has folders, all apps by letter, and a place for hidden apps. It has no pins of its own.
 - The settings have a search, can be moved and resized, and stay open until you close them.
@@ -47,6 +48,8 @@ blocks it, leave it blocked and open an issue here.
   those are on and whether the call goes on, and nothing else there. When it cannot find them it mutes the microphone in
   Windows instead, and undoes that when the call ends. It knows about a call because Windows says which program uses the
   microphone.
+- When you move the time of a song in Apple Music it moves the slider in the window of Apple Music, the way a screen reader does,
+  because Apple Music does not let Windows do it. It looks only for that slider.
 - To go to the tab in which something plays it looks for the title among the names of the browser's open tabs: when you click
   on it, and when the home panel lists other tabs that were playing. It never looks at the pages.
 - It looks in your Downloads folder and at Steam's notes about games for what is being downloaded: names and sizes, never
@@ -54,6 +57,9 @@ blocks it, leave it blocked and open an issue here.
 - It goes online for the weather (Open-Meteo) once you search for a town, for calendar links you add, and to GitHub when you
   check for updates. The town you search for and its coordinates go to Open-Meteo, and when
   you open the weather map also those of points on it, wherever you move it.
+- GIFs come from [KLIPY](https://klipy.com). It is asked only while the page with GIFs is open, and gets the key you have entered and
+  the words you search for. A GIF you choose is kept as a file in the temporary folder, the last six of them. Emoji and
+  kaomoji are part of the program and need no internet.
 
 ## How releases are made
 
@@ -66,4 +72,6 @@ Windows and publishes it. Whether a download was really built here can be checke
 GPL-3.0, like the original. See [LICENSE](LICENSE).
 
 Weather data by [Open-Meteo](https://open-meteo.com/) (CC BY 4.0). The outlines of the map are made with
-[Natural Earth](https://www.naturalearthdata.com/) (public domain).
+[Natural Earth](https://www.naturalearthdata.com/) (public domain). Names of emoji and words to find them by come from
+[unicode-emoji-json](https://github.com/muan/unicode-emoji-json) and [emojilib](https://github.com/muan/emojilib)
+([MIT](docs/LICENSE-emoji.txt), Mu-An Chiou). How KLIPY is asked for GIFs was learned from [Solis](https://github.com/canraenn9/solis) (GPL-3.0).
