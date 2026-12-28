@@ -418,17 +418,23 @@ fn walks_through_everything() {
     theirs.everywhere(Design::Mosaic);
     (theirs.colors.back, theirs.colors.round) = ("#203040".into(), 0.0);
     let code = smooth_core::share::code(&theirs, true, smooth_core::color::Color::parse("#fb7185").unwrap());
-    w.a.wear_code("no code at all");
+    // Pasted into its box, first something else and then the code.
+    let paste = |w: &mut Walk, t: &str| {
+        w.a.st.drafts.insert(Field::Look, smooth_core::edit::TextBox::new(t));
+        w.a.act(Act::Submit(Field::Look), w.a.keyboard());
+        w.wait(300);
+    };
+    paste(&mut w, "no code at all");
+    ok!(w, matches!(w.a.st.look_said, Some(Err(_))), "nobody was told");
     ok!(w, w.a.st.cfg.look == mine && w.a.st.look_before.is_none(), "something changed without a code");
-    w.a.wear_code(&format!("look: {code}"));
-    w.wait(300);
+    paste(&mut w, &format!("look: {code}"));
+    ok!(w, w.a.st.look_said == Some(Ok(())) && w.a.st.draft(Field::Look).is_empty(), "it does not say that it worked");
+    ok!(w, smooth_core::share::code(&w.a.st.cfg.look, w.a.st.dark, w.a.st.accent_now) == code, "the box shows another code");
+    w.fits(Slot::Sheet);
     same!(w, (w.a.st.cfg.look.design, w.a.st.cfg.look.colors.back.as_str(), w.a.st.cfg.look.accent.as_str()), (Design::Mosaic, "#203040", "#fb7185"));
     w.a.act(Act::LookBack, w.a.keyboard());
     w.wait(300);
     ok!(w, w.a.st.cfg.look == mine, "one's own look did not come back");
-    // The pill still says that there was no code, and as long as it does it is no player.
-    ok!(w, w.a.st.toast.take().is_some(), "nobody was told");
-    w.a.dirty |= topic::ALL;
     w.close();
 
     w.at("folders in another order");

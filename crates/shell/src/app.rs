@@ -68,6 +68,8 @@ pub enum Tick {
     Towns,
     /// Is the night light as it was told to be?
     Night,
+    /// Long enough was said that something is on the clipboard.
+    Copied,
     Rescan,
     Weather,
     /// Ask for what the weather map shows.
@@ -726,6 +728,10 @@ impl App {
                 if self.st.cfg.search.files && q.chars().count() >= 2 {
                     jobs::files(&self.link, q);
                 }
+            }
+            Tick::Copied => {
+                self.st.look_copied = false;
+                self.dirty |= topic::VIEW;
             }
             Tick::Night => {
                 self.st.night = os::night::on();
@@ -1889,6 +1895,8 @@ impl App {
         // Choosing a page ends the search in all of them.
         if matches!(what, What::Settings(_)) {
             self.st.drafts.remove(&Field::Settings);
+            self.st.drafts.remove(&Field::Look);
+            self.st.look_said = None;
         }
         if fresh {
             self.switch_cursor = matches!(what, What::Switcher).then(|| self.pointer());

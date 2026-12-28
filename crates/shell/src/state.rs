@@ -137,6 +137,8 @@ pub enum Field {
     Hex,
     /// What a theme of one's own is called.
     Theme,
+    /// The code of a look from somebody else.
+    Look,
     Filter,
     /// The search in what was copied.
     Clips,
@@ -363,7 +365,6 @@ pub enum Act {
     Unfold(usize),
     /// The look as a code, one from somebody else, and back to one's own.
     LookCopy,
-    LookPaste,
     LookBack,
     InkClear,
     InkPick,
@@ -575,6 +576,9 @@ pub struct State {
     pub unfolded: Vec<usize>,
     /// The look there was before one from somebody else was put on.
     pub look_before: Option<Box<smooth_core::config::Look>>,
+    /// How it went with the code from somebody else, until something else happens. And whether one's own was just copied.
+    pub look_said: Option<Result<(), &'static str>>,
+    pub look_copied: bool,
     pub hsv: (f32, f32, f32),
     pub wheel: std::cell::OnceCell<Rc<Bitmap>>,
     /// A colour is being taken from the screen for this.
@@ -795,6 +799,8 @@ impl State {
             night: None,
             unfolded: vec![1],
             look_before: None,
+            look_said: None,
+            look_copied: false,
             hsv: (0.0, 0.0, 0.0),
             wheel: Default::default(),
             pick_for: None,

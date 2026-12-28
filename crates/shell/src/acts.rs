@@ -703,19 +703,15 @@ impl App {
             Act::LookCopy => {
                 let code = smooth_core::share::code(&self.st.cfg.look, self.st.dark, self.st.accent_now);
                 if self.copy(&code) {
-                    self.say("Copied. Send it to a friend", &code);
+                    self.st.look_copied = true;
+                    self.cancel(Tick::Copied);
+                    self.after(Tick::Copied, 2200);
+                    self.dirty |= topic::VIEW;
                 }
-            }
-            Act::LookPaste => {
-                let text = match clipboard::read(self.link_host()) {
-                    Some(clipboard::Clip::Text(t)) => t,
-                    _ => String::new(),
-                };
-                self.wear_code(&text);
             }
             Act::LookBack => {
                 if let Some(l) = self.st.look_before.take() {
-                    self.st.mix = None;
+                    (self.st.mix, self.st.look_said) = (None, None);
                     self.set(|c| c.look = *l);
                 }
             }
@@ -910,6 +906,7 @@ impl App {
             Field::Search | Field::Filter | Field::Clips | Field::Settings | Field::NoteFind | Field::Line => {}
             Field::Calc => self.calc_done(),
             Field::Space => self.space_save(),
+            Field::Look => self.wear_code(&text),
             Field::Site => self.site_add(),
             Field::Book => {
                 let name = smooth_core::notes::book_name(&text);
@@ -1084,10 +1081,9 @@ impl App {
         });
         self.dirty |= topic::VIEW;
     }
-    /// Settings from a file, or the usual ones.
     /// Put on the look in a code from somebody else. There is a way back.
     pub fn wear_code(&mut self, text: &str) {
-        use smooth_core::share::{read, Wrong, BEGIN};
+        use smooth_core::share::{read, Wrong};
         match read(text) {
             Ok(l) => {
                 self.set_field(None);
@@ -1096,13 +1092,21 @@ impl App {
                     self.st.look_before = Some(Box::new(self.st.cfg.look.clone()));
                 }
                 self.set(|c| l.wear(&mut c.look));
-                self.dirty |= topic::VIEW;
+                self.st.drafts.remove(&Field::Look);
+                self.st.look_said = Some(Ok(()));
             }
-            Err(Wrong::Nothing) => self.say("There is no look to paste", &format!("Copy the code first. It begins with {BEGIN}")),
-            Err(Wrong::Damaged) => self.say("A part of the code is missing", "Copy all of it and try again"),
-            Err(Wrong::Newer) => self.say("This look needs a newer Smooth", "Look for an update under About"),
+            Err(e) => {
+                self.st.look_said = Some(Err(match e {
+                    Wrong::Nothing if text.trim().is_empty() => "Paste a code first",
+                    Wrong::Nothing => "That is no code. It begins with SMOOTH-",
+                    Wrong::Damaged => "A part of the code is missing. Copy all of it",
+                    Wrong::Newer => "This look needs a newer Smooth. Update first",
+                }))
+            }
         }
+        self.dirty |= topic::VIEW;
     }
+    /// Settings from a file, or the usual ones.
     pub fn adopt(&mut self, new: smooth_core::config::Config) {
         self.st.mix = None;
         self.set(|c| *c = new);

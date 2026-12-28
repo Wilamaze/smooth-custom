@@ -3,6 +3,17 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 2.6.2
+
+### Changed
+
+- Sharing a look is clearer. The code of your own look stands in a box with a Copy button. For the code of a friend there is a second box: paste it, press Apply, and Smooth says whether it worked. Back to mine is still there.
+- When Windows has its transparency effects switched off, all panels stay solid. Appearance says so now, with a button to that page in Windows.
+
+### Fixed
+
+- An open version in the patch notes has some room between its title and what is below.
+
 ## 2.6.1
 
 ### New

@@ -265,12 +265,14 @@ impl<'u, 'a, 'p> List<'u, 'a, 'p> {
     fn version(&mut self, i: usize, v: &crate::story::Version) {
         let name = if v.number == "?" { String::new() } else { v.number.to_string() };
         const LINE: f32 = 50.0;
+        // Between the line that opens it and what it opens.
+        const GAP: f32 = 12.0;
         let open = self.ui.st.unfolded.contains(&i);
         let w = self.a.w - 2.0 * ROW_PAD;
         let high: Vec<f32> = v.lines.iter().map(|t| self.ui.p.shared().measure(t, 13.0, 400, Some(w - 16.0)).1.ceil() + 7.0).collect();
         let pw = w.min(620.0);
         let picture = v.picture.map_or(0.0, |_| pw * crate::story::SHAPE + 14.0);
-        let h = LINE + if open { picture + high.iter().sum::<f32>() + 9.0 } else { 0.0 };
+        let h = LINE + if open { GAP + picture + high.iter().sum::<f32>() + 11.0 } else { 0.0 };
         let r = self.a.cut_top(h + 6.0).inset(0.0, 3.0);
         if self.dry {
             return;
@@ -279,8 +281,8 @@ impl<'u, 'a, 'p> List<'u, 'a, 'p> {
         let round = self.ui.round() * 0.88;
         self.ui.plate(r, round, c.card);
         let mut a = r.inset(ROW_PAD, 0.0);
-        let head = a.cut_top(LINE);
-        let mut q = head;
+        let mut q = a.cut_top(LINE);
+        a.cut_top(GAP);
         self.ui.p.icon(if open { g::UP } else { g::DOWN }, q.cut_right(16.0), 11.0, c.dim);
         q.cut_right(8.0);
         if !name.is_empty() {
@@ -308,6 +310,63 @@ impl<'u, 'a, 'p> List<'u, 'a, 'p> {
             let dot = l.cut_left(16.0);
             self.ui.p.circle(dot.x + 4.0, dot.y + 9.0, 2.2, c.dim);
             self.ui.para(t, l, 13.0, c.dim);
+        }
+    }
+    /// The code of one's own look, and a place for one from somebody else.
+    fn share(&mut self) {
+        const BUTTON: f32 = 92.0;
+        const LINE: f32 = 36.0;
+        let st = self.ui.st;
+        let words = |l: &mut Self, r: Rect, title: &str, sub: &str| -> Rect {
+            let c = l.ui.c;
+            let round = l.ui.round() * 0.88;
+            l.ui.plate(r, round, c.card);
+            let mut a = r.inset(ROW_PAD, 14.0);
+            l.ui.text(title, a.cut_top(20.0), 14.0, 600, c.text);
+            l.ui.text(sub, a.cut_top(18.0), 12.0, 400, c.dim);
+            a.cut_top(10.0);
+            a
+        };
+        if let Some(r) = self.block("Share your look, copy code", 112.0) {
+            let mut a = words(self, r, "Your look", "Send this code to a friend. Only your style and colours are in it");
+            let mut line = a.cut_top(LINE);
+            let b = line.cut_right(BUTTON);
+            line.cut_right(8.0);
+            let c = self.ui.c;
+            let q = self.ui.small_round(LINE);
+            self.ui.plate(line, q, c.well);
+            let code = smooth_core::share::code(&st.cfg.look, st.dark, st.accent_now);
+            self.ui.text(&code, line.inset(14.0, 0.0), 13.0, 500, c.text);
+            self.ui.spot(line, "Copy code", q, Act::LookCopy).detail = code;
+            let (label, kind) = if st.look_copied { ("Copied", Kind::Primary) } else { ("Copy", Kind::Normal) };
+            self.ui.button(b, st.look_copied.then_some(g::CHECK), label, kind, Act::LookCopy);
+        }
+        let more = if st.look_said.is_some() || st.look_before.is_some() { 44.0 } else { 0.0 };
+        if let Some(r) = self.block("Use a friend\u{2019}s look, paste code, apply", 112.0 + more) {
+            let mut a = words(self, r, "A friend\u{2019}s look", "Paste the code they sent you, then press Apply");
+            let mut line = a.cut_top(LINE);
+            let b = line.cut_right(BUTTON);
+            line.cut_right(8.0);
+            self.ui.field(line, Field::Look, "SMOOTH-\u{2026}", None, 13.0);
+            let ready = !st.draft(Field::Look).trim().is_empty();
+            self.ui.button(b, None, "Apply", if ready { Kind::Primary } else { Kind::Normal }, Act::Submit(Field::Look));
+            if more > 0.0 {
+                a.cut_top(12.0);
+                let mut a = a.cut_top(32.0);
+                if st.look_before.is_some() {
+                    self.ui.button(a.cut_right(124.0), None, "Back to mine", Kind::Normal, Act::LookBack);
+                    a.cut_right(8.0);
+                }
+                let c = self.ui.c;
+                let (sign, words, col) = match st.look_said {
+                    Some(Err(e)) => (g::INFO, e, c.bad),
+                    Some(Ok(())) => (g::CHECK, "It worked. You are wearing your friend\u{2019}s look", c.good),
+                    None => (g::INFO, "Your own look is kept until Smooth closes", c.dim),
+                };
+                self.ui.p.icon(sign, a.cut_left(18.0), 13.0, col);
+                a.cut_left(6.0);
+                self.ui.text(words, a, 13.0, 500, if col == c.dim { c.dim } else { c.text });
+            }
         }
     }
     /// A choice among many, which opens as a menu under the pointer.
@@ -458,6 +517,9 @@ fn rows(l: &mut List, p: Page) {
                 ("Liquid".into(), now.clear && now.liquid, Act::Dress(|c| (c.clear, c.liquid) = (true, true))),
             ]);
             if now.clear {
+                if !st.look.transparency {
+                    l.button("Windows shows no transparency", "It is switched off there, so all panels stay solid", "Open", Act::Url("ms-settings:colors".into()));
+                }
                 l.slide("How solid", "Further left, more shows through", (look.tint - 0.3) / 0.65, Slide::Tint);
             }
             l.switch("Outlines", "A line around panels and cards", now.outline(), Act::Dress(|c| c.edges = if c.outline() { 1.0 } else { 2.0 }));
@@ -491,12 +553,7 @@ fn rows(l: &mut List, p: Page) {
                 }
             }
             l.section("Share");
-            l.button("Share your look", "Copies a short code with your style and colours, nothing else", "Copy code", Act::LookCopy);
-            if st.look_before.is_some() {
-                l.button("Use a friend\u{2019}s look", "Yours is kept until Smooth closes", "Back to mine", Act::LookBack);
-            } else {
-                l.button("Use a friend\u{2019}s look", "Copy the code they sent you, then press this", "Paste code", Act::LookPaste);
-            }
+            l.share();
         }
         Page::Bar => {
             l.section(tr("Position"));

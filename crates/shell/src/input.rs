@@ -1128,6 +1128,7 @@ impl App {
             Field::Town => self.later(Tick::Towns, 350),
             Field::Filter => self.filter_switcher(),
             Field::Clips => self.first_clip(),
+            Field::Look if self.st.look_said.take().is_some() => self.dirty |= topic::VIEW,
             Field::Line => self.note_typed(),
             Field::NoteFind => self.dirty |= topic::LISTS,
             _ => {}

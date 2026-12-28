@@ -5,6 +5,10 @@
 - Quick settings has Wi-Fi, sound, brightness and small buttons you choose yourself.
 - Everything can look the way you like. Begin with Settings, Appearance.
 
+# 2.6.2 | Sharing a look is clearer
+- Your code stands in a box with a Copy button. A friend's code goes into a second box, and Apply says whether it worked.
+- If the glass stays solid because Windows has transparency switched off, Appearance says so and takes you there.
+
 # 2.6.1 | These patch notes
 - Every version and what it brought, right here in the settings.
 

@@ -218,6 +218,20 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "power" => What::Quick(Quick::Power),
         "weather" => What::Weather,
         "look" => What::Settings(Page::Look),
+        "share" | "share-done" | "share-wrong" => {
+            st.look_copied = name == "share-done";
+            if name != "share" {
+                st.look_said = Some(if name == "share-done" { Ok(()) } else { Err("A part of the code is missing. Copy all of it") });
+            }
+            if name == "share-done" {
+                st.look_before = Some(Box::default());
+            } else {
+                st.drafts.insert(Field::Look, TextBox::new("SMOOTH-AEAAAPD2UL33"));
+            }
+            st.look.transparency = false;
+            st.cfg.look.colors.clear = true;
+            What::Settings(Page::Look)
+        }
         "story" => {
             st.unfolded = vec![0, 2, 12];
             What::Settings(Page::Story)
