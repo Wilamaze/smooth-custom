@@ -156,13 +156,14 @@ mod tests {
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
         assert_eq!(seek_in("no such player", 60.0, 240.0), Err(Refused::Missing));
         for deaf in [false, true] {
-            // A song that plays, and a slider that follows it. One of them does not listen.
+            // A song that plays, and a slider that follows it. One of them does not listen. A page only tells of what a
+            // script has done to a slider when something else about it changes, too.
             let html = r#"<!doctype html><title>Player</title><p>Song</p><input type=range id=Volume min=0 max=100 value=40>
                 <input type=range id=LCDScrubber min=0 max=240 step=any value=30>
                 <script>
                 var at = 30, deaf = DEAF, s = document.getElementById('LCDScrubber');
                 s.oninput = () => { if (!deaf) at = +s.value };
-                setInterval(() => { at += 0.1; s.value = at; document.title = 'Player ' + Math.floor(at) }, 100)</script>"#.replace("DEAF", if deaf { "true" } else { "false" });
+                setInterval(() => { at += 0.1; s.value = at; s.setAttribute('aria-valuetext', at.toFixed(1)); document.title = 'Player ' + Math.floor(at) }, 100)</script>"#.replace("DEAF", if deaf { "true" } else { "false" });
             let page = Page::open("Player", &html);
             // The page begins to describe itself once somebody asks.
             let end = Instant::now() + Duration::from_secs(30);
