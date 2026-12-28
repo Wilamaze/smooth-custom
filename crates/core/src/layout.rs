@@ -57,7 +57,9 @@ pub fn grow<K: Copy + PartialEq>(row: &[Placed<K>], who: K, w: f32, hold: f32, w
 /// it is and where its left edge would like to be. The sum of the squares of the ways they have to give is as small as can be.
 pub fn spread<K: Copy>(items: &[(K, f32, f32)], width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
     let mut v = items.to_vec();
-    v.sort_by(|a, b| (a.2 + a.1 / 2.0).total_cmp(&(b.2 + b.1 / 2.0)));
+    // What wants to be right at an edge gets there before what is only near it, however wide it is.
+    let along = |i: &(K, f32, f32)| (i.2 - margin) / (width - 2.0 * margin - i.1).max(1.0);
+    v.sort_by(|a, b| along(a).total_cmp(&along(b)));
     // Without the widths of those before them, everybody only has to be no further left than the one before.
     let mut before = 0.0;
     let mut offs = vec![];
@@ -230,6 +232,8 @@ mod tests {
             let v = spread(&items, 1000.0, 8.0, 8.0);
             assert!(v.len() == n && v.windows(2).all(|p| p[0].x + p[0].w + 7.0 <= p[1].x) && v[0].x >= 8.0 && v[n - 1].x + v[n - 1].w <= 992.0, "{v:?}");
         }
+        // Something wide at the very edge comes before something narrow close to it.
+        assert_eq!(at(spread(&[('a', 60.0, 38.0), ('b', 300.0, 8.0), ('c', 60.0, 900.0), ('d', 300.0, 692.0)], 1000.0, 8.0, 8.0)), [('b', 8.0), ('a', 316.0), ('c', 624.0), ('d', 692.0)]);
         assert!(spread::<char>(&[], 1000.0, 8.0, 8.0).is_empty());
     }
     #[test]
