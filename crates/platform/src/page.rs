@@ -58,11 +58,6 @@ impl Page {
     pub fn says(&self) -> Option<String> {
         self.look().map(|x| x.1)
     }
-    pub fn show(&self, how: SHOW_WINDOW_CMD) {
-        unsafe {
-            let _ = ShowWindow(hwnd(self.look().unwrap().0), how);
-        }
-    }
     pub fn front(&self) {
         crate::util::foreground(hwnd(self.look().unwrap().0));
     }

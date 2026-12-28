@@ -1053,7 +1053,6 @@ impl App {
                     None => st.cover = None,
                 }
                 let (new, n) = (st.track.as_ref().map(|t| &t.title) != t.as_ref().map(|t| &t.title), st.track.as_ref().map_or(0, |t| t.others.len()));
-                let refused = t.as_ref().filter(|t| t.refused > st.track.as_ref().map_or(0, |o| o.refused)).map(|t| (t.app.clone(), t.refused));
                 st.track = t;
                 self.dirty |= topic::MEDIA;
                 if self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home) {
@@ -1068,9 +1067,6 @@ impl App {
                     self.close(!self.soft);
                 }
                 self.has_moved();
-                if let Some((app, times)) = refused {
-                    self.not_moved(&app, times);
-                }
             }
             Msg::Levels(v) => {
                 let playing = st.track.as_ref().is_some_and(|t| t.playing);

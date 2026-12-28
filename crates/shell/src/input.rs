@@ -791,16 +791,6 @@ impl App {
             self.dirty |= topic::MEDIA;
         }
     }
-    /// The slider of a player could not be moved, or went back. After a few times it is not offered any more.
-    pub fn not_moved(&mut self, app: &str, times: u32) {
-        self.st.sought = None;
-        if times >= 3 && !self.st.stuck.iter().any(|s| s == app) {
-            self.st.stuck.push(app.into());
-        }
-        self.dirty |= topic::MEDIA;
-        let exe = self.st.player_sound().map_or(app.to_string(), |s| s.exe.clone());
-        self.say("The time did not change", &format!("{} has to be open for that, minimized is fine", self.st.app_name(&exe)));
-    }
     /// News from the player after its song was told to go somewhere: has it?
     pub fn has_moved(&mut self) {
         let (Some((when, to, title)), Some(t)) = (self.st.sought.clone(), self.st.track.clone()) else { return };

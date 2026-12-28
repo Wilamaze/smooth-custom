@@ -689,7 +689,6 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         can_next: true,
         can_prev: true,
         can_seek: true,
-        refused: 0,
         sources: 2,
         others: vec![],
     });

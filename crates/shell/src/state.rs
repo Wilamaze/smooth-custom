@@ -1081,7 +1081,7 @@ impl State {
     }
     /// Whether a song can be moved to another place. Videos in a browser can; some players only say so.
     pub fn can_seek(&self, t: &os::media::Track) -> bool {
-        t.duration > 0.0 && (os::tabs::browser(&t.app) || (t.can_seek || os::scrub::needed(&t.app)) && !self.stuck.contains(&t.app))
+        t.duration > 0.0 && (os::tabs::browser(&t.app) || t.can_seek && !t.app.to_lowercase().contains("applemusic") && !self.stuck.contains(&t.app))
     }
     /// The programs of the same app that make a sound, such as Apple Music and its helper.
     pub fn family(&self, exe: &str) -> Vec<String> {
@@ -1229,10 +1229,9 @@ mod tests {
     fn a_song_can_be_moved_where_that_works() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         let song = |app: &str, can_seek| {
-            os::media::Track { app: app.into(), title: String::new(), artist: String::new(), cover: None, playing: true, position: 0.0, duration: 200.0, at: Instant::now(), can_next: true, can_prev: true, can_seek, start: 0.0, refused: 0, sources: 1, others: vec![] }
+            os::media::Track { app: app.into(), title: String::new(), artist: String::new(), cover: None, playing: true, position: 0.0, duration: 200.0, at: Instant::now(), can_next: true, can_prev: true, can_seek, start: 0.0, sources: 1, others: vec![] }
         };
-        // Not through Windows, but it has a slider of its own.
-        assert!(st.can_seek(&song("AppleInc.AppleMusicWin_nzyj5cx40ttqa!App", false)));
+        assert!(!st.can_seek(&song("AppleInc.AppleMusicWin_nzyj5cx40ttqa!App", true)));
         assert!(st.can_seek(&song("MSEdge", true)) && st.can_seek(&song("Spotify.exe", true)));
         st.stuck.push("Spotify.exe".into());
         assert!(!st.can_seek(&song("Spotify.exe", true)));

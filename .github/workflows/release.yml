@@ -51,10 +51,6 @@ jobs:
       - name: The buttons of another program are found and pressed
         timeout-minutes: 6
         run: cargo test --locked -p smooth-platform -- --ignored --nocapture presses_buttons_in_a_page 2>&1 | tee press.txt || { grep -A2 panicked press.txt | head -c 3500 | tr '\r\n' '  ' | sed 's/^/::error::/'; exit 1; }
-      - name: The slider of a player is moved
-        if: ${{ !cancelled() }}
-        timeout-minutes: 5
-        run: cargo test --locked -p smooth-platform -- --ignored --nocapture moves_the_slider 2>&1 | tee slider.txt || { grep -A3 panicked slider.txt | head -8 | tr '\r\n' '  ' | sed 's/^/::error::/'; exit 1; }
       - name: Emoji are typed into another program
         if: ${{ !cancelled() }}
         timeout-minutes: 4

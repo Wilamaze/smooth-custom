@@ -18,7 +18,6 @@ pub mod notify;
 mod page;
 pub mod power;
 pub mod privacy;
-pub mod scrub;
 pub mod sqlite;
 pub mod stats;
 pub mod tabs;

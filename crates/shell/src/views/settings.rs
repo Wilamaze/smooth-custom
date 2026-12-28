@@ -731,7 +731,6 @@ fn rows(l: &mut List, p: Page) {
             l.note(tr("There is no account and no tracking. Notes, clipboard and screen time live in one folder on this PC and are never sent anywhere."));
             l.note(tr("Login codes are forgotten when Smooth closes, unless you pin one. Notifications are only read while the home panel, the pill or login codes need them."));
             l.note("During a Discord call the buttons on the bar press Discord\u{2019}s own Mute and Deafen, the way a screen reader does. Smooth reads whether those are on and whether the call goes on, and nothing else there.");
-            l.note("When you move the time of a song in Apple Music, Smooth moves the slider in the window of Apple Music, and looks for nothing but that slider.");
             l.note("A click on a song or video from a browser goes to its tab. For that Smooth looks for its title among the names of the open tabs, only then and while the home panel shows other tabs that play. It never looks at the pages.");
             l.toggle(tr("Remember what I copy"), tr("Passwords from password managers are always skipped"), cfg.feeds.clipboard, |c| c.feeds.clipboard ^= true);
             l.section(tr("What goes online"));

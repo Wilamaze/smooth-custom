@@ -48,8 +48,6 @@ blocks it, leave it blocked and open an issue here.
   those are on and whether the call goes on, and nothing else there. When it cannot find them it mutes the microphone in
   Windows instead, and undoes that when the call ends. It knows about a call because Windows says which program uses the
   microphone.
-- When you move the time of a song in Apple Music it moves the slider in the window of Apple Music, the way a screen reader does,
-  because Apple Music does not let Windows do it. It looks only for that slider.
 - To go to the tab in which something plays it looks for the title among the names of the browser's open tabs: when you click
   on it, and when the home panel lists other tabs that were playing. It never looks at the pages.
 - It looks in your Downloads folder and at Steam's notes about games for what is being downloaded: names and sizes, never

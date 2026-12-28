@@ -399,7 +399,7 @@ fn walks_through_everything() {
     w.at("the player next to the pill");
     let pill = Slot::Bar(Island::Pill);
     let other = smooth_platform::media::Source { key: 5, app: "MSEdge".into(), title: "A stream".into(), playing: true, can: true, can_next: true, ..Default::default() };
-    let song = smooth_platform::media::Track { app: "Spotify.exe".into(), title: "A song".into(), artist: "Somebody".into(), cover: None, playing: true, position: 5.0, duration: 200.0, at: Instant::now(), can_next: true, can_prev: true, can_seek: true, start: 0.0, refused: 0, sources: 2, others: vec![other] };
+    let song = smooth_platform::media::Track { app: "Spotify.exe".into(), title: "A song".into(), artist: "Somebody".into(), cover: None, playing: true, position: 5.0, duration: 200.0, at: Instant::now(), can_next: true, can_prev: true, can_seek: true, start: 0.0, sources: 2, others: vec![other] };
     w.a.st.track = Some(song);
     w.a.dirty |= topic::ALL;
     w.wait(700);
