@@ -412,6 +412,9 @@ fn walks_through_everything() {
     w.a.act(Act::LookBack, w.a.keyboard());
     w.wait(300);
     ok!(w, w.a.st.cfg.look == mine, "one's own look did not come back");
+    // The pill still says that there was no code, and as long as it does it is no player.
+    ok!(w, w.a.st.toast.take().is_some(), "nobody was told");
+    w.a.dirty |= topic::ALL;
     w.close();
 
     w.at("folders in another order");
