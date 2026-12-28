@@ -410,7 +410,7 @@ fn walks_through_everything() {
             let r = w.rect(slot);
             drag(&mut w, (r.x + 24.0, r.cy()), (x, r.cy()));
             let now = w.rect(slot);
-            ok!(w, (now.x - want).abs() < 2.0, "{slot:?} is at {now:?}, not at {want}");
+            ok!(w, (now.x - want).abs() < 2.0, "{slot:?} was at {r:?}, is at {now:?}, not at {want}; {:?} {:?}", w.a.st.cfg.bar.spots, w.a.pointer());
             ok!(w, w.a.shown.held.is_none() && w.a.unsaved.config | w.a.st.cfg.bar.spots.contains_key(&Island::Pill), "nobody wrote it down");
         }
     }

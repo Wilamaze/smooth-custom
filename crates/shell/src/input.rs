@@ -606,7 +606,7 @@ impl App {
     fn release(&mut self, h: isize, button: Button, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
         // Where it is let go is what counts.
-        if matches!(self.grab, Grab::Window | Grab::Sheet(..)) {
+        if matches!(self.grab, Grab::Window | Grab::Sheet(..) | Grab::Island(..)) {
             self.moved(h, sx, sy);
         }
         let (x, y) = self.screens[n].desktop_point(sx, sy);
