@@ -318,7 +318,7 @@ impl App {
             if p.there.get_or_insert_with(Instant::now).elapsed() >= Duration::from_millis(30) {
                 return match &p.what {
                     Give::Kind(_) => keys::paste(),
-                    Give::Letters(t) => keys::write(t),
+                    Give::Letters(t) => drop(keys::write(t)),
                 };
             }
         }

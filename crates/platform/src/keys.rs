@@ -392,15 +392,13 @@ pub fn paste() {
     }
 }
 /// Type this for the user, whatever is on the keyboard and without touching the clipboard.
-pub fn write(text: &str) {
+pub fn write(text: &str) -> bool {
     let unit = |scan: u16, up: bool| INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 { ki: KEYBDINPUT { wScan: scan, dwFlags: if up { KEYEVENTF_UNICODE | KEYEVENTF_KEYUP } else { KEYEVENTF_UNICODE }, dwExtraInfo: OURS, ..Default::default() } },
     };
     let all: Vec<INPUT> = text.encode_utf16().flat_map(|u| [unit(u, false), unit(u, true)]).collect();
-    unsafe {
-        SendInput(&all, size_of::<INPUT>() as i32);
-    }
+    unsafe { SendInput(&all, size_of::<INPUT>() as i32) as usize == all.len() }
 }
 /// Is something held down that would turn Ctrl+V into something else, or Enter, which would repeat?
 pub fn busy() -> bool {
@@ -845,15 +843,26 @@ mod tests {
         let page = crate::page::Page::open("Chat", r#"<!doctype html><title>Chat</title><input id=i autofocus style="font-size:40px"><script>
             setInterval(() => { document.hasFocus() && i.focus(); document.title = 'Chat ' + document.hasFocus() + ' ' + [...i.value].map(c => c.codePointAt(0).toString(16)).join(' ') }, 100)</script>"#);
         let want = "\u{1F602}\u{1F44D}\u{1F3FD}\u{1F9D1}\u{200D}\u{1F4BB}\u{2764}\u{FE0F} \u{AF}\\_(\u{30C4})_/\u{AF}";
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(15);
-        while !page.says().unwrap_or_default().starts_with("true") {
-            assert!(std::time::Instant::now() < end, "it does not get the keyboard");
-            page.front();
-            std::thread::sleep(std::time::Duration::from_millis(400));
-        }
-        write(want);
-        std::thread::sleep(std::time::Duration::from_millis(1200));
         let codes: Vec<String> = want.chars().map(|c| format!("{:x}", c as u32)).collect();
-        assert_eq!(page.says().unwrap(), format!("true {}", codes.join(" ")));
+        let wait = |ms| std::thread::sleep(std::time::Duration::from_millis(ms));
+        // The desktop of a computer without anybody is full of things that take the keyboard away.
+        let mut tried = vec![];
+        for _ in 0..12 {
+            page.front();
+            wait(700);
+            if !page.in_front() {
+                tried.push(format!("[{} is in front]", page.who()));
+                continue;
+            }
+            let took = write(want);
+            wait(1200);
+            let says = page.says().unwrap_or_default();
+            if says.trim_start_matches("true").trim() == codes.join(" ") {
+                return;
+            }
+            tried.push(format!("[took {took}, in front {}, says {says}]", page.in_front()));
+            assert!(!says.contains("f602"), "{}", tried.join(" "));
+        }
+        panic!("{}", tried.join(" "));
     }
 }

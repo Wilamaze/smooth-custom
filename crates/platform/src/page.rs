@@ -67,6 +67,17 @@ impl Page {
         crate::util::foreground(hwnd(self.look().unwrap().0));
     }
 }
+impl Page {
+    pub fn in_front(&self) -> bool {
+        self.look().is_some_and(|x| x.0 == crate::wins::foreground())
+    }
+    /// The title of what is in front.
+    pub fn who(&self) -> String {
+        let mut b = [0u16; 200];
+        let n = unsafe { GetWindowTextW(GetForegroundWindow(), &mut b) } as usize;
+        String::from_utf16_lossy(&b[..n])
+    }
+}
 impl Drop for Page {
     fn drop(&mut self) {
         let _ = self.run.kill();
