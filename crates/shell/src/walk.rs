@@ -404,10 +404,12 @@ fn walks_through_everything() {
     w.press(Slot::Sheet, |a| matches!(a, Act::Unfold(1)));
     let less = high(&w);
     ok!(w, less < was && !w.a.st.unfolded.contains(&1), "it does not close: {was} {less}");
-    w.press(Slot::Sheet, |a| matches!(a, Act::Unfold(2)));
+    // The newest one with a picture.
+    let (i, name) = crate::story::all().iter().enumerate().skip(2).find_map(|(i, v)| Some((i, v.picture?))).unwrap();
+    w.press(Slot::Sheet, move |a| matches!(a, Act::Unfold(k) if *k == i));
     w.wait(800);
     ok!(w, high(&w) > less + 200.0, "it does not open: {less} {}", high(&w));
-    ok!(w, w.a.st.icons.borrow().get("story:night").is_some_and(|b| b.is_some()), "the picture does not come");
+    ok!(w, w.a.st.icons.borrow().get(&format!("{}{name}", crate::story::PICTURE)).is_some_and(|b| b.is_some()), "the picture does not come");
     w.a.st.unfolded = vec![1];
     w.close();
     w.at("a look from somebody else");
