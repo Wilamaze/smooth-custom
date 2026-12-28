@@ -18,9 +18,11 @@ pub fn needed(app: &str) -> bool {
 const PROGRAM: &str = "AppleMusic";
 /// What the slider is called in the window, and in the small player.
 const NAMES: [&str; 2] = ["LCDScrubber", "Scrubber"];
-/// How long the player gets to go where the slider is, and how often it is looked at when that was not enough.
-const SETTLE: Duration = Duration::from_millis(700);
-const LOOKS: u32 = 5;
+/// How often the slider is looked at, how many times in a row it has to be where it was put, and how long it gets.
+/// Some players take a second to put it back.
+const PAUSE: Duration = Duration::from_millis(500);
+const SURE: u32 = 4;
+const LOOKS: u32 = 9;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Refused {
@@ -74,7 +76,7 @@ fn slider(a: &IUIAutomation, window: HWND) -> Result<IUIAutomationRangeValuePatt
     }
 }
 
-/// Moves the song to `at` seconds of `duration`, and looks whether it stays there. Takes a second or so.
+/// Moves the song to `at` seconds of `duration`, and looks whether it stays there. Takes two seconds or so.
 pub fn seek(at: f64, duration: f64) -> std::result::Result<(), Refused> {
     seek_in(PROGRAM, at, duration)
 }
@@ -99,14 +101,18 @@ fn seek_in(program: &str, at: f64, duration: f64) -> std::result::Result<(), Ref
                 let before = s.CurrentValue()?;
                 s.SetValue(place(at, duration, ends))?;
                 let mut now = before;
+                let mut good = 0;
                 for _ in 0..LOOKS {
-                    std::thread::sleep(SETTLE);
+                    std::thread::sleep(PAUSE);
                     now = s.CurrentValue()?;
                     if stayed(at, time(now, duration, ends), time(before, duration, ends)) {
-                        return Ok(true);
-                    }
-                    if now != before {
-                        break;
+                        good += 1;
+                        if good == SURE {
+                            return Ok(true);
+                        }
+                    } else if now != before || good > 0 {
+                        // It went back.
+                        return Ok(false);
                     }
                 }
                 // A window that is not on the screen may not say anything new. That is no refusal: Windows tells how it went.
