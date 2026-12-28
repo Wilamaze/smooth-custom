@@ -22,8 +22,6 @@ pub enum Key {
     Search,
     /// Win+V: what was copied.
     Clips,
-    /// Win and the full stop: emoji.
-    Emoji,
     /// Ctrl+Win+V: the volume of each app, and where the sound goes.
     Sound,
     /// Alt+Tab pressed; true goes backwards.
@@ -41,7 +39,7 @@ pub enum Key {
     Tool(char),
 }
 /// The letters for that.
-pub const TOOLS: &str = "NCLTSE0123456789";
+pub const TOOLS: &str = "NCLTS0123456789";
 pub static TOOL_KEYS: AtomicBool = AtomicBool::new(false);
 
 /// Handle standalone Win while leaving Win combinations to Windows.
@@ -50,7 +48,6 @@ pub static WIN: AtomicBool = AtomicBool::new(false);
 pub static ALT_TAB: AtomicBool = AtomicBool::new(false);
 pub static VOLUME: AtomicBool = AtomicBool::new(false);
 pub static CLIPS: AtomicBool = AtomicBool::new(false);
-pub static EMOJI: AtomicBool = AtomicBool::new(false);
 pub static NOTES: AtomicBool = AtomicBool::new(false);
 /// Set by the shell while the window switcher is open.
 pub static SWITCHING: AtomicBool = AtomicBool::new(false);
@@ -121,7 +118,6 @@ struct On {
     alt_tab: bool,
     volume: bool,
     clips: bool,
-    emoji: bool,
     notes: bool,
     tools: bool,
     switching: bool,
@@ -283,7 +279,6 @@ impl Machine {
             if !self.alt && !ctrl {
                 let k = match vk {
                     0x56 if on.clips && !self.shift => Some(Key::Clips),
-                    _ if v == VK_OEM_PERIOD && on.emoji && !self.shift => Some(Key::Emoji),
                     _ if !on.win => None,
                     0x31..=0x39 => Some(Key::App(vk as usize - 0x31, self.shift)),
                     0x41 if !self.shift => Some(Key::Quick),
@@ -391,15 +386,6 @@ pub fn paste() {
         SendInput(&[press(VK_CONTROL, false), press(VK_V, false), press(VK_V, true), press(VK_CONTROL, true)], size_of::<INPUT>() as i32);
     }
 }
-/// Type this for the user, whatever is on the keyboard and without touching the clipboard.
-pub fn write(text: &str) -> bool {
-    let unit = |scan: u16, up: bool| INPUT {
-        r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 { ki: KEYBDINPUT { wScan: scan, dwFlags: if up { KEYEVENTF_UNICODE | KEYEVENTF_KEYUP } else { KEYEVENTF_UNICODE }, dwExtraInfo: OURS, ..Default::default() } },
-    };
-    let all: Vec<INPUT> = text.encode_utf16().flat_map(|u| [unit(u, false), unit(u, true)]).collect();
-    unsafe { SendInput(&all, size_of::<INPUT>() as i32) as usize == all.len() }
-}
 /// Is something held down that would turn Ctrl+V into something else, or Enter, which would repeat?
 pub fn busy() -> bool {
     [VK_LWIN, VK_RWIN, VK_SHIFT, VK_CONTROL, VK_MENU, VK_RETURN, VK_V].iter().any(|k| unsafe { GetAsyncKeyState(k.0 as i32) } < 0)
@@ -418,7 +404,6 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     alt_tab: ALT_TAB.load(Relaxed),
                     volume: VOLUME.load(Relaxed),
                     clips: CLIPS.load(Relaxed),
-                    emoji: EMOJI.load(Relaxed),
                     tools: TOOL_KEYS.load(Relaxed),
                     notes: NOTES.load(Relaxed),
                     switching: SWITCHING.load(Relaxed),
@@ -505,7 +490,7 @@ pub fn stop() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const ALL: On = On { win_only: false, win: true, alt_tab: true, volume: true, clips: true, emoji: true, notes: true, tools: true, switching: false, deaf: false };
+    const ALL: On = On { win_only: false, win: true, alt_tab: true, volume: true, clips: true, notes: true, tools: true, switching: false, deaf: false };
     fn run(m: &mut Machine, on: &On, keys: &[(u16, bool)]) -> Vec<Verdict> {
         keys.iter().map(|k| m.step(k.0, k.1, on, 0, false)).collect()
     }
@@ -537,7 +522,7 @@ mod tests {
     }
     #[test]
     fn game_mode_keeps_win_combinations_native() {
-        let on = On { win_only: true, win: false, alt_tab: false, volume: false, clips: false, emoji: false, notes: false, tools: false, switching: false, deaf: false };
+        let on = On { win_only: true, win: false, alt_tab: false, volume: false, clips: false, notes: false, tools: false, switching: false, deaf: false };
         for win in [LWIN, VK_RWIN.0] {
             let press = [(win, true), (win, false)];
             assert_eq!(run(&mut Machine::default(), &on, &press)[1], Verdict { swallow: false, mask: true, key: Some(Key::Win) });
@@ -551,7 +536,7 @@ mod tests {
     }
     #[test]
     fn when_windows_takes_no_keys_from_us() {
-        for on in [On { deaf: true, ..ALL }, On { deaf: true, win_only: true, win: false, clips: false, emoji: false, notes: false, ..ALL }] {
+        for on in [On { deaf: true, ..ALL }, On { deaf: true, win_only: true, win: false, clips: false, notes: false, ..ALL }] {
             // On its own: Windows hears nothing of it, so it cannot open its Start either.
             let v = run(&mut Machine::default(), &on, &[(LWIN, true), (LWIN, true), (LWIN, false)]);
             assert!(v.iter().all(|v| v.swallow));
@@ -586,7 +571,7 @@ mod tests {
     #[test]
     fn game_switcher_works_with_or_without_start() {
         for win_only in [false, true] {
-            let on = On { win_only, win: false, alt_tab: true, volume: false, clips: false, emoji: false, notes: false, tools: false, switching: false, deaf: false };
+            let on = On { win_only, win: false, alt_tab: true, volume: false, clips: false, notes: false, tools: false, switching: false, deaf: false };
             let mut m = Machine::default();
             let start = run(&mut m, &on, &[(ALT, true), (TAB, true)]);
             assert_eq!(start[1], Verdict { swallow: true, mask: false, key: Some(Key::Switch(false)) });
@@ -819,11 +804,6 @@ mod tests {
             assert_eq!(v[3].key, None, "once, however long it is held");
             assert!(v[4].swallow && v.iter().skip(3).all(|v| v.key.is_none()), "Start stays closed");
         }
-        // Win and the full stop, unless Windows is to keep it.
-        let dot = [(LWIN, true), (VK_OEM_PERIOD.0, true), (VK_OEM_PERIOD.0, false), (LWIN, false)];
-        let v = run(&mut Machine::default(), &On { win: false, ..ALL }, &dot);
-        assert_eq!((v[1].key, v[1].swallow, v[2].swallow), (Some(Key::Emoji), true, true));
-        assert!(run(&mut Machine::default(), &On { emoji: false, ..ALL }, &dot).iter().all(|v| v.key.is_none() || matches!(v.key, Some(Key::Native(..)))));
         // Others stay with Windows and the programs, and all of them when this is switched off.
         assert_eq!(run(&mut Machine::default(), &ALL, &[(LWIN, true), (ALT, true), (X, true)])[2], Verdict::default());
         assert_eq!(run(&mut Machine::default(), &On { tools: false, ..ALL }, &[(LWIN, true), (ALT, true), (N, true)])[2], Verdict::default());
@@ -831,42 +811,8 @@ mod tests {
     }
     #[test]
     fn everything_off_changes_nothing() {
-        let off = On { win: false, alt_tab: false, volume: false, clips: false, emoji: false, notes: false, tools: false, ..ALL };
+        let off = On { win: false, alt_tab: false, volume: false, clips: false, notes: false, tools: false, ..ALL };
         let v = run(&mut Machine::default(), &off, &[(LWIN, true), (0x31, true), (0x56, true), (LWIN, false), (ALT, true), (TAB, true), (ALT, false), (VK_VOLUME_UP.0, true)]);
         assert!(v.iter().all(|v| *v == Verdict::default()));
-    }
-
-    /// Needs Edge, which takes what is typed the way Discord does.
-    #[test]
-    #[ignore]
-    fn types_emoji_into_a_page() {
-        let page = crate::page::Page::open("Chat", r#"<!doctype html><title>Chat</title><input id=i autofocus style="font-size:40px"><script>
-            setInterval(() => { document.hasFocus() && i.focus(); document.title = 'Chat ' + document.hasFocus() + ' ' + [...i.value].map(c => c.codePointAt(0).toString(16)).join(' ') }, 100)</script>"#);
-        let want = "\u{1F602}\u{1F44D}\u{1F3FD}\u{1F9D1}\u{200D}\u{1F4BB}\u{2764}\u{FE0F} \u{AF}\\_(\u{30C4})_/\u{AF}";
-        let codes: Vec<String> = want.chars().map(|c| format!("{:x}", c as u32)).collect();
-        let wait = |ms| std::thread::sleep(std::time::Duration::from_millis(ms));
-        // The desktop of a computer without anybody is full of things that take the keyboard away.
-        let mut tried = vec![];
-        for _ in 0..12 {
-            page.front();
-            wait(700);
-            if !page.in_front() {
-                tried.push(format!("[{} is in front]", page.who()));
-                continue;
-            }
-            let took = write(want);
-            // It comes when the page gets to it.
-            let mut says = String::new();
-            for _ in 0..40 {
-                wait(250);
-                says = page.says().unwrap_or_default();
-                if says.trim_start_matches("true").trim() == codes.join(" ") {
-                    return;
-                }
-            }
-            tried.push(format!("[took {took}, in front {}, says {says}]", page.in_front()));
-            assert!(!says.contains("f602"), "{}", tried.join(" "));
-        }
-        panic!("{}", tried.join(" "));
     }
 }

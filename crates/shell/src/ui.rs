@@ -57,13 +57,6 @@ pub mod g {
     pub const MEMORY: char = '\u{EEA0}';
     pub const DISK: char = '\u{EDA2}';
     pub const NETWORK: char = '\u{E968}';
-    pub const HISTORY: char = '\u{E81C}';
-    pub const SMILE: char = '\u{E76E}';
-    pub const FOOD: char = '\u{ED56}';
-    pub const PLANE: char = '\u{E709}';
-    pub const GAME: char = '\u{E7FC}';
-    pub const BOOK: char = '\u{E82D}';
-    pub const HEART: char = '\u{EB52}';
     pub const HANG_UP: char = '\u{E778}';
     pub const HEADPHONES: char = '\u{E7F6}';
     pub const SPEAKER: char = '\u{E7F5}';

@@ -636,7 +636,6 @@ impl App {
             'C' => open(self, What::Calc),
             'L' => open(self, What::Settings(Page::Look)),
             'S' => open(self, What::Spaces),
-            'E' => open(self, What::Emoji),
             'T' => self.tile(),
             '0' => self.space_open(usize::MAX),
             _ => self.space_open(k as usize - '1' as usize),

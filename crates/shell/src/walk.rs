@@ -191,7 +191,7 @@ fn walks_through_everything() {
 
     let all = {
         let mut v: Vec<What> = [Quick::Main, Quick::Sound, Quick::Power, Quick::Wifi, Quick::Bluetooth, Quick::Tray].map(What::Quick).to_vec();
-        v.extend([What::Home, What::Start, What::Clips, What::Emoji, What::Calc, What::Notes, What::Spaces, What::Weather]);
+        v.extend([What::Home, What::Start, What::Clips, What::Calc, What::Notes, What::Spaces, What::Weather]);
         v.extend([Island::Memory, Island::Cpu, Island::Disk, Island::Ai].map(What::Widget));
         v.extend(Page::ALL.map(What::Settings));
         v
@@ -476,78 +476,6 @@ fn walks_through_everything() {
     w.a.dirty |= topic::ALL;
     w.wait(300);
 
-    w.at("emoji");
-    w.a.set(|c| c.emoji = Default::default());
-    w.a.open(What::Emoji, None, None);
-    w.wait(500);
-    w.fits(pill);
-    same!(w, (w.a.st.field, w.a.st.picker.split, w.a.st.picker.found[0].as_str()), (Some(Field::Emoji), 0, "😀"));
-    "rocket".chars().for_each(|c| w.a.input(Ev::Char(c)));
-    w.wait(200);
-    same!(w, w.a.st.picker.found.first().map(String::as_str), Some("🚀"));
-    w.a.act(Act::PickMore(0), w.a.keyboard());
-    w.a.act(Act::PickMore(0), w.a.keyboard());
-    w.wait(200);
-    same!(w, w.a.st.picker.gathered.as_str(), "🚀🚀");
-    // Escape empties the search first.
-    w.a.input(Ev::Key(VK_ESCAPE.0));
-    w.wait(200);
-    same!(w, (w.a.panel(), w.a.st.draft(Field::Emoji)), (Some(&What::Emoji), ""));
-    w.press(pill, |a| matches!(a, Act::PickGroup(4)));
-    ok!(w, w.a.st.picker.found.iter().any(|e| e == "🍕"));
-    w.press(pill, |a| matches!(a, Act::PickTone));
-    same!(w, w.a.st.cfg.emoji.tone, 1);
-    let at = w.find(pill, |a| matches!(a, Act::Pick(3)));
-    w.move_to(at);
-    w.wait(100);
-    same!(w, w.a.st.picker.selected, 3, "the pointer chooses nothing");
-    w.a.input(Ev::Key(VK_DOWN.0));
-    same!(w, w.a.st.picker.selected, 12);
-    w.press(pill, |a| matches!(a, Act::PickTab(Shelf::Faces)));
-    let face = w.a.st.picker.found[5].clone();
-    w.press(pill, |a| matches!(a, Act::Pick(5)));
-    ok!(w, w.a.panel().is_none(), "it stays open");
-    same!(w, (w.a.st.cfg.emoji.recent.clone(), w.a.st.cfg.emoji.faces.clone()), (vec!["🚀".to_string()], vec![face]));
-    w.at("GIFs");
-    w.a.open(What::Emoji, None, None);
-    w.wait(400);
-    same!(w, (w.a.st.picker.split, w.a.st.picker.found[0].as_str()), (1, "🚀"), "what was used is not the first");
-    w.press(pill, |a| matches!(a, Act::PickTab(Shelf::Gifs)));
-    if option_env!("SMOOTH_GIF_KEY").is_none_or(str::is_empty) {
-        same!(w, (w.a.st.field, w.a.st.has_gif_key()), (Some(Field::GifKey), false));
-        "abcdefgh123".chars().for_each(|c| w.a.input(Ev::Char(c)));
-        w.a.input(Ev::Key(VK_RETURN.0));
-        w.wait(200);
-        same!(w, (w.a.st.field, w.a.st.cfg.emoji.key.as_str()), (Some(Field::Emoji), "abcdefgh123"));
-    }
-    let gif = |i: usize| smooth_core::gif::Gif { small: format!("https://static.klipy.com/{i}"), full: String::new(), ratio: 0.6 + 0.1 * i as f32, name: "GIF".into() };
-    w.a.gifs_here(String::new(), Ok((0..6).map(gif).collect()));
-    w.wait(200);
-    w.fits(pill);
-    let frame = |c: u8| (smooth_platform::image::Pixels { w: 8, h: 5, bgra: vec![c; 160] }, 60);
-    w.a.film_here(gif(0).small, vec![frame(90), frame(200), frame(255)]);
-    let mut seen = vec![];
-    let end = Instant::now() + Duration::from_secs(6);
-    while Instant::now() < end && ![0, 1, 2].iter().all(|i| seen.contains(i)) {
-        w.wait(16);
-        seen.extend(w.a.st.picker.film.as_ref().map(|f| f.at));
-    }
-    ok!(w, [0, 1, 2].iter().all(|i| seen.contains(i)), "it does not move: {seen:?}");
-    // One picture after the other has to be quick, or everything else waits.
-    let mut took: Vec<f64> = (0..20)
-        .map(|_| {
-            let t = Instant::now();
-            w.a.film_goes_on();
-            w.a.settle();
-            t.elapsed().as_secs_f64() * 1000.0
-        })
-        .collect();
-    took.sort_by(f64::total_cmp);
-    ok!(w, took[10] < 25.0, "a picture takes {:.1} ms, at best {:.1}, at worst {:.1}; it went {seen:?}", took[10], took[0], took[19]);
-    w.close();
-    ok!(w, w.a.st.picker.gifs.is_empty() && w.a.st.picker.film.is_none(), "GIFs are kept");
-    w.a.set(|c| c.emoji = Default::default());
-
     w.at("settings on another screen");
     let m = w.a.screens[0].m.clone();
     let next = smooth_platform::util::Monitor { id: 4242, name: "next".into(), x: m.x + m.w, primary: false, ..m.clone() };
@@ -638,7 +566,7 @@ fn tells_how_fast_it_is() {
     all.sort_by(f64::total_cmp);
     let sum: f64 = all.iter().sum();
     out += &format!("moving over them: {:.2} ms each, 90% {:.2}, worst {:.2}; ", sum / all.len() as f64, all[all.len() * 9 / 10], all[all.len() - 1]);
-    for (name, what) in [("Start", What::Start), ("Home", What::Home), ("Quick", What::Quick(Quick::Main)), ("Look", What::Settings(Page::Look)), ("Bar", What::Settings(Page::Bar)), ("Emoji", What::Emoji), ("Switcher", What::Switcher)] {
+    for (name, what) in [("Start", What::Start), ("Home", What::Home), ("Quick", What::Quick(Quick::Main)), ("Look", What::Settings(Page::Look)), ("Bar", What::Settings(Page::Bar)), ("Switcher", What::Switcher)] {
         let mut v = vec![];
         for _ in 0..4 {
             let t = Instant::now();
@@ -650,26 +578,5 @@ fn tells_how_fast_it_is() {
         }
         out += &format!("{name} {:.1}/{:.1} ms; ", v[0], v[1..].iter().sum::<f64>() / 3.0);
     }
-    // From one emoji to the next, and to another group.
-    w.a.open(What::Emoji, None, None);
-    w.wait(800);
-    for (name, act) in [("next emoji", None), ("group", Some(5)), ("group again", Some(2))] {
-        let mut v: Vec<f64> = (0..12)
-            .map(|i| {
-                let t = Instant::now();
-                match act {
-                    None => w.a.input(Ev::Key(VK_RIGHT.0)),
-                    Some(g) => w.a.act(Act::PickGroup(g + i % 2), w.a.keyboard()),
-                }
-                w.a.settle();
-                let ms = t.elapsed().as_secs_f64() * 1000.0;
-                w.wait(60);
-                ms
-            })
-            .collect();
-        v.sort_by(f64::total_cmp);
-        out += &format!("{name} {:.1}, worst {:.1} ms; ", v[6], v[11]);
-    }
-    w.close();
     println!("::notice::{out}");
 }

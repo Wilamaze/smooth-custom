@@ -139,53 +139,6 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 _ => What::Clips,
             }
         }
-        "emoji" | "emoji-search" | "emoji-several" | "emoji-new" | "kaomoji" | "gifs" | "gifs-key" | "gifs-none" => {
-            use smooth_core::gif::Gif;
-            if name != "emoji-new" {
-                st.cfg.emoji.recent = ["😂", "🔥", "👍", "❤️", "🎉", "😭", "🙏", "💀", "🤔", "👀", "✨"].map(String::from).to_vec();
-            }
-            st.cfg.emoji.key = if name == "gifs-key" { String::new() } else { "sample".into() };
-            let p = &mut st.picker;
-            (p.group, p.split) = (0, if name == "emoji-search" { 0 } else { st.cfg.emoji.recent.len() });
-            p.found = st.cfg.emoji.recent.iter().cloned().chain(smooth_core::emoji::all().iter().filter(|e| e.group == 0).map(|e| e.toned(0))).collect();
-            p.selected = 1;
-            match name {
-                "emoji-search" => {
-                    st.drafts.insert(Field::Emoji, TextBox::new("cat"));
-                    p.found = smooth_core::emoji::find("cat").iter().map(|e| e.toned(0)).collect();
-                }
-                "emoji-several" => p.gathered = "🎉🔥👍".into(),
-                "kaomoji" => {
-                    (p.tab, p.split) = (Shelf::Faces, 0);
-                    p.found = smooth_core::emoji::faces("").iter().map(|f| f.to_string()).collect();
-                }
-                "gifs" => {
-                    (p.tab, p.split) = (Shelf::Gifs, 0);
-                    p.gifs = [0.75, 0.56, 1.0, 0.7, 0.6, 1.2, 0.8, 0.5].iter().enumerate().map(|(i, r)| Gif { small: i.to_string(), full: String::new(), ratio: *r, name: "GIF".into() }).collect();
-                    p.found = p.gifs.iter().map(|g| g.name.clone()).collect();
-                    for (i, g) in p.gifs.iter().enumerate() {
-                        let (w, h) = (190u32, (190.0 * g.ratio) as u32);
-                        // Hills in the light of different hours.
-                        let bgra = (0..w * h).flat_map(|k| {
-                            let (x, y) = ((k % w) as f32 / w as f32, (k / w) as f32 / h as f32);
-                            let hill = 0.62 + 0.12 * (x * 7.0 + i as f32).sin();
-                            let (a, b) = ([[250u8, 170, 90], [120, 90, 220], [90, 190, 240], [240, 110, 150]][i % 4], [[60u8, 30, 70], [30, 20, 60], [20, 70, 80], [70, 20, 60]][i % 4]);
-                            let k = if y > hill { 0.9 } else { y / hill * 0.6 };
-                            [2, 1, 0].map(|c| (a[c] as f32 * (1.0 - k) + b[c] as f32 * k) as u8).into_iter().chain([255])
-                        }).collect();
-                        st.icons.borrow_mut().insert(format!("{}{i}", crate::icons::GIF), Some(Bitmap::new(w, h, bgra)));
-                    }
-                }
-                "gifs-key" | "gifs-none" => {
-                    (p.tab, p.split) = (Shelf::Gifs, 0);
-                    p.found.clear();
-                    p.failed = Some("KLIPY cannot be reached".into());
-                }
-                _ => {}
-            }
-            st.field = Some(if name == "gifs-key" { Field::GifKey } else { Field::Emoji });
-            What::Emoji
-        }
         "about" => {
             st.update = new_version(true);
             What::Settings(Page::About)

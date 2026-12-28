@@ -597,7 +597,6 @@ fn shortcut(ui: &Ui, t: Tile) -> (char, &'static str, Option<bool>, Act) {
         Tile::Downloads => (g::DOWNLOAD, "Downloads", None, url(&smooth_platform::util::downloads_dir().to_string_lossy())),
         Tile::Explorer => (g::FOLDER, "Files", None, url("explorer.exe")),
         Tile::Weather => (g::SUN, tr("Weather"), None, if st.weather.is_some() { Act::Open(What::Weather) } else { Act::Open(What::Settings(Page::Feeds)) }),
-        Tile::Emoji => (g::SMILE, "Emoji", None, Act::Open(What::Emoji)),
         Tile::Sleep => (g::MOON, tr("Sleep"), None, Act::Session(Session::Sleep)),
     }
 }

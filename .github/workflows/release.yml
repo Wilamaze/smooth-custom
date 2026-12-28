@@ -51,31 +51,21 @@ jobs:
       - name: The buttons of another program are found and pressed
         timeout-minutes: 6
         run: cargo test --locked -p smooth-platform -- --ignored --nocapture presses_buttons_in_a_page 2>&1 | tee press.txt || { grep -A2 panicked press.txt | head -c 3500 | tr '\r\n' '  ' | sed 's/^/::error::/'; exit 1; }
-      - name: Emoji are typed into another program
-        if: ${{ !cancelled() }}
-        timeout-minutes: 4
-        run: cargo test --locked -p smooth-platform -- --ignored --nocapture types_emoji 2>&1 | tee emoji.txt || { grep -A3 panicked emoji.txt | head -8 | tr '\r\n' '  ' | sed 's/^/::error::/'; exit 1; }
       - name: A click on what plays goes to its tab
-        if: ${{ !cancelled() }}
         timeout-minutes: 5
         run: cargo test --locked -p smooth-platform -- --ignored --nocapture goes_to_the_right_tab 2>&1 | tee tabs.txt || { grep -A3 panicked tabs.txt | head -8 | tr '\r\n' '  ' | sed 's/^/::error::/'; exit 1; }
       - name: Walk through every panel on a real screen
-        if: ${{ !cancelled() }}
         timeout-minutes: 8
         env:
           SMOOTH_TEST: 1
         run: cargo test --locked -p smooth-shell -- --ignored --nocapture walks_through_everything 2>&1 | tee walk.txt || { grep -A3 panicked walk.txt | head -8 | tr '\r\n' '  ' | sed 's/^/::error::/'; exit 1; }
       - name: How fast it is, just to know
-        if: ${{ !cancelled() }}
         continue-on-error: true
         timeout-minutes: 5
         env:
           SMOOTH_TEST: 1
         run: cargo test --locked -p smooth-shell -- --ignored --nocapture tells_how_fast
       - run: cargo build --release --locked -p smooth-shell
-        env:
-          # A key for GIFs from KLIPY, if the project has one. Without it everybody enters their own.
-          SMOOTH_GIF_KEY: ${{ secrets.KLIPY_KEY }}
       - name: It says what it should
         run: test "$(target/release/smooth.exe --version | tr -d '\r')" = "Smooth ${{ steps.version.outputs.version }}"
       - run: mkdir out && cp target/release/smooth.exe notes.md out

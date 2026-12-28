@@ -66,9 +66,6 @@ pub enum Tick {
     Apps,
     Files,
     Towns,
-    /// Look for the GIFs that were typed; the next picture of the one that plays.
-    Gifs,
-    Film,
     Rescan,
     Weather,
     /// Ask for what the weather map shows.
@@ -151,8 +148,6 @@ pub struct Services {
     pub clips: Sender<()>,
     pub downloads: Sender<bool>,
     pub loader: Loader,
-    /// For GIFs, which come from far away. Icons do not wait behind them.
-    pub gifs: Option<Loader>,
 }
 impl Services {
     pub fn notes(&self, c: notify::Cmd) {
@@ -318,7 +313,6 @@ impl App {
             clips: jobs::clips(&link),
             downloads: os::downloads::start(link.post(Msg::Downloads)),
             loader: Loader::new(&link),
-            gifs: None,
         };
         let mut a = App {
             gfx,
@@ -565,11 +559,6 @@ impl App {
         for k in wanted {
             // Remember that it is on its way, or it would be asked for with every repaint.
             if self.st.icons.borrow_mut().insert(k.clone(), None).is_none() {
-                if k.starts_with(crate::icons::GIF) {
-                    let link = &self.link;
-                    self.to.gifs.get_or_insert_with(|| Loader::new(link)).load(k, None);
-                    continue;
-                }
                 let window = self.st.tasks.iter().find(|t| t.id == k).and_then(|t| t.windows.first().copied());
                 self.to.loader.load(k, window);
             }
@@ -736,8 +725,6 @@ impl App {
                     jobs::files(&self.link, q);
                 }
             }
-            Tick::Gifs => self.ask_gifs(),
-            Tick::Film => self.film_goes_on(),
             Tick::Towns => {
                 let q = self.st.draft(Field::Town).trim().to_string();
                 if q.chars().count() >= 2 {
@@ -1271,9 +1258,6 @@ impl App {
                     self.dirty |= topic::WEATHER;
                 }
             }
-            Msg::Gifs(q, v) => self.gifs_here(q, v),
-            Msg::Film(url, f) => self.film_here(url, f),
-            Msg::Gif(f) => self.gif_here(f),
             Msg::Towns(v) => {
                 st.towns = v;
                 self.dirty |= topic::VIEW;
@@ -1539,11 +1523,10 @@ impl App {
         // The list of Windows does the job when ours has nothing to show.
         let clips = g.clips_key && self.st.cfg.feeds.clipboard;
         keys::CLIPS.store(on && clips, Relaxed);
-        keys::EMOJI.store(on && g.emoji_key, Relaxed);
         keys::NOTES.store(on && self.st.cfg.home.notifications, Relaxed);
         let tools = self.st.cfg.tools.keys;
         keys::TOOL_KEYS.store(on && tools, Relaxed);
-        if win_only || alt_tab || on && (tools || g.win_key || g.media_keys || clips || g.emoji_key) {
+        if win_only || alt_tab || on && (tools || g.win_key || g.media_keys || clips) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
@@ -1951,7 +1934,6 @@ impl App {
     /// Have ready what a panel is going to show.
     fn prepare(&mut self, w: &What) {
         (self.st.mixer, self.st.choosing) = (false, false);
-        self.close_picker();
         let watch = matches!(w, What::Quick(Quick::Sound));
         let _ = self.to.audio.send(audio::Cmd::Watch(watch));
         match w {
@@ -1967,7 +1949,6 @@ impl App {
                 }
             }
             What::Clips => self.open_clips(),
-            What::Emoji => self.open_picker(),
             What::Home => {
                 // Whether the tabs that played before are still there.
                 let _ = self.to.media.send(media::Cmd::Look);
@@ -2090,9 +2071,6 @@ impl App {
         let Some(p) = self.shown.panel.take() else { return };
         if p.what == What::Switcher {
             self.clear_switch();
-        }
-        if p.what == What::Emoji {
-            self.close_picker();
         }
         self.commit_field();
         self.set_field(None);

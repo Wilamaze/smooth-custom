@@ -3,6 +3,16 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 2.5.1
+
+### Changed
+
+- The emoji, kaomoji and GIFs that came with 2.5.0 are gone again, and Win+. opens the panel of Windows as before. Everything is as it was in 2.4.4, but for the volume.
+
+### Fixed
+
+- One notch of the wheel changes the volume by what the settings say: over the clock, over music and over the icon of an app.
+
 ## 2.5.0
 
 ### New

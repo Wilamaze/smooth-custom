@@ -32,8 +32,6 @@ pub enum What {
     Code,
     /// What was copied, to choose from.
     Clips,
-    /// Emoji, kaomoji and GIFs.
-    Emoji,
     /// The screenshot that was just taken.
     Shot,
     /// A new version, and what is new in it.
@@ -140,9 +138,6 @@ pub enum Field {
     Filter,
     /// The search in what was copied.
     Clips,
-    /// The search among emoji and GIFs, and the key for those.
-    Emoji,
-    GifKey,
     /// The search in the settings.
     Settings,
     /// The name of the open folder.
@@ -249,15 +244,6 @@ pub enum Act {
     StashDelete(u64),
     StashClear,
     Sort(Sort),
-    /// Emoji and the like: another shelf, another group, another colour of skin; take one, one of several, all of those.
-    PickTab(Shelf),
-    PickGroup(usize),
-    PickTone,
-    Pick(usize),
-    PickMore(usize),
-    PickDone,
-    PickClear,
-    GifsAgain,
     /// Draw on a picture.
     Edit(String),
     TodoDone(usize),
@@ -425,52 +411,6 @@ pub enum To {
     Update,
     /// Bring back what was open.
     Spaces,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Shelf {
-    #[default]
-    Emoji,
-    Faces,
-    Gifs,
-}
-/// What is on the shelves with emoji, kaomoji and GIFs.
-#[derive(Default)]
-pub struct Picker {
-    pub tab: Shelf,
-    /// 0 is what was used last.
-    pub group: usize,
-    /// The ones to choose from, or what they are called. The first `split` of them are the ones that were used last.
-    pub found: Vec<String>,
-    pub split: usize,
-    pub selected: usize,
-    /// Several that go together, and what each of them was: a face?
-    pub gathered: String,
-    pub used: Vec<(bool, String)>,
-    pub gifs: Vec<smooth_core::gif::Gif>,
-    pub waiting: bool,
-    pub failed: Option<String>,
-    /// One was chosen and is on its way.
-    pub fetching: bool,
-    /// The one that is to move, and its pictures once they are here.
-    pub moving: Option<String>,
-    pub film: Option<Film>,
-}
-impl Picker {
-    /// How many stand next to each other.
-    pub fn cols(&self) -> usize {
-        match self.tab {
-            Shelf::Emoji => 9,
-            Shelf::Faces => 3,
-            Shelf::Gifs => 2,
-        }
-    }
-}
-/// A GIF that plays: its pictures, and how many milliseconds each of them stays.
-pub struct Film {
-    pub url: String,
-    pub frames: Vec<(Rc<smooth_compose::Bitmap>, u32)>,
-    pub at: usize,
 }
 
 /// What a colour can be chosen for.
@@ -684,7 +624,6 @@ pub struct State {
     /// Since when we listen to who makes a sound, and a turn of the wheel that waits for the answer: app, steps, screen, place.
     pub heard: Instant,
     pub notch: Option<(String, i32, isize, smooth_core::Rect)>,
-    pub picker: Picker,
     /// The music in the home panel is the large one.
     pub big_music: bool,
     pub tray: Vec<os::tray::Icon>,
@@ -774,21 +713,13 @@ impl What {
             What::Start => Part::Start,
             What::Weather | What::Map => Part::Weather,
             What::Switcher => Part::Switcher,
-            What::Clips | What::Emoji | What::Calc | What::Notes | What::Spaces => Part::Tools,
+            What::Clips | What::Calc | What::Notes | What::Spaces => Part::Tools,
             What::Widget(_) | What::Windows(_) | What::Carried(_) => Part::Widgets,
             What::Settings(_) | What::Welcome(_) | What::Menu(_) => Part::Settings,
         }
     }
 }
 impl State {
-    /// Whoever builds this may put a key for GIFs in it; one's own goes first.
-    pub fn gif_key(&self) -> String {
-        let own = self.cfg.emoji.key.trim();
-        if own.is_empty() { option_env!("SMOOTH_GIF_KEY").unwrap_or("").trim() } else { own }.to_string()
-    }
-    pub fn has_gif_key(&self) -> bool {
-        !self.gif_key().is_empty()
-    }
     pub fn open_note(&self) -> Option<&Note> {
         let id = self.note.as_ref()?;
         self.notes_kept.iter().find(|n| n.id == *id)
@@ -897,7 +828,6 @@ impl State {
             stuck: vec![],
             heard: Instant::now(),
             notch: None,
-            picker: Picker::default(),
             big_music: false,
             tray: vec![],
             weather: None,

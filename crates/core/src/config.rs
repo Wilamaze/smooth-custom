@@ -71,7 +71,7 @@ choice!(
     /// The small buttons in quick settings. Those up to `Lock` are there at first.
     Tile {
         Quiet, Focus, Dark, Screenshot, Picker, NightLight, Cast, Access, Look, Notes, Calculator, Spaces, TileWindows, Clipboard, TaskManager, Lock,
-        Awake, Record, Downloads, Explorer, Weather, Sleep, Emoji
+        Awake, Record, Downloads, Explorer, Weather, Sleep
     }
 );
 impl Tile {
@@ -177,20 +177,6 @@ pub struct Config {
     pub feeds: Feeds,
     pub ai: Ai,
     pub tools: Tools,
-    pub emoji: Emoji,
-}
-
-/// Emoji, kaomoji and GIFs.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Emoji {
-    /// What was used last, the newest first; and the same for faces made of letters.
-    pub recent: Vec<String>,
-    pub faces: Vec<String>,
-    /// The colour of skin: 0 is yellow.
-    pub tone: u8,
-    /// What KLIPY knows somebody by, who looks for GIFs there.
-    pub key: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -227,8 +213,6 @@ pub struct General {
     pub media_keys: bool,
     /// Win+V opens our list of copied things.
     pub clips_key: bool,
-    /// Win and the full stop.
-    pub emoji_key: bool,
     pub clock: Clock,
     pub week_starts_monday: bool,
     pub welcomed: bool,
@@ -631,7 +615,6 @@ impl Default for General {
             alt_tab: true,
             media_keys: true,
             clips_key: true,
-            emoji_key: true,
             clock: Clock::Auto,
             week_starts_monday: true,
             welcomed: false,
@@ -854,7 +837,6 @@ impl Config {
             feeds: section(t, "feeds"),
             ai: section(t, "ai"),
             tools: section(t, "tools"),
-            emoji: section(t, "emoji"),
         };
         c.repair();
         c
@@ -894,9 +876,6 @@ impl Config {
         self.look.night.iter_mut().for_each(Colors::repair);
         self.tools.gap = if self.tools.gap.is_finite() { self.tools.gap.clamp(0.0, 40.0).round() } else { 10.0 };
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
-        self.emoji.tone %= crate::emoji::TONES;
-        self.emoji.recent.truncate(60);
-        self.emoji.faces.truncate(60);
         self.weather.step = self.weather.step.clamp(1, 3);
         self.weather.days = self.weather.days.clamp(3, 7);
         self.weather.zoom = self.weather.zoom.min(crate::map::ZOOMS.len() - 1);
@@ -913,7 +892,7 @@ impl Config {
             c.bar.order.insert(0, Island::Tray);
         }
         (c.search.folders, c.search.hidden) = (self.search.folders.clone(), self.search.hidden.clone());
-        (c.weather, c.feeds, c.ai, c.emoji) = (self.weather.clone(), self.feeds.clone(), self.ai.clone(), self.emoji.clone());
+        (c.weather, c.feeds, c.ai) = (self.weather.clone(), self.feeds.clone(), self.ai.clone());
         (c.games.exes, c.alerts.muted, c.look.themes) = (self.games.exes.clone(), self.alerts.muted.clone(), self.look.themes.clone());
         c.repair();
         c

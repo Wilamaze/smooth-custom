@@ -240,14 +240,6 @@ impl App {
             Act::Paste(id) => self.paste(id),
             Act::StashCopy(id) => self.copy_item(id),
             Act::Sort(s) => self.sort_clips(s),
-            Act::PickTab(t) => self.pick_tab(t),
-            Act::PickGroup(g) => self.pick_group(g),
-            Act::PickTone => self.pick_tone(),
-            Act::Pick(i) => self.pick_one(i),
-            Act::PickMore(i) => self.pick_more(i),
-            Act::PickDone => self.pick_done(),
-            Act::PickClear => self.pick_clear(),
-            Act::GifsAgain => self.picker_list(),
             Act::Edit(p) => self.draw_on(p),
             Act::StashPin(id) => {
                 if let Some(i) = self.st.stash.items.iter_mut().find(|i| i.id == id) {
@@ -876,7 +868,7 @@ impl App {
             a.dirty |= topic::EDIT;
         };
         match f {
-            Field::Search | Field::Filter | Field::Clips | Field::Emoji | Field::Settings | Field::NoteFind | Field::Line => {}
+            Field::Search | Field::Filter | Field::Clips | Field::Settings | Field::NoteFind | Field::Line => {}
             Field::Calc => self.calc_done(),
             Field::Space => self.space_save(),
             Field::Site => self.site_add(),
@@ -930,21 +922,6 @@ impl App {
                     clear(self);
                     self.set_field(None);
                     self.set(|c| c.weather.town = Some(t));
-                }
-            }
-            Field::GifKey => {
-                let key: String = text.chars().filter(|c| c.is_ascii_alphanumeric() || "-_".contains(*c)).collect();
-                if key.len() >= 8 {
-                    clear(self);
-                    self.set_field(None);
-                    self.set(|c| c.emoji.key = key);
-                    if self.panel() == Some(&What::Emoji) {
-                        self.picker_list();
-                        self.set_field(Some(Field::Emoji));
-                    }
-                    self.dirty |= topic::VIEW;
-                } else if !text.is_empty() {
-                    self.say("That is not a key", "It is a long row of letters and numbers");
                 }
             }
             Field::Calendar => {

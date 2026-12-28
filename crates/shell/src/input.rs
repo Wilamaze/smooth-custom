@@ -136,7 +136,6 @@ impl App {
             Grab::None => {
                 self.point(n, Some((x, y)));
                 self.point_clip();
-                self.point_picked();
             }
             Grab::Press { slot, place, x: px, y: py, tile: Some(id), button: Button::Left, .. } => {
                 if (x - px).hypot(y - py) > TAKE_DRAG {
@@ -947,7 +946,6 @@ impl App {
         self.hover = None;
         self.point(n, Some((x, y)));
         self.point_clip();
-        self.point_picked();
     }
     /// Louder or quieter, and show how much.
     pub fn volume(&mut self, steps: i32) {
@@ -971,7 +969,6 @@ impl App {
         match self.panel()? {
             What::Start => Some(Field::Search),
             What::Clips => Some(Field::Clips),
-            What::Emoji => Some(if self.st.picker.tab == Shelf::Gifs && !self.st.has_gif_key() { Field::GifKey } else { Field::Emoji }),
             What::Settings(_) => Some(Field::Settings),
             What::Calc => Some(Field::Calc),
             What::Notes if self.st.note.is_none() => Some(Field::NoteFind),
@@ -1108,7 +1105,6 @@ impl App {
             Field::Town => self.later(Tick::Towns, 350),
             Field::Filter => self.filter_switcher(),
             Field::Clips => self.first_clip(),
-            Field::Emoji => self.picker_list(),
             Field::Line => self.note_typed(),
             Field::NoteFind => self.dirty |= topic::LISTS,
             _ => {}
@@ -1133,7 +1129,7 @@ impl App {
             VK_ESCAPE if menu => return self.close_menu(),
             VK_ESCAPE => {
                 match self.st.field {
-                    Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips | Field::Emoji | Field::Settings) => {
+                    Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips | Field::Settings) => {
                         self.st.drafts.insert(f, TextBox::default());
                         self.dirty |= topic::EDIT;
                         self.edited(f);
@@ -1150,7 +1146,7 @@ impl App {
                 }
                 return;
             }
-            _ if self.clips_key(k, ctrl) || self.picker_key(k, ctrl, shift) => return,
+            _ if self.clips_key(k, ctrl) => return,
             _ if !menu && self.note_key(k, ctrl, shift) => return,
             VK_TAB => return self.step(if shift { -1 } else { 1 }),
             VK_UP | VK_DOWN if menu => return self.step(if k == VK_UP { -1 } else { 1 }),
@@ -1311,7 +1307,6 @@ impl App {
         let Some((w, slot, p)) = self.focus else { return false };
         let Some(n) = self.index(w) else { return false };
         let Some((Act::Slide(s), v)) = self.screens[n].spot(slot, p).map(|(s, _)| (s.act.clone(), s.value)) else { return false };
-        let by = if matches!(s, Slide::Volume | Slide::App(_)) { by.signum() * self.st.cfg.general.step as f32 / 100.0 } else { by };
         self.slide_to(&s, (v + by).clamp(0.0, 1.0));
         self.slide_end(&s);
         true
@@ -1389,7 +1384,6 @@ impl App {
             Key::Win => toggle(self, What::Start, true),
             Key::Search => toggle(self, What::Start, false),
             Key::Clips => toggle(self, What::Clips, false),
-            Key::Emoji => toggle(self, What::Emoji, false),
             Key::Sound => toggle(self, What::Quick(Quick::Sound), false),
             Key::Quick => toggle(self, What::Quick(Quick::Main), false),
             Key::Notifications => {

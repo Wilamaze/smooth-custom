@@ -60,10 +60,6 @@ pub enum Msg {
     /// The forecast for a piece of the map, if it came.
     Map(map::View, Option<map::Forecast>),
     Towns(Vec<Town>),
-    /// What KLIPY has for these words, or why not; the pictures of one that is to move; the file of the chosen one.
-    Gifs(String, Result<Vec<smooth_core::gif::Gif>, String>),
-    Film(String, Vec<(Pixels, u32)>),
-    Gif(Option<String>),
     Events(Vec<Event>, std::collections::HashMap<String, Fetched>),
     Release(crate::update::Answer),
     /// How much of the new version is here, 0–1.
@@ -385,49 +381,6 @@ pub fn choose_settings(link: &Link) {
 pub fn map(link: &Link, v: map::View) {
     let link = link.clone();
     thread("map", move || link.send(Msg::Map(v, os::web::get(&v.address()).ok().and_then(|j| map::forecast(&j)))));
-}
-/// Ask KLIPY for GIFs that fit these words, or for those that many people like now.
-pub fn gifs(link: &Link, key: String, query: String) {
-    let link = link.clone();
-    thread("gifs", move || {
-        let found = match os::web::klipy(&smooth_core::gif::ask(&key, &query), 4 << 20) {
-            Ok(b) => smooth_core::gif::answer(&String::from_utf8_lossy(&b)).ok_or("KLIPY has answered something else"),
-            Err(e) => Err(match os::web::said(&e) {
-                Some(401 | 403 | 404) => "KLIPY does not know this key. Look for KLIPY in Settings",
-                Some(429) => "That was a lot of searches. KLIPY wants a break",
-                _ => "KLIPY cannot be reached",
-            }),
-        };
-        link.send(Msg::Gifs(query, found.map_err(str::to_string)));
-    });
-}
-/// The pictures of a small GIF, to play it.
-pub fn film(link: &Link, url: String) {
-    let link = link.clone();
-    thread("film", move || {
-        let Some(f) = crate::icons::gif(&url).and_then(|b| smooth_core::gif::film(&b, 80, 40 << 20)) else { return };
-        let (w, h) = (f.w, f.h);
-        link.send(Msg::Film(url, f.frames.into_iter().map(|p| (Pixels { w, h, bgra: p.bgra }, p.ms)).collect()));
-    });
-}
-/// The GIF that was chosen, as a file that can be pasted. The last few stay a while: some programs read them late.
-pub fn gif(link: &Link, url: String) {
-    let link = link.clone();
-    thread("gif", move || {
-        let file = os::web::klipy(&url, 24 << 20).ok().filter(|b| b.starts_with(b"GIF8")).and_then(|b| {
-            let dir = std::env::temp_dir().join("Smooth GIFs");
-            std::fs::create_dir_all(&dir).ok()?;
-            let mut old: Vec<_> = std::fs::read_dir(&dir).ok()?.flatten().map(|f| f.path()).filter(|p| p.extension().is_some_and(|e| e == "gif")).collect();
-            old.sort();
-            for f in old.iter().rev().skip(5) {
-                let _ = std::fs::remove_file(f);
-            }
-            let path = dir.join(format!("{}.gif", date::stamp(os::util::local_now())));
-            std::fs::write(&path, b).ok()?;
-            Some(path.to_string_lossy().into_owned())
-        });
-        link.send(Msg::Gif(file));
-    });
 }
 pub fn towns(link: &Link, name: &str) {
     // It knows `zh`, but not `zh-tw`.

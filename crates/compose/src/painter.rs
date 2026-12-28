@@ -47,8 +47,6 @@ pub struct Shared {
     /// Figures of equal width, so clocks and percentages do not wobble.
     tabular: IDWriteTypography,
     widths: RefCell<Widths>,
-    /// Emoji that were drawn, ready to be drawn again.
-    emoji: RefCell<HashMap<(String, u32), IDWriteTextLayout>>,
     /// Texts that did not fit where they were drawn, once somebody asked for them.
     cut: RefCell<Option<std::collections::BTreeSet<String>>>,
 }
@@ -67,7 +65,6 @@ impl Shared {
                 dwrite,
                 tabular,
                 widths: Default::default(),
-            emoji: Default::default(),
                 cut: Default::default(),
                 formats: Default::default(),
                 family: RefCell::new(("Segoe UI Variable Text".into(), "Segoe UI Variable Display".into())),
@@ -417,37 +414,6 @@ impl<'a> Painter<'a> {
             let Ok(l) = sh.dwrite.CreateTextLayout(&utf, &f, a.w, a.h) else { return };
             let _ = l.SetTypography(&sh.tabular, DWRITE_TEXT_RANGE { startPosition: 0, length: utf.len() as u32 });
             self.dc.DrawTextLayout(v2(a.x, a.y), &l, &b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_CLIP);
-        }
-    }
-    /// An emoji, centred in `a`. Straight from the font that has them: to look for it takes long, and there are many on a page.
-    pub fn emoji(&self, s: &str, a: Rect, size: f32, col: Color) {
-        if !self.sees(a) {
-            return;
-        }
-        let sh = &self.gfx.shared;
-        let key = (s.to_string(), (size * 100.0) as u32);
-        let side = size * 2.0;
-        let mut known = sh.emoji.borrow_mut();
-        if known.len() > 600 {
-            known.clear();
-        }
-        let made = |l: IDWriteTextLayout| unsafe {
-            l.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER).and_then(|_| l.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)).ok()?;
-            Some(l)
-        };
-        if !known.contains_key(&key) {
-            let utf: Vec<u16> = s.encode_utf16().collect();
-            let l = unsafe {
-                sh.dwrite
-                    .CreateTextFormat(w!("Segoe UI Emoji"), None, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!("en-us"))
-                    .and_then(|f| f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP).and_then(|_| sh.dwrite.CreateTextLayout(&utf, &f, side, side)))
-            };
-            let Some(l) = l.ok().and_then(made) else { return };
-            known.insert(key.clone(), l);
-        }
-        let Some(b) = self.brush(col) else { return };
-        unsafe {
-            self.dc.DrawTextLayout(v2(a.cx() - side / 2.0, a.cy() - side / 2.0), &known[&key], &b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
         }
     }
     pub fn measure(&self, s: &str, size: f32, weight: u16) -> f32 {
