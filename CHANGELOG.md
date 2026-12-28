@@ -3,6 +3,12 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 2.6.1
+
+### New
+
+- Patch notes in the settings, above About: every version with the main things it brought, some with a picture. Each one opens and closes with a click, and at the top there is a short overview for anybody who is new to Smooth.
+
 ## 2.6.0
 
 ### New

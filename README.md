@@ -30,6 +30,7 @@ blocks it, leave it blocked and open an issue here.
 - Alt+Tab in five styles, and the volume of a single app with the mouse wheel.
 - The night light of Windows is switched with one click, and your style and colours can be sent to a friend as a short code.
 - Start has folders you can drag into any order, all apps by letter, and a place for hidden apps. It has no pins of its own.
+- Patch notes in the settings: every version with what it brought.
 - The settings have a search, can be moved and resized, and stay open until you close them.
 - The lists in the home panel can be minimized.
 - The weather has a map of the area with rain, temperature and wind, and units for all of them.
@@ -60,7 +61,8 @@ blocks it, leave it blocked and open an issue here.
 
 ## How releases are made
 
-Raise the version in `Cargo.toml` and `Cargo.lock`, describe it in `CHANGELOG.md`, and push to `main`. GitHub builds and tests it on
+Raise the version in `Cargo.toml` and `Cargo.lock`, describe it in `CHANGELOG.md`, sum it up in `crates/shell/src/story/notes.txt`, and
+push to `main`. GitHub builds and tests it on
 Windows and publishes it. Whether a download was really built here can be checked with
 `gh attestation verify smooth.exe -R <owner>/<repo>`.
 

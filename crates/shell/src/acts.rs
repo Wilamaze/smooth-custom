@@ -692,6 +692,14 @@ impl App {
                 }
                 self.dirty |= topic::VIEW;
             }
+            Act::Unfold(i) => {
+                let v = &mut self.st.unfolded;
+                match v.iter().position(|x| *x == i) {
+                    Some(at) => drop(v.remove(at)),
+                    None => v.push(i),
+                }
+                self.dirty |= topic::VIEW;
+            }
             Act::LookCopy => {
                 let code = smooth_core::share::code(&self.st.cfg.look, self.st.dark, self.st.accent_now);
                 if self.copy(&code) {

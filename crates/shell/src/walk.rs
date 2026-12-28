@@ -396,6 +396,20 @@ fn walks_through_everything() {
     w.fits(STATUS);
     w.close();
 
+    w.at("patch notes");
+    w.a.act(Act::Open(What::Settings(Page::Story)), w.a.keyboard());
+    w.wait(500);
+    let high = |w: &Walk| w.a.screens[0].surface(Slot::Sheet).and_then(|s| s.page.scrolled()).map_or(0.0, |s| s.1);
+    let was = high(&w);
+    w.press(Slot::Sheet, |a| matches!(a, Act::Unfold(1)));
+    let less = high(&w);
+    ok!(w, less < was && !w.a.st.unfolded.contains(&1), "it does not close: {was} {less}");
+    w.press(Slot::Sheet, |a| matches!(a, Act::Unfold(2)));
+    w.wait(800);
+    ok!(w, high(&w) > less + 200.0, "it does not open: {less} {}", high(&w));
+    ok!(w, w.a.st.icons.borrow().get("story:night").is_some_and(|b| b.is_some()), "the picture does not come");
+    w.a.st.unfolded = vec![1];
+    w.close();
     w.at("a look from somebody else");
     w.a.act(Act::Open(What::Settings(Page::Look)), w.a.keyboard());
     w.wait(300);

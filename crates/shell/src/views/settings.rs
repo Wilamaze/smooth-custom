@@ -59,6 +59,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Ai => (g::BOLT, tr("AI limits")),
         Page::Feeds => (g::GLOBE, "Weather and calendar"),
         Page::Privacy => (g::SHIELD, tr("Privacy")),
+        Page::Story => (g::STORY, "Patch notes"),
         Page::About => (g::INFO, tr("About")),
     }
 }
@@ -259,6 +260,55 @@ impl<'u, 'a, 'p> List<'u, 'a, 'p> {
         self.ui.segments(r, items);
         // Whoever cannot see the row hears which one it is.
         self.ui.out.spots[from..].iter_mut().for_each(|s| s.detail = title.into());
+    }
+    /// A version and what it brought. Closed it is only a line.
+    fn version(&mut self, i: usize, v: &crate::story::Version) {
+        let name = if v.number == "?" { String::new() } else { v.number.to_string() };
+        const LINE: f32 = 50.0;
+        let open = self.ui.st.unfolded.contains(&i);
+        let w = self.a.w - 2.0 * ROW_PAD;
+        let high: Vec<f32> = v.lines.iter().map(|t| self.ui.p.shared().measure(t, 13.0, 400, Some(w - 16.0)).1.ceil() + 7.0).collect();
+        let pw = w.min(620.0);
+        let picture = v.picture.map_or(0.0, |_| pw * crate::story::SHAPE + 14.0);
+        let h = LINE + if open { picture + high.iter().sum::<f32>() + 9.0 } else { 0.0 };
+        let r = self.a.cut_top(h + 6.0).inset(0.0, 3.0);
+        if self.dry {
+            return;
+        }
+        let c = self.ui.c;
+        let round = self.ui.round() * 0.88;
+        self.ui.plate(r, round, c.card);
+        let mut a = r.inset(ROW_PAD, 0.0);
+        let head = a.cut_top(LINE);
+        let mut q = head;
+        self.ui.p.icon(if open { g::UP } else { g::DOWN }, q.cut_right(16.0), 11.0, c.dim);
+        q.cut_right(8.0);
+        if !name.is_empty() {
+            self.ui.text(&name, q.cut_left(54.0), 14.0, 600, if i == 1 { c.accent } else { c.text });
+        }
+        self.ui.text(v.title, q, 13.5, if name.is_empty() { 600 } else { 400 }, c.text);
+        let s = self.ui.spot(rect(r.x, r.y, r.w, LINE), &format!("{name} {}", v.title), round, Act::Unfold(i));
+        s.role = Role::Toggle(open);
+        if !open {
+            return;
+        }
+        if let Some(p) = v.picture {
+            let b = rect(a.x, a.y, pw, pw * crate::story::SHAPE);
+            a.cut_top(picture);
+            let q = round.min(14.0);
+            if self.ui.p.sees(b) {
+                match self.ui.st.icon(&format!("{}{p}", crate::story::PICTURE)) {
+                    Some(m) => self.ui.p.image(&m, b, q, 1.0),
+                    None => self.ui.p.fill(b, q, c.track),
+                }
+            }
+        }
+        for (t, h) in v.lines.iter().zip(high) {
+            let mut l = a.cut_top(h);
+            let dot = l.cut_left(16.0);
+            self.ui.p.circle(dot.x + 4.0, dot.y + 9.0, 2.2, c.dim);
+            self.ui.para(t, l, 13.0, c.dim);
+        }
     }
     /// A choice among many, which opens as a menu under the pointer.
     fn select(&mut self, title: &str, sub: &str, label: &str, widest: f32, menu: Menu) {
@@ -734,6 +784,13 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("What goes online"));
             l.note("Weather, once you choose a town: the name you type and the place\u{2019}s coordinates go to Open-Meteo, and when you open the map also those of points on it, wherever you move it. The map itself is part of Smooth. Calendars, once you add a link: it is read from that address every half hour, and nothing is sent. GitHub is asked for a new version only when you click Check for updates. Nothing else goes online by itself. Web searches and links open in your browser.");
             l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
+        }
+        // The search is for things to change, not for what was once new.
+        Page::Story if !l.find.is_empty() => l.button("Patch notes", "What each version brought", "Open", Act::Open(What::Settings(Page::Story))),
+        Page::Story => {
+            for (i, v) in crate::story::all().iter().enumerate() {
+                l.version(i, v);
+            }
         }
         Page::About => {
             l.section(smooth_core::APP);

@@ -218,6 +218,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "power" => What::Quick(Quick::Power),
         "weather" => What::Weather,
         "look" => What::Settings(Page::Look),
+        "story" => {
+            st.unfolded = vec![0, 2, 12];
+            What::Settings(Page::Story)
+        }
         "music" => {
             st.big_music = true;
             What::Home

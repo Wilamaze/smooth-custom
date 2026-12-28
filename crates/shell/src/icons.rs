@@ -17,6 +17,9 @@ pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
     if let Some(p) = key.strip_prefix("preview:") {
         return apps::preview(p, 256);
     }
+    if let Some(p) = key.strip_prefix(crate::story::PICTURE) {
+        return image::decode(crate::story::picture(p)?, 0).ok();
+    }
     if let Some(p) = key.strip_prefix(BIG) {
         return image::load(p, crate::jobs::BIG).ok().or_else(|| apps::preview(p, 256));
     }

@@ -1,0 +1,87 @@
+# ? | What Smooth does
+> tour
+- The bar replaces the Windows taskbar: your apps, the music, the weather, the clock and anything else you want on it.
+- Click the clock or press the pill in the middle for music, notes, notifications and your calendar. The Windows key opens Start and search.
+- Quick settings has Wi-Fi, sound, brightness and small buttons you choose yourself.
+- Everything can look the way you like. Begin with Settings, Appearance.
+
+# 2.6.1 | These patch notes
+- Every version and what it brought, right here in the settings.
+
+# 2.6.0 | Night light, shared looks, folders in order
+> night
+- The Night light button turns it on and off. A right-click opens its Windows settings.
+- Send your style and colours to a friend as a short code. It is under Settings, Appearance.
+- Drag the folders in Start into any order.
+
+# 2.5.1 | The volume goes by your setting
+- One notch of the wheel changes the volume by exactly what you chose. It was always 8 percent over music and apps.
+- The emoji panel from 2.5.0 was taken out again.
+
+# 2.5.0 | A try at emoji and GIFs
+- An emoji, kaomoji and GIF panel. It did not stay: 2.5.1 took it out.
+
+# 2.4.4 | Leave a call, settings on any screen
+- A red button on the bar leaves a Discord call.
+- The settings can be dragged to another screen.
+- Point at the song on the bar and it opens into the player.
+
+# 2.4.3 | Round where it should be
+- What lights up on the bar follows the corners you chose.
+
+# 2.4.2 | Tidier highlights
+- Highlights and shadows have the same shape as what they belong to.
+
+# 2.4.1 | Faster and simpler
+- Icons grow right with your hand, and the bar is lighter to move over.
+- Appearance is simpler: colours are pictures with plain names.
+- Start shows the picture of your Windows account.
+
+# 2.4.0 | A player on the bar, liquid glass
+> player
+- Point at the song on the bar for a small player with everything else that plays.
+- Choose which small buttons there are in quick settings.
+- Liquid glass: clearer panels with light along their edges.
+
+# 2.3.1 | Everything that plays
+- Apps, videos and streams are listed together, and a click goes to the exact tab.
+
+# 2.3.0 | Eight new styles
+> styles
+- Classic, Bubble, Equalizer, Gauges, Poster, List, Mosaic and Compact, each with any colour.
+- The volume mixer shows every app at once.
+- Save, load or reset all your settings.
+
+# 2.2.0 | Your own colours
+> colours
+- Make themes with a colour wheel, a code or a colour from the screen.
+- Drag the time of a song or video.
+- The settings stay open until you close them.
+
+# 2.1.1 | A bar that grows along
+- The bar can grow together with the icons under the pointer.
+
+# 2.1.0 | Discord, downloads, growing icons
+> call
+- Mute and deafen in Discord from the bar during a call.
+- A ring on the bar shows how far a download is.
+- Icons grow under the pointer, and a dot shows which apps are open.
+
+# 2.0.0 | A new look and new tools
+> tools
+- Notes, a calculator, and spaces that open your windows in their places.
+- Tile windows side by side with Win+Alt+T.
+- Turn the wheel over an app on the bar to change only its volume.
+
+# 1.4.0 | The weather map
+> map
+- Rain, temperature and wind around your town for the next 24 hours.
+- A settings button next to the clock.
+
+# 1.3.0 | Folders, calendars, easy updates
+- Folders in Start, and all apps by letter.
+- Calendars by link, also from Apple.
+- The settings have a search, and updates install with one click.
+
+# 0.6.0 | Before that: the original Smooth
+- Smooth by fursonek and contributors, up to version 0.6.0. It brought the bar, Start, quick settings, the clipboard under Win+V and Alt+Tab. Everything above was added to it here.

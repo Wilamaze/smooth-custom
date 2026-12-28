@@ -101,10 +101,12 @@ pub enum Page {
     Ai,
     Feeds,
     Privacy,
+    /// What each version brought.
+    Story,
     About,
 }
 impl Page {
-    pub const ALL: [Page; 11] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 12] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::Story, Page::About];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -357,6 +359,8 @@ pub enum Act {
     Usual,
     Awake,
     NightLight,
+    /// Open one of the versions in the patch notes, or close it.
+    Unfold(usize),
     /// The look as a code, one from somebody else, and back to one's own.
     LookCopy,
     LookPaste,
@@ -567,6 +571,8 @@ pub struct State {
     pub awake: bool,
     /// Whether the night light of Windows is on, if it can be switched from here.
     pub night: Option<bool>,
+    /// The versions that are open in the patch notes.
+    pub unfolded: Vec<usize>,
     /// The look there was before one from somebody else was put on.
     pub look_before: Option<Box<smooth_core::config::Look>>,
     pub hsv: (f32, f32, f32),
@@ -787,6 +793,7 @@ impl State {
             sure: false,
             awake: false,
             night: None,
+            unfolded: vec![1],
             look_before: None,
             hsv: (0.0, 0.0, 0.0),
             wheel: Default::default(),

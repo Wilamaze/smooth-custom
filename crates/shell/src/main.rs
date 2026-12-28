@@ -14,6 +14,7 @@ mod pick;
 mod render;
 mod search;
 mod state;
+mod story;
 mod surface;
 mod take;
 mod tools;
