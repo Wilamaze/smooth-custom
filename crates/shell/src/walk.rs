@@ -527,11 +527,23 @@ fn walks_through_everything() {
     let frame = |c: u8| (smooth_platform::image::Pixels { w: 8, h: 5, bgra: vec![c; 160] }, 60);
     w.a.film_here(gif(0).small, vec![frame(90), frame(200), frame(255)]);
     let mut seen = vec![];
-    for _ in 0..30 {
+    let end = Instant::now() + Duration::from_secs(6);
+    while Instant::now() < end && ![0, 1, 2].iter().all(|i| seen.contains(i)) {
         w.wait(16);
         seen.extend(w.a.st.picker.film.as_ref().map(|f| f.at));
     }
     ok!(w, [0, 1, 2].iter().all(|i| seen.contains(i)), "it does not move: {seen:?}");
+    // One picture after the other has to be quick, or everything else waits.
+    let mut took: Vec<f64> = (0..20)
+        .map(|_| {
+            let t = Instant::now();
+            w.a.film_goes_on();
+            w.a.settle();
+            t.elapsed().as_secs_f64() * 1000.0
+        })
+        .collect();
+    took.sort_by(f64::total_cmp);
+    ok!(w, took[10] < 25.0, "a picture takes {:.1} ms, at best {:.1}, at worst {:.1}; it went {seen:?}", took[10], took[0], took[19]);
     w.close();
     ok!(w, w.a.st.picker.gifs.is_empty() && w.a.st.picker.film.is_none(), "GIFs are kept");
     w.a.set(|c| c.emoji = Default::default());

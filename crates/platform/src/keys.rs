@@ -855,10 +855,14 @@ mod tests {
                 continue;
             }
             let took = write(want);
-            wait(1200);
-            let says = page.says().unwrap_or_default();
-            if says.trim_start_matches("true").trim() == codes.join(" ") {
-                return;
+            // It comes when the page gets to it.
+            let mut says = String::new();
+            for _ in 0..40 {
+                wait(250);
+                says = page.says().unwrap_or_default();
+                if says.trim_start_matches("true").trim() == codes.join(" ") {
+                    return;
+                }
             }
             tried.push(format!("[took {took}, in front {}, says {says}]", page.in_front()));
             assert!(!says.contains("f602"), "{}", tried.join(" "));

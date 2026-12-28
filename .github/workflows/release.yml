@@ -66,6 +66,7 @@ jobs:
           SMOOTH_TEST: 1
         run: cargo test --locked -p smooth-shell -- --ignored --nocapture walks_through_everything 2>&1 | tee walk.txt || { grep -A3 panicked walk.txt | head -8 | tr '\r\n' '  ' | sed 's/^/::error::/'; exit 1; }
       - name: How fast it is, just to know
+        if: ${{ !cancelled() }}
         continue-on-error: true
         timeout-minutes: 5
         env:
