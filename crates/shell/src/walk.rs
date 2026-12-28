@@ -650,5 +650,26 @@ fn tells_how_fast_it_is() {
         }
         out += &format!("{name} {:.1}/{:.1} ms; ", v[0], v[1..].iter().sum::<f64>() / 3.0);
     }
+    // From one emoji to the next, and to another group.
+    w.a.open(What::Emoji, None, None);
+    w.wait(800);
+    for (name, act) in [("next emoji", None), ("group", Some(5)), ("group again", Some(2))] {
+        let mut v: Vec<f64> = (0..12)
+            .map(|i| {
+                let t = Instant::now();
+                match act {
+                    None => w.a.input(Ev::Key(VK_RIGHT.0)),
+                    Some(g) => w.a.act(Act::PickGroup(g + i % 2), w.a.keyboard()),
+                }
+                w.a.settle();
+                let ms = t.elapsed().as_secs_f64() * 1000.0;
+                w.wait(60);
+                ms
+            })
+            .collect();
+        v.sort_by(f64::total_cmp);
+        out += &format!("{name} {:.1}, worst {:.1} ms; ", v[6], v[11]);
+    }
+    w.close();
     println!("::notice::{out}");
 }

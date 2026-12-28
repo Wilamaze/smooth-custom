@@ -1,4 +1,5 @@
 //! Emoji and kaomoji to choose from, and finding them by what they are called or stand for.
+use std::collections::HashMap;
 use std::sync::OnceLock;
 
 pub struct Emoji {
@@ -69,8 +70,9 @@ pub fn plain(text: &str) -> String {
     text.chars().filter(|c| !matches!(c, '\u{1F3FB}'..='\u{1F3FF}' | '\u{FE0F}')).collect()
 }
 pub fn name(text: &str) -> &'static str {
-    let p = plain(text);
-    all().iter().find(|e| plain(e.text) == p).map_or("", |e| e.name)
+    // Asked for every one on the screen, whenever something changes.
+    static NAMES: OnceLock<HashMap<String, &'static str>> = OnceLock::new();
+    NAMES.get_or_init(|| all().iter().map(|e| (plain(e.text), e.name)).collect()).get(&plain(text)).copied().unwrap_or("")
 }
 impl Emoji {
     /// With the colour of skin somebody has chosen: 0 is yellow.

@@ -98,7 +98,7 @@ fn groups(ui: &mut Ui, mut a: Rect) {
         s.tip = Some(name.into());
     }
     let hand = smooth_core::emoji::all().iter().find(|e| e.name == "raised hand").map_or(String::new(), |e| e.toned(st.cfg.emoji.tone));
-    ui.center(&hand, tone, 17.0, 400, c.text);
+    ui.p.emoji(&hand, tone, 17.0, c.text);
     let q = ui.small_round(34.0);
     ui.spot(tone, "Skin tone", q, Act::PickTone).tip = Some("Skin tone".into());
 }
@@ -125,7 +125,7 @@ fn footer(ui: &mut Ui, mut a: Rect) {
     let w = ui.p.measure(hint, 11.5, 400) + 6.0;
     ui.right(hint, a.cut_right(w), 11.5, 400, c.faint);
     let Some(e) = p.found.get(p.selected).filter(|_| p.tab == Shelf::Emoji) else { return ui.text("Click one to insert it", a, 11.5, 400, c.faint) };
-    ui.center(e, a.cut_left(30.0), 21.0, 400, c.text);
+    ui.p.emoji(e, a.cut_left(30.0), 21.0, c.text);
     a.cut_left(6.0);
     let name = smooth_core::emoji::name(e);
     let name: String = name.chars().take(1).flat_map(char::to_uppercase).chain(name.chars().skip(1)).collect();
@@ -227,9 +227,11 @@ pub fn body(ui: &mut Ui) {
                 if on {
                     ui.out.ring = Some((r, q));
                 }
-                if seen {
-                    let size = if faces { 14.5 } else { 23.0 };
-                    let w = if faces { ui.p.measure(e, size, 400) } else { 0.0 };
+                if seen && !faces {
+                    ui.p.emoji(e, r, 23.0, c.text);
+                } else if seen {
+                    let size = 14.5;
+                    let w = ui.p.measure(e, size, 400);
                     ui.center(e, r, if w > r.w - 10.0 { size * (r.w - 10.0) / w } else { size }, 400, c.text);
                 }
                 let label = if faces { e.as_str() } else { smooth_core::emoji::name(e) };
