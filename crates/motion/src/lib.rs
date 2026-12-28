@@ -189,6 +189,10 @@ impl Motion {
     pub fn content_out(&self) -> Duration {
         self.time(80.0)
     }
+    /// What is on a panel comes in a wave: how long the panel has for itself first, and how long the wave takes.
+    pub fn unfold(&self) -> (Duration, Duration) {
+        (self.time(70.0), self.time(420.0))
+    }
     pub fn popover(&self) -> Duration {
         self.time(140.0)
     }

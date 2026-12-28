@@ -80,7 +80,7 @@ choice!(
     /// The small buttons in quick settings. Those up to `Lock` are there at first.
     Tile {
         Quiet, Focus, Dark, Screenshot, Picker, NightLight, Cast, Access, Look, Notes, Calculator, Spaces, TileWindows, Clipboard, TaskManager, Lock,
-        Awake, Record, Downloads, Explorer, Weather, Sleep
+        Awake, Record, Downloads, Explorer, Weather, Sleep, Vpn, Hotspot, Airplane, Displays
     }
 );
 impl Tile {
@@ -146,6 +146,10 @@ pub enum Island {
     Call,
     /// Only there while something is being downloaded.
     Downloads,
+    /// The clock with the date and the weather, when it does not stand with the quick settings.
+    Clock,
+    /// Who has sent something. Only there while there are notifications.
+    Alerts,
 }
 
 impl Island {
@@ -165,10 +169,16 @@ impl Island {
         Island::ShowDesktop,
         Island::Call,
         Island::Downloads,
+        Island::Clock,
+        Island::Alerts,
     ];
     /// The pill and the apps are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
-        matches!(self, Island::Pill | Island::Apps | Island::Status)
+        matches!(self, Island::Pill | Island::Apps | Island::Status | Island::Clock)
+    }
+    /// Those that are only there while they have something to say.
+    pub fn comes_and_goes(self) -> bool {
+        matches!(self, Island::Call | Island::Downloads | Island::Alerts)
     }
 }
 
@@ -263,6 +273,8 @@ pub struct Look {
     pub themes: Vec<SavedTheme>,
     /// The colours to go back to from the light ones.
     pub night: Option<Colors>,
+    /// What is on a panel comes in a wave that starts at the edge of the screen.
+    pub unfold: bool,
 }
 /// Colours on top of a style. A colour that is empty is that of the style.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -432,6 +444,17 @@ pub struct Bar {
     pub drag_off: bool,
     /// The weather next to the clock.
     pub sky: bool,
+    /// Buttons next to Start.
+    pub search: bool,
+    pub task_view: bool,
+    /// The clock is a part of its own.
+    pub own_clock: bool,
+    /// So are the notifications.
+    pub alerts: bool,
+    /// Upright sliders in quick settings.
+    pub upright: bool,
+    /// Bars next to the buttons of a call that move while somebody speaks.
+    pub call_bars: bool,
 }
 
 impl Bar {
@@ -446,11 +469,12 @@ impl Bar {
     }
     /// The parts that come and go have their place in the row even when they are not there.
     pub fn settle(&mut self) {
-        for (i, on) in [(Island::Downloads, self.downloads), (Island::Call, self.calls)] {
+        let parts = [(Island::Downloads, self.downloads, Island::Pill), (Island::Call, self.calls, Island::Pill), (Island::Alerts, self.alerts, Island::Status), (Island::Clock, self.own_clock, Island::Status)];
+        for (i, on, before) in parts {
             if !on {
                 self.order.retain(|x| *x != i);
             } else if !self.order.contains(&i) {
-                let at = self.order.iter().position(|x| *x == Island::Pill).map_or(self.order.len(), |p| p + 1);
+                let at = self.order.iter().position(|x| *x == before).map_or(self.order.len(), |p| p + 1);
                 self.order.insert(at, i);
             }
         }
@@ -487,6 +511,10 @@ pub struct Home {
     /// Whether the stash, the to-dos and the notifications are shown, or only their names.
     pub lists: bool,
     pub focus_minutes: i64,
+    /// Laid out in tiles: timer, to-dos, how the PC is doing, the week.
+    pub tiles: bool,
+    /// The large player has the colour of the cover.
+    pub tinted: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -614,6 +642,8 @@ pub struct Alerts {
     /// Screenshots wait in the pill for a moment, to be dragged somewhere.
     pub shots: bool,
     pub muted: Vec<String>,
+    /// They come in at the corner of the screen, not in the pill.
+    pub corner: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -690,6 +720,7 @@ impl Default for Look {
             part_colors: BTreeMap::new(),
             themes: vec![],
             night: None,
+            unfold: false,
         }
     }
 }
@@ -733,12 +764,18 @@ impl Default for Bar {
             drop_files: false,
             drag_off: false,
             sky: true,
+            search: false,
+            task_view: false,
+            own_clock: false,
+            alerts: false,
+            upright: false,
+            call_bars: false,
         }
     }
 }
 impl Default for Home {
     fn default() -> Self {
-        Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, lists: true, focus_minutes: 25 }
+        Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, lists: true, focus_minutes: 25, tiles: false, tinted: false }
     }
 }
 impl Default for WeatherCfg {
@@ -753,7 +790,7 @@ impl Default for SearchCfg {
 }
 impl Default for Alerts {
     fn default() -> Self {
-        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![] }
+        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![], corner: false }
     }
 }
 impl Default for Games {
@@ -899,7 +936,7 @@ impl Config {
     }
     /// Does anything need the notifications of other programs? If not, nobody reads them.
     pub fn reads_notifications(&self) -> bool {
-        self.home.notifications || self.alerts.in_pill || self.alerts.codes
+        self.home.notifications || self.alerts.in_pill || self.alerts.codes || self.bar.alerts
     }
     pub fn repair(&mut self) {
         // A language this version does not have, from a newer one or a typo, follows the system.
@@ -1045,6 +1082,26 @@ mod tests {
         (c.bar.gap, c.bar.hide_after) = (-3.0, 99_999);
         c.repair();
         assert_eq!((c.bar.spots.len(), c.bar.spots[&Island::Apps], c.bar.gap, c.bar.hide_after), (2, 1.0, 0.0, 5000));
+    }
+    #[test]
+    fn what_came_with_3_1_is_off_until_somebody_wants_it() {
+        let old = Config::parse("[bar]\norder = [\"pill\", \"status\", \"apps\"]\n[home]\nlists = false\n[look]\ntint = 0.5");
+        for c in [&old, &Config::default()] {
+            let b = &c.bar;
+            assert!(!b.search && !b.task_view && !b.own_clock && !b.alerts && !b.upright && !b.call_bars);
+            assert!(!c.look.unfold && !c.home.tiles && !c.home.tinted && !c.alerts.corner);
+            assert!(!b.order.contains(&Island::Clock) && !b.order.contains(&Island::Alerts));
+            assert!(![Tile::Vpn, Tile::Hotspot, Tile::Airplane, Tile::Displays].iter().any(|t| b.tiles.contains(t)));
+        }
+        let mut c = old.clone();
+        (c.bar.own_clock, c.bar.alerts) = (true, true);
+        c.repair();
+        let at = |c: &Config, i| c.bar.order.iter().position(|x| *x == i).unwrap();
+        assert_eq!((at(&c, Island::Clock), at(&c, Island::Alerts)), (at(&c, Island::Status) + 1, at(&c, Island::Status) + 2));
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        (c.bar.own_clock, c.bar.alerts) = (false, false);
+        c.repair();
+        assert_eq!(c, old);
     }
     #[test]
     fn tray_pins_keep_their_order_and_their_place_on_the_bar() {

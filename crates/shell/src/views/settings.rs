@@ -507,6 +507,8 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Wallpaper => tr("Wallpaper"),
         Island::Call => "Discord call",
         Island::Downloads => "Downloads",
+        Island::Clock => tr("Clock"),
+        Island::Alerts => tr("Notifications"),
         Island::ShowDesktop => tr("Show desktop"),
     }
 }
@@ -632,6 +634,7 @@ fn rows(l: &mut List, p: Page) {
                 l.field(tr("Typeface"), tr("Name of an installed font; empty for the system one"), Field::Font, "Segoe UI");
                 l.pick(tr("Motion"), "", picks!(look.style, look.style; tr("Springy") => MotionStyle::Springy, tr("Calm") => MotionStyle::Calm));
                 l.pick(tr("Speed"), "", picks!(look.speed, look.speed; tr("Relaxed") => MotionSpeed::Relaxed, tr("Normal") => MotionSpeed::Normal, tr("Snappy") => MotionSpeed::Snappy));
+                l.toggle("Panels fill in a wave", "What is on them comes in from the edge of the screen", look.unfold, |c| c.look.unfold ^= true);
                 l.toggle(tr("Scroll long titles"), "", look.marquee, |c| c.look.marquee ^= true);
                 l.toggle(tr("Colour from the album cover"), "", look.album_colour, |c| c.look.album_colour ^= true);
                 if !st.look.animations {
@@ -727,6 +730,8 @@ fn rows(l: &mut List, p: Page) {
                 l.button(&st.app_name(id), tr("Hidden from the bar"), tr("Show again"), Act::Set(Rc::new(move |c| c.bar.hidden_apps.retain(|x| *x != k))));
             }
             l.section("Next to the apps");
+            l.toggle("Search button", "Next to Start", bar.search, |c| c.bar.search ^= true);
+            l.toggle("Task View button", "All windows and desktops of Windows", bar.task_view, |c| c.bar.task_view ^= true);
             let bin = smooth_core::tasks::BIN.to_string();
             let on = st.pins().contains(&bin);
             l.switch("Recycle Bin", "Shows whether there is something in it", on, if on { Act::Unpin(bin) } else { Act::Pin(bin) });
@@ -737,10 +742,16 @@ fn rows(l: &mut List, p: Page) {
             l.toggle("Date next to the clock", "", cfg.general.date, |c| c.general.date ^= true);
             l.toggle("Weather next to the clock", "Once you have chosen a town", bar.sky, |c| c.bar.sky ^= true);
             l.toggle("Settings button", "The cog next to the clock", bar.cog, |c| c.bar.cog ^= true);
+            l.toggle("Clock as its own part", "Apart from the quick settings, so each can go where you like", bar.own_clock, |c| {
+                c.bar.own_clock ^= true;
+                c.bar.settle();
+            });
             l.toggle("Player while pointing at the song", "With buttons to pause and skip, and all else that plays", bar.player, |c| c.bar.player ^= true);
-            l.button("Small buttons in quick settings", "Choose which ones there are", "Choose", Act::Choosing);
+            l.section("Quick settings");
+            l.button("Small buttons", "Choose which ones there are", "Choose", Act::Choosing);
+            l.toggle("Upright sliders", "Volume and brightness stand tall next to the switches", bar.upright, |c| c.bar.upright ^= true);
             l.section("Widgets");
-            for i in Island::ALL.iter().copied().filter(|i| !i.fixed() && !matches!(i, Island::Tray | Island::Github | Island::Call | Island::Downloads)) {
+            for i in Island::ALL.iter().copied().filter(|i| !i.fixed() && !i.comes_and_goes() && !matches!(i, Island::Tray | Island::Github)) {
                 let on = bar.order.contains(&i);
                 l.switch(island_name(i), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));
                 if i == Island::Disk && on {
@@ -753,10 +764,15 @@ fn rows(l: &mut List, p: Page) {
                 c.bar.settle();
             });
             if bar.calls {
+                l.toggle("Sound bars in a call", "They move while you or the others speak", bar.call_bars, |c| c.bar.call_bars ^= true);
                 l.field("Mute with Discord's own keys", "Only needed when the buttons cannot reach Discord. The same as under Keybinds there", Field::CallKeys, "Ctrl+Shift+M");
             }
             l.toggle("Downloads", "A ring for your Downloads folder and Steam", bar.downloads, |c| {
                 c.bar.downloads ^= true;
+                c.bar.settle();
+            });
+            l.toggle(tr("Notifications"), "Who has sent something, and how many there are", bar.alerts, |c| {
+                c.bar.alerts ^= true;
                 c.bar.settle();
             });
             let icons = super::quick::tray(st);
@@ -781,7 +797,11 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Find files"), tr("Uses the index Windows already keeps"), cfg.search.files, |c| c.search.files ^= true);
             l.note(tr("Type a sum to calculate it, “timer 10” to start a timer, “yt”, “gh”, “wiki” or “maps” and a few words to search there."));
             l.section(tr("Home panel"));
+            l.pick("Layout", if cfg.home.tiles { "Timer, to-dos, how the PC is doing and your week, side by side" } else { "One below the other" }, picks!(cfg.home.tiles, home.tiles; "List" => false, "Tiles" => true));
             l.toggle(tr("Music"), "", cfg.home.media, |c| c.home.media ^= true);
+            if cfg.home.media {
+                l.toggle("Large player in the colour of the cover", "All of it, not only the line", cfg.home.tinted, |c| c.home.tinted ^= true);
+            }
             l.toggle(tr("Timer and focus"), "", cfg.home.timer, |c| c.home.timer ^= true);
             if cfg.home.timer {
                 l.pick("Minutes of focus", "", picks!(cfg.home.focus_minutes, home.focus_minutes; "15" => 15, "25" => 25, "45" => 45, "60" => 60, "90" => 90));
@@ -792,9 +812,12 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Calendar"), "", cfg.home.calendar, |c| c.home.calendar ^= true);
         }
         Page::Alerts => {
-            l.section("In the pill");
+            l.section("What you see");
             l.toggle(tr("Do not disturb"), tr("New ones wait quietly in the home panel"), cfg.alerts.do_not_disturb, |c| c.alerts.do_not_disturb ^= true);
-            l.toggle(tr("Show in the pill"), "", cfg.alerts.in_pill, |c| c.alerts.in_pill ^= true);
+            l.toggle("Show new ones", "For a moment, when they arrive", cfg.alerts.in_pill, |c| c.alerts.in_pill ^= true);
+            if cfg.alerts.in_pill {
+                l.pick("Where", if cfg.alerts.corner { "They slide in, with a ring that shows how long they stay" } else { "The pill on the bar turns into them" }, picks!(cfg.alerts.corner, alerts.corner; "In the pill" => false, "In the corner" => true));
+            }
             l.pick(tr("For how long"), "", picks!(cfg.alerts.seconds, alerts.seconds; tr("4 s") => 4, tr("6 s") => 6, tr("10 s") => 10, tr("20 s") => 20));
             l.toggle(tr("Offer login codes"), tr("A code from a message is one click from the clipboard"), cfg.alerts.codes, |c| c.alerts.codes ^= true);
             l.toggle(tr("Screenshots"), tr("They wait in the pill for a moment, to be dragged where you need them"), cfg.alerts.shots, |c| c.alerts.shots ^= true);

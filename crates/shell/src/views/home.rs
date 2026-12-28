@@ -69,8 +69,18 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
 fn small_music(st: &State) -> f32 {
     if st.design(&What::Home) == Design::Compact { 74.0 } else { 116.0 }
 }
+/// How much of the screen the tiles can have.
+fn for_tiles(st: &State, ctx: Ctx) -> f32 {
+    let music = if st.cfg.home.media && st.track.is_some() { 10.0 + if st.big_music { 244.0 } else { small_music(st) } } else { 0.0 };
+    let others = if st.cfg.home.media && others(st) > 0 { others(st) as f32 * OTHER + 8.0 } else { 0.0 };
+    ctx.h - 24.0 - (PAD + 62.0) - music - others - PAD
+}
 /// The height of all but the music.
 fn rest(st: &State, ctx: Ctx) -> f32 {
+    if st.cfg.home.tiles {
+        let others = if st.cfg.home.media && others(st) > 0 { others(st) as f32 * OTHER + 8.0 } else { 0.0 };
+        return PAD + 62.0 + others + super::tiles::height(st, for_tiles(st, ctx)) + PAD - 8.0;
+    }
     without_list(st) + list(st, ctx).0
 }
 fn without_list(st: &State) -> f32 {
@@ -141,6 +151,9 @@ pub fn draw(ui: &mut Ui) {
         if others(st) > 0 {
             a.cut_top(8.0);
         }
+    }
+    if h.tiles {
+        return super::tiles::draw(ui, a, for_tiles(st, ui.ctx));
     }
     if h.timer {
         timer(ui, a.cut_top(52.0));
@@ -513,14 +526,20 @@ fn large(ui: &mut Ui, r: Rect, below: bool) {
     let (st, tint) = (ui.st, music_color(ui.st));
     let Some(t) = &st.track else { return };
     let old = ui.c;
-    let full = ui.d == Design::Poster;
+    let full = ui.d == Design::Poster || st.cfg.home.tinted;
     if full {
         ui.c = on_color(&ui.c, tint);
         (ui.c.accent, ui.c.on_accent) = (ui.c.text, tint);
     }
     let c = ui.c;
     let ink = if full { c.text } else { tint };
-    under(ui, r, ui.round(), tint, false);
+    if full && ui.d != Design::Poster {
+        // The colour of the cover, a little deeper at the foot.
+        let deep = if c.dark { Color::BLACK } else { Color::WHITE };
+        ui.p.fill_gradient(r, ui.round().min(r.h / 2.0), &[(0.0, tint), (1.0, tint.mix(deep, 0.28))], false);
+    } else {
+        under(ui, r, ui.round(), tint, false);
+    }
     let mut a = r.inset(14.0, 14.0);
     let v = if t.duration > 0.0 { (st.song_time(t) / t.duration) as f32 } else { 0.0 };
     let place = if below { a.cut_top(r.h - UNDER) } else { a.cut_left(r.h - 28.0) };
@@ -682,6 +701,9 @@ pub fn ago(st: &State, utc: i64) -> String {
 
 pub fn body(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
+    if st.cfg.home.tiles {
+        return super::tiles::body(ui);
+    }
     let Some(t) = tab(st) else { return };
     let mut a = ui.p.area();
     let h = row_height(t);
@@ -733,20 +755,25 @@ pub fn body(ui: &mut Ui) {
         }
         Tab::Notes => {
             for n in st.notes.iter().take(if st.all_notes { usize::MAX } else { list(st, ui.ctx).1 }) {
-                let mut r = a.cut_top(h);
-                let hit = rect(r.x, r.y + 1.0, r.w, h - 2.0);
-                ui.spot(hit, &format!("{}: {}. {}", n.app, n.title, n.body), 12.0, Act::NoteOpen(n.id));
-                r.cut_left(8.0);
-                ui.sender(n, r.cut_left(34.0).center(32.0, 32.0));
-                r.cut_left(10.0);
-                ui.icon_button(r.cut_right(30.0).center(28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
-                ui.right(&ago(st, n.at), rect(r.right() - 60.0, r.y + 8.0, 56.0, 16.0), 11.5, 400, c.faint);
-                ui.text(&n.title, rect(r.x, r.y + 6.0, r.w - 64.0, 20.0), 13.0, 600, c.text);
-                let body = if n.body.is_empty() { n.app.clone() } else { n.body.replace('\n', " ") };
-                ui.p.text(&body, rect(r.x, r.y + 25.0, r.w, 18.0), smooth_compose::TextStyle { size: 12.0, weight: 400, align: Align::Left, color: c.dim, wrap: false });
+                note(ui, a.cut_top(h), n);
             }
         }
     }
+}
+
+/// A notification: a click goes to who has sent it.
+pub fn note(ui: &mut Ui, mut r: Rect, n: &smooth_platform::notify::Note) {
+    let (st, c) = (ui.st, ui.c);
+    let hit = rect(r.x, r.y + 1.0, r.w, r.h - 2.0);
+    ui.spot(hit, &format!("{}: {}. {}", n.app, n.title, n.body), 12.0, Act::NoteOpen(n.id));
+    r.cut_left(8.0);
+    ui.sender(n, r.cut_left(34.0).center(32.0, 32.0));
+    r.cut_left(10.0);
+    ui.icon_button(r.cut_right(30.0).center(28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
+    ui.right(&ago(st, n.at), rect(r.right() - 60.0, r.y + 8.0, 56.0, 16.0), 11.5, 400, c.faint);
+    ui.text(&n.title, rect(r.x, r.y + 6.0, r.w - 64.0, 20.0), 13.0, 600, c.text);
+    let body = if n.body.is_empty() { n.app.clone() } else { n.body.replace('\n', " ") };
+    ui.p.text(&body, rect(r.x, r.y + 25.0, r.w, 18.0), smooth_compose::TextStyle { size: 12.0, weight: 400, align: Align::Left, color: c.dim, wrap: false });
 }
 
 fn calendar(ui: &mut Ui, mut a: Rect) {

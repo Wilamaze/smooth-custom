@@ -52,8 +52,9 @@ fn tiles_height(st: &State) -> f32 {
     (rows * (high + between) - between).max(0.0) + PAGER
 }
 /// The switches and the sliders above them.
-fn top_height(d: Design, sliders: f32) -> f32 {
+fn top_height(d: Design, upright: bool, sliders: f32) -> f32 {
     match d {
+        _ if upright => TALL + 12.0,
         Design::Classic => 2.0 * 62.0 + 8.0 + 12.0 + sliders * 48.0,
         Design::Bubble => ROUND + 10.0 + sliders * 56.0 + 4.0,
         Design::Equalizer => TALL + 12.0,
@@ -115,7 +116,7 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
             let sliders = 1.0 + brightness(st, ctx).is_some() as u8 as f32;
             let n = tray(st).len().div_ceil(TRAY_COLS) as f32;
             let tiles = if st.mixer { mixer_height(st) } else { tiles_height(st) };
-            PAD * 2.0 + top_height(d, sliders) + tiles + if n > 0.0 { 28.0 + n * 42.0 + 8.0 } else { 0.0 } + 36.0
+            PAD * 2.0 + top_height(d, st.cfg.bar.upright, sliders) + tiles + if n > 0.0 { 28.0 + n * 42.0 + 8.0 } else { 0.0 } + 36.0
         }
         Quick::Wifi | Quick::Bluetooth => 440.0,
         Quick::Tray => (PAD * 2.0 + 48.0 + tray(st).len().max(1) as f32 * 46.0).min(500.0),
@@ -422,11 +423,14 @@ fn main(ui: &mut Ui, mut a: Rect) {
         ui.slider(r, volume, Some(volume_glyph(st)), tr("Volume"), Slide::Volume);
         a.cut_top(gap);
     };
-    match ui.d {
+    let upright = st.cfg.bar.upright;
+    let d = ui.d;
+    match if upright { Design::Equalizer } else { d } {
         Design::Equalizer => {
             let mut r = a.cut_top(TALL);
             let n = 1 + light.is_some() as usize;
-            let mut tall = r.cut_right(76.0 * n as f32 + 8.0 * (n - 1) as f32).columns(n, 8.0).into_iter();
+            let one = if d == Design::Compact { 50.0 } else { 76.0 };
+            let mut tall = r.cut_right(one * n as f32 + 8.0 * (n - 1) as f32).columns(n, 8.0).into_iter();
             r.cut_right(8.0);
             if let (Some((v, s)), Some(q)) = (light, (n > 1).then(|| tall.next()).flatten()) {
                 ui.tall_slider(q, v, g::SUN, tr("Brightness"), s);
@@ -435,7 +439,8 @@ fn main(ui: &mut Ui, mut a: Rect) {
                 ui.tall_slider(q, volume, volume_glyph(st), tr("Volume"), Slide::Volume);
             }
             for l in &all {
-                wide(ui, r.cut_top(50.0), l);
+                let q = r.cut_top(50.0);
+                wide(ui, q, l);
                 r.cut_top(8.0);
             }
             a.cut_top(12.0);
@@ -520,7 +525,7 @@ fn main(ui: &mut Ui, mut a: Rect) {
         }
     }
     // Whatever was drawn above, the rest begins where the size of the panel says so.
-    a = rect(full.x, full.y + top_height(ui.d, 1.0 + brightness(st, ui.ctx).is_some() as u8 as f32), full.w, 0.0);
+    a = rect(full.x, full.y + top_height(ui.d, st.cfg.bar.upright, 1.0 + brightness(st, ui.ctx).is_some() as u8 as f32), full.w, 0.0);
     a.h = full.bottom() - a.y;
 
     let label = tr("Volume mixer");
@@ -552,7 +557,7 @@ fn main(ui: &mut Ui, mut a: Rect) {
     ui.icon_button(foot.cut_right(36.0), g::POWER, tr("Power"), Act::Open(What::Menu(Menu::Power)));
     ui.icon_button(foot.cut_right(36.0), g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General)));
     ui.icon_button(foot.cut_right(36.0), g::LOCK, tr("Lock"), Act::Session(Session::Lock));
-    if matches!(ui.d, Design::Equalizer | Design::Poster) {
+    if upright || matches!(ui.d, Design::Equalizer | Design::Poster) {
         mixer(ui, foot.cut_right(36.0));
     }
     if let Some(b) = &st.battery {
@@ -598,6 +603,11 @@ fn shortcut(ui: &Ui, t: Tile) -> (char, &'static str, Option<bool>, Act) {
         Tile::Explorer => (g::FOLDER, "Files", None, url("explorer.exe")),
         Tile::Weather => (g::SUN, tr("Weather"), None, if st.weather.is_some() { Act::Open(What::Weather) } else { Act::Open(What::Settings(Page::Feeds)) }),
         Tile::Sleep => (g::MOON, tr("Sleep"), None, Act::Session(Session::Sleep)),
+        // Windows lets nobody else switch these, so they lead to its own page.
+        Tile::Vpn => (g::VPN, "VPN", None, url("ms-settings:network-vpn")),
+        Tile::Hotspot => (g::HOTSPOT, "Hotspot", None, url("ms-settings:network-mobilehotspot")),
+        Tile::Airplane => (g::PLANE, "Airplane mode", None, url("ms-settings:network-airplanemode")),
+        Tile::Displays => (g::SCREEN, "Displays", None, url("ms-settings:display")),
     }
 }
 

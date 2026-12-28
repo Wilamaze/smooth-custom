@@ -19,12 +19,12 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let mid = order.iter().position(|i| *i == Island::Pill).unwrap_or(0);
     let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
     // Keep the user's position in the order even when all favourite apps are closed.
-    items.retain(|i| !matches!(i.kind, Island::Tray | Island::Call | Island::Downloads) || i.w > 0.0);
+    items.retain(|i| !(i.kind == Island::Tray || i.kind.comes_and_goes()) || i.w > 0.0);
     // The apps take what the others leave.
     let n = st.tasks_on(ctx.monitor).len();
     loop {
         let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + gap).sum();
-        let (least, room) = (10.0 + bar::SLOT, ctx.w - MARGIN * 2.0 - others);
+        let (least, room) = (10.0 + bar::SLOT * (1 + bar::beside_start(&st.cfg.bar)) as f32, ctx.w - MARGIN * 2.0 - others);
         ctx.apps = fit_apps(n, bar::SLOT, least, room);
         if ctx.apps >= n.min(4) && room >= least {
             break;
@@ -131,6 +131,20 @@ pub fn above(st: &State, ctx: Ctx, from: Rect, s: (f32, f32), gap: f32) -> Rect 
     let y = if st.cfg.bar.edge == Edge::Bottom { from.y.min(bottom + 3.0) - gap - s.1 } else { from.bottom().max(MARGIN + bar::PILL_H - 3.0) + gap };
     rect(x, y.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
 }
+/// The corner by the clock: above the bar, or in its place while that is hidden. What is open there comes first.
+pub fn corner(st: &State, ctx: Ctx, s: (f32, f32), bar: bool, open: impl Iterator<Item = Rect>) -> Rect {
+    let bottom = st.cfg.bar.edge == Edge::Bottom;
+    let room = if bar { STRIP + 4.0 } else { MARGIN + 4.0 };
+    let x = (ctx.w - MARGIN - 4.0 - s.0).max(MARGIN);
+    let mut r = rect(x, if bottom { ctx.h - room - s.1 } else { room }, s.0, s.1);
+    for o in open.filter(|o| o.right() > x) {
+        let y = if bottom { o.y - MARGIN - s.1 } else { o.bottom() + MARGIN };
+        if y >= MARGIN && y + s.1 <= ctx.h - MARGIN {
+            r.y = if bottom { r.y.min(y) } else { r.y.max(y) };
+        }
+    }
+    r
+}
 /// A menu at a point: beside the pointer, or next to the bar, never off the screen.
 pub fn at(st: &State, ctx: Ctx, x: f32, y: f32, s: (f32, f32)) -> Rect {
     let bottom = st.cfg.bar.edge == Edge::Bottom;
@@ -221,6 +235,41 @@ mod tests {
         for w in v.windows(2) {
             assert!(w[0].1.right() <= w[1].1.x, "{v:?}");
         }
+    }
+    #[test]
+    fn a_notification_keeps_to_its_corner() {
+        let (ctx, mut st) = screen(1920.0, 1080.0);
+        let size = (372.0, 96.0);
+        let r = corner(&st, ctx, size, true, std::iter::empty());
+        assert!(r.right() <= ctx.w - MARGIN && r.bottom() <= ctx.h - STRIP && r.bottom() > ctx.h - STRIP - 12.0);
+        assert!(corner(&st, ctx, size, false, std::iter::empty()).y > r.y, "it takes the place of a hidden bar");
+        let panel = rect(1500.0, 500.0, 400.0, 500.0);
+        assert!(corner(&st, ctx, size, true, [panel].into_iter()).bottom() <= panel.y);
+        assert_eq!(corner(&st, ctx, size, true, [rect(200.0, 500.0, 400.0, 500.0)].into_iter()), r);
+        // Without any room it stays where it is.
+        assert_eq!(corner(&st, ctx, size, true, [rect(1500.0, 60.0, 400.0, 900.0)].into_iter()), r);
+        st.cfg.bar.edge = Edge::Top;
+        assert!(corner(&st, ctx, size, true, std::iter::empty()).y >= STRIP);
+    }
+    #[test]
+    fn a_clock_of_its_own_and_notifications() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        let at = |v: &[(Island, Rect)], i| v.iter().find(|x| x.0 == i).map(|x| x.1);
+        let before = at(&islands(&st, &sh, &mut ctx, None), Island::Status).unwrap();
+        (st.cfg.bar.own_clock, st.cfg.bar.alerts) = (true, true);
+        st.cfg.bar.settle();
+        let v = islands(&st, &sh, &mut ctx, None);
+        let (quick, clock) = (at(&v, Island::Status).unwrap(), at(&v, Island::Clock).unwrap());
+        assert!(quick.w < before.w && clock.x >= quick.right() && at(&v, Island::Alerts).is_none());
+        st.notes = vec![smooth_platform::notify::Note { id: 1, app: "Mail".into(), aumid: String::new(), title: String::new(), body: String::new(), at: 0, face: None, link: None }];
+        let v = islands(&st, &sh, &mut ctx, None);
+        assert!(at(&v, Island::Alerts).unwrap().x >= at(&v, Island::Clock).unwrap().right());
+        // Two more buttons take their room from the apps.
+        (st.cfg.bar.search, st.cfg.bar.task_view) = (true, true);
+        let wide = at(&islands(&st, &sh, &mut ctx, None), Island::Apps).unwrap().w;
+        st.cfg.bar.search = false;
+        assert_eq!(wide - at(&islands(&st, &sh, &mut ctx, None), Island::Apps).unwrap().w, bar::SLOT);
     }
     #[test]
     fn parts_go_to_a_side_or_anywhere() {

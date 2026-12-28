@@ -355,6 +355,10 @@ impl App {
             return;
         }
         let was = std::mem::replace(&mut self.hover, hit);
+        if let Some(t) = self.st.toast.as_mut().filter(|_| self.shown.note.is_some()) {
+            t.hold(matches!(hit, Some((_, Slot::Note, _))));
+            self.dirty |= topic::PILL;
+        }
         // Another surface than before: that one loses its highlight.
         if let Some((w, slot, _)) = was.filter(|w| hit.is_none_or(|h| (h.0, h.1) != (w.0, w.1))) {
             if let Some(k) = self.index(w) {
@@ -951,7 +955,7 @@ impl App {
         let (w, spots) = (self.screens[n].ctx.w, &mut self.st.cfg.bar.spots);
         for (i, s) in &self.screens[n].bar {
             // Those that come and go stand next to the one before them.
-            if !matches!(i, Island::Call | Island::Downloads) {
+            if !i.comes_and_goes() {
                 spots.entry(*i).or_insert(smooth_core::layout::share_of(s.rect.x, s.rect.w, w, MARGIN));
             }
         }

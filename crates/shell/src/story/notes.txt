@@ -5,6 +5,14 @@
 - Quick settings has Wi-Fi, sound, brightness and small buttons you choose yourself.
 - Everything can look the way you like. Begin with Settings, Appearance.
 
+# 3.1.0 | More to choose from
+> tiles
+- All of this is off until you switch it on, and none of your choices has changed.
+- Settings, Start and home: the home panel in tiles, and the large player in the colour of the cover.
+- Settings, Apps and widgets: the clock and the notifications as parts of their own, buttons for the search and Task View, upright sliders, and sound bars in calls.
+- Settings, Notifications: new ones can slide in at the corner, with a ring that shows how long they stay.
+- Settings, Appearance, Fine-tuning: panels that fill in a wave. And quick settings has small buttons for VPN, hotspot, airplane mode and displays.
+
 # 3.0.0 | Make the bar your own
 > arrange
 - The settings are tidier and grouped, with nothing in two places. None of your choices has changed, and all that is new is off until you switch it on.

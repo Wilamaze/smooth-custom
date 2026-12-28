@@ -262,6 +262,36 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.cfg.bar.spots.insert(Island::Status, 1.0);
             What::Settings(Page::Bar)
         }
+        "bar-parts" | "bar-call" => {
+            let b = &mut st.cfg.bar;
+            (b.search, b.task_view, b.own_clock, b.alerts, b.call_bars) = (true, true, true, true, true);
+            if name == "bar-call" {
+                busy(st);
+                (st.sound.mic_muted, st.downloads) = (false, vec![]);
+            }
+            st.cfg.bar.settle();
+            return Some(vec![]);
+        }
+        "upright" => {
+            st.cfg.bar.upright = true;
+            What::Quick(Quick::Main)
+        }
+        "tiles" | "tiles-timer" => {
+            st.cfg.home.tiles = true;
+            if name == "tiles-timer" {
+                st.timer = Some(Timer { total: 1500, ends: Instant::now() + Duration::from_secs(1112), paused: None, focus: true });
+            }
+            What::Home
+        }
+        "tinted" => {
+            (st.cfg.home.tinted, st.big_music) = (true, true);
+            What::Home
+        }
+        "corner" => {
+            st.cfg.alerts.corner = true;
+            st.toast = st.notes.first().map(|n| Toast { until: Instant::now() + Duration::from_secs(4), ..Toast::new(n.clone(), 6) });
+            What::Note
+        }
         "files" => {
             let one = |n: &str, folder| os::shelf::Entry { name: n.into(), path: format!(r"C:\Users\Ada\Downloads\{n}"), folder };
             let v = vec![one("lecture-07.mp4", false), one("Budget 2027.xlsx", false), one("Photos", true), one("ticket.pdf", false), one("poster-final.png", false), one("notes.txt", false), one("Smooth.zip", false)];
@@ -344,7 +374,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 }
                 let soon = Instant::now() + Duration::from_secs(60);
                 match mode {
-                    "toast" => st.toast = st.notes.first().map(|n| Toast { note: n.clone(), until: soon, to: To::Sender }),
+                    "toast" => st.toast = st.notes.first().map(|n| Toast { until: soon, ..Toast::new(n.clone(), 6) }),
                     "agent" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Question)]),
                     "agents" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Working), agent("Release notes", Phase::Working)]),
                     "code" => {}
@@ -540,7 +570,7 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
         for s in &out.sprites {
             draw_sprite(p, &pal, &s.draw, s.r);
         }
-        if let Some((r, c)) = out.wave {
+        for (r, c) in out.wave.into_iter().chain(out.talk.into_iter().flatten()) {
             for i in 0..5 {
                 let h = r.h * [0.45, 0.8, 1.0, 0.6, 0.3][i];
                 p.fill(rect(r.x + i as f32 * 5.6, r.cy() - h / 2.0, 3.4, h), 1.7, c);

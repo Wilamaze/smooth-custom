@@ -738,6 +738,72 @@ fn walks_through_everything() {
         same!(w, w.a.shown.tip.is_some(), on, "names {on}");
     }
     w.close();
+
+    w.at("parts that somebody has switched on");
+    let note = |id, title: &str| smooth_platform::notify::Note { id, app: "Mail".into(), aumid: "mail".into(), title: title.into(), body: "Are we still on for tomorrow? I can bring the prints, and somebody has to have the key.".into(), at: 0, face: None, link: None };
+    let old = w.a.st.cfg.clone();
+    let bar = |w: &Walk, i| w.a.screens[0].island(i);
+    ok!(w, bar(&w, Island::Clock).is_none() && bar(&w, Island::Alerts).is_none(), "there without being asked for");
+    w.a.set(|c| {
+        c.look.unfold = true;
+        (c.bar.search, c.bar.task_view, c.bar.own_clock, c.bar.alerts, c.bar.upright) = (true, true, true, true, true);
+        (c.home.tiles, c.home.tinted) = (true, true);
+        c.bar.settle();
+    });
+    w.a.st.notes = vec![note(7, "Olek"), note(8, "Ada")];
+    w.a.dirty |= topic::ALL;
+    w.wait(700);
+    let (quick, clock) = (bar(&w, Island::Status), bar(&w, Island::Clock));
+    ok!(w, quick.zip(clock).is_some_and(|(q, c)| c.x >= q.right()), "{quick:?} {clock:?}");
+    let places = w.a.screens[0].surface(APPS).map_or(0, |s| s.page.out.spots.iter().filter(|s| matches!(s.act, Act::TaskView) || start(&s.act)).count());
+    same!(w, places, 3, "Start, the search and Task View");
+    w.press(Slot::Bar(Island::Clock), |a| matches!(a, Act::Toggle(What::Home)));
+    same!(w, (w.a.panel(), w.a.screens[0].grown), (Some(&What::Home), Some(Island::Clock)));
+    w.fits(Slot::Bar(Island::Clock));
+    w.wait(700);
+    w.close();
+    for what in [What::Start, What::Quick(Quick::Main), What::Settings(Page::Look), What::Home, What::Clips] {
+        w.a.open(what.clone(), None, None);
+        // Closed while it is still coming in, and then seen through.
+        w.wait(120);
+        w.close();
+        w.a.open(what.clone(), None, None);
+        w.wait(800);
+        same!(w, w.a.panel(), Some(&what));
+        w.close();
+    }
+    w.press(Slot::Bar(Island::Alerts), |a| matches!(a, Act::Toggle(What::Widget(Island::Alerts))));
+    same!(w, w.a.screens[0].grown, Some(Island::Alerts));
+    w.press(Slot::Bar(Island::Alerts), |a| matches!(a, Act::NotesClear));
+    w.wait(500);
+    ok!(w, w.a.panel().is_none() && bar(&w, Island::Alerts).is_none(), "it stays with nothing in it");
+
+    w.at("a notification in the corner");
+    w.a.set(|c| (c.alerts.corner, c.alerts.seconds) = (true, 4));
+    w.move_to((300.0, 300.0));
+    w.a.toast(note(9, "Come over"));
+    w.wait(600);
+    let r = w.rect(Slot::Note);
+    let screen = w.a.screens[0].ctx;
+    ok!(w, r.w > 300.0 && r.right() > screen.w - 20.0 && r.right() <= screen.w && r.bottom() < screen.h - 50.0, "{r:?} on {screen:?}");
+    ok!(w, w.a.st.pill() != Pill::Toast, "in both places");
+    // It does not go from under the pointer.
+    w.move_to((r.x + 90.0, r.y + 30.0));
+    w.wait(4500);
+    ok!(w, w.a.shown.note.is_some() && w.a.st.toast.as_ref().is_some_and(|t| t.held.is_some()), "it left while somebody read it");
+    w.move_to((300.0, 300.0));
+    w.wait(400);
+    ok!(w, w.a.st.toast.as_ref().is_some_and(|t| t.held.is_none() && t.left() < 1.0), "it does not go on");
+    w.press(Slot::Note, |a| matches!(a, Act::NoteDismiss(9)));
+    w.wait(500);
+    ok!(w, w.a.shown.note.is_none() && w.what(Slot::Note).is_none(), "it cannot be sent away");
+    w.a.toast(note(10, "And once more"));
+    w.wait(5200);
+    ok!(w, w.a.shown.note.is_none() && w.a.st.toast.is_none(), "it does not leave by itself");
+    w.a.set(move |c| *c = old.clone());
+    w.wait(400);
+    ok!(w, bar(&w, Island::Clock).is_none(), "not as before");
+    w.close();
     if !w.bad.is_empty() {
         let bad = w.bad.join(" | ");
         panic!("{} things: {bad}", w.bad.len());

@@ -91,6 +91,10 @@ pub mod g {
     pub const EDIT: char = '\u{E70F}';
     pub const KEY: char = '\u{E8D7}';
     pub const STOP: char = '\u{E71A}';
+    pub const TASKS: char = '\u{E7C4}';
+    pub const HOTSPOT: char = '\u{E704}';
+    pub const VPN: char = '\u{E705}';
+    pub const PLANE: char = '\u{E709}';
     pub const BATTERY: [char; 11] = ['\u{E850}', '\u{E851}', '\u{E852}', '\u{E853}', '\u{E854}', '\u{E855}', '\u{E856}', '\u{E857}', '\u{E858}', '\u{E859}', '\u{E83F}'];
     pub const CHARGING: [char; 11] = ['\u{E85A}', '\u{E85B}', '\u{E85C}', '\u{E85D}', '\u{E85E}', '\u{E85F}', '\u{E860}', '\u{E861}', '\u{E862}', '\u{E83E}', '\u{EA93}'];
 }
@@ -156,6 +160,10 @@ pub enum Drawn {
     Folder(Vec<Rc<Bitmap>>, f32),
     /// A letter in a round of its own.
     Bubble(char),
+    /// One of the symbols, as large as the icons next to it.
+    Sign(char, Color),
+    /// A ring that runs out: how much of it is left, its colour, and that of the rest.
+    Fuse(f32, Color, Color),
 }
 impl PartialEq for Drawn {
     fn eq(&self, o: &Self) -> bool {
@@ -164,6 +172,8 @@ impl PartialEq for Drawn {
             (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
             (Drawn::Dot(a), Drawn::Dot(b)) => a == b,
             (Drawn::Rule(a), Drawn::Rule(b)) => a == b,
+            (Drawn::Sign(a, x), Drawn::Sign(b, y)) => a == b && x == y,
+            (Drawn::Fuse(a, b, c), Drawn::Fuse(x, y, z)) => a == x && b == y && c == z,
             (Drawn::Mark, Drawn::Mark) => true,
             (Drawn::Folder(a, x), Drawn::Folder(b, y)) => x == y && a.len() == b.len() && a.iter().zip(b).all(|(a, b)| Rc::ptr_eq(a, b)),
             (Drawn::Bubble(a), Drawn::Bubble(b)) => a == b,
@@ -183,6 +193,8 @@ pub struct Out {
     pub ring: Option<(Rect, f32)>,
     pub sprites: Vec<Sprite>,
     pub wave: Option<(Rect, Color)>,
+    /// The same for a call: how loud you are, and everybody else.
+    pub talk: [Option<(Rect, Color)>; 2],
     pub thumbs: Vec<(isize, Rect)>,
     /// Text too long for its place: it scrolls by.
     pub marquee: Option<(Rect, String, TextStyle)>,
@@ -473,6 +485,9 @@ impl<'a, 'p> Ui<'a, 'p> {
     /// A tall one, filled from the bottom in steps.
     pub fn tall_slider(&mut self, r: Rect, v: f32, glyph: char, label: &str, slide: Slide) {
         let v = v.clamp(0.0, 1.0);
+        if self.d != Design::Equalizer {
+            return self.column(r, v, glyph, label, slide);
+        }
         self.plate(r, self.round(), self.c.card);
         let a = r.inset(9.0, 9.0);
         let n = (a.h / 11.0).floor();
@@ -488,6 +503,30 @@ impl<'a, 'p> Ui<'a, 'p> {
         self.p.fill(top, 8.0, self.on_text().alpha(0.82));
         self.center(&format!("{:.0}", v * 100.0), top, 13.0, 600, self.c.text);
         let s = self.spot(r, label, self.round(), Act::Slide(slide));
+        s.role = Role::Slider;
+        s.glow = None;
+        s.value = v;
+    }
+    /// A column that fills from below. The number is at its head and what it is for at its foot.
+    fn column(&mut self, r: Rect, v: f32, glyph: char, label: &str, slide: Slide) {
+        let c = self.c;
+        let q = if self.d == Design::Bubble { r.w / 2.0 } else { self.lit_round(24.0) };
+        // The same colours as those of the sliders that lie down.
+        let (fill, ink) = if self.d == Design::Classic { (c.text, self.on_text()) } else { (c.accent, c.on_accent) };
+        self.p.fill(r, q, c.track);
+        // The symbol stands on the full part, so there is always some of it.
+        let least = r.w.min(56.0);
+        let h = least + (r.h - least) * v;
+        self.p.clip(rect(r.x, r.bottom() - h, r.w, h));
+        self.p.fill(r, q, fill);
+        self.p.unclip();
+        if self.lines {
+            self.p.stroke(r.inset(0.5, 0.5), q, 1.0, c.line);
+        }
+        self.p.icon(glyph, rect(r.x, r.bottom() - least, r.w, least), 19.0, ink);
+        let head = rect(r.x, r.y + 13.0, r.w, 22.0);
+        self.center(&format!("{:.0}", v * 100.0), head, 15.0, if self.d == Design::Poster { 700 } else { 600 }, if h > r.h - 28.0 { ink } else { c.text });
+        let s = self.spot(r, label, q, Act::Slide(slide));
         s.role = Role::Slider;
         s.glow = None;
         s.value = v;
@@ -642,6 +681,8 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
         Drawn::Letter(n) => letter(p, c, n, r),
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
         Drawn::Rule(col) => p.fill(r.center(1.6, r.h), 0.8, *col),
+        Drawn::Fuse(v, col, rest) => p.ring(r.cx(), r.cy(), r.h / 2.0 - 2.0, 2.2, *v, *col, *rest),
+        Drawn::Sign(glyph, col) => p.icon(*glyph, r, r.h * 0.74, *col),
         Drawn::Bubble(l) => {
             p.fill(r, r.h / 2.0, c.accent);
             p.text(&l.to_string(), r, Ui::style(24.0, 600, c.on_accent, Align::Center));

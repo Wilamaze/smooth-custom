@@ -33,6 +33,7 @@ blocks it, leave it blocked and open an issue here.
 - Patch notes in the settings: every version with what it brought.
 - The parts of the bar can stand together, at the sides or anywhere, with folders, the Recycle Bin and dividers next to the apps.
 - Files can be dropped on what is on the bar: an app opens them, a folder gets a copy, the Recycle Bin takes them.
+- The home panel can be laid out in tiles, notifications can come in at the corner or have a part of the bar, and panels can fill in a wave.
 - The settings have a search, can be moved and resized, and stay open until you close them.
 - The lists in the home panel can be minimized.
 - The weather has a map of the area with rain, temperature and wind, and units for all of them.
@@ -51,6 +52,8 @@ blocks it, leave it blocked and open an issue here.
   those are on and whether the call goes on, and nothing else there. When it cannot find them it mutes the microphone in
   Windows instead, and undoes that when the call ends. It knows about a call because Windows says which program uses the
   microphone.
+- With the sound bars for calls it asks Windows how loud the microphone and Discord are, as the volume mixer does. No sound is
+  recorded or read for that.
 - The night light has no official switch for other programs. A click on it changes the note in your registry that Windows itself keeps
   about whether it is on, and only when that looks exactly as expected. Otherwise it opens the page in Windows settings.
 - To go to the tab in which something plays it looks for the title among the names of the browser's open tabs: when you click

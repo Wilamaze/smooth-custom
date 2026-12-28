@@ -4,7 +4,7 @@ use crate::state::{Act, Field, State, What};
 use crate::ui::{draw_sprite, Ctx, Drawn, Out, Spot, Sprite, Ui};
 use crate::views;
 use smooth_compose::glass::{fade, go, scale, zoom};
-use smooth_compose::parts::{glide, soft_edges, Caret, Frame, Lens, Marquee, Wave};
+use smooth_compose::parts::{glide, soft_edges, Caret, Frame, Lens, Marquee, Sweep, Wave};
 use smooth_compose::play;
 use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
 use smooth_core::color::{Color, Palette};
@@ -130,7 +130,7 @@ impl Body {
                 let top = (y * k).round();
                 l.visual.SetOffset(Vector3 { X: 0.0, Y: top, Z: 0.0 })?;
                 if self.limit() > 0.0 {
-                    soft_edges(cx.gfx, l, &self.scroller.cast()?, top, self.area.h * k, self.total * k, 26.0 * k)?;
+                    soft_edges(cx.gfx, l, &self.scroller.cast()?, top, self.area.h * k, self.total * k, 26.0 * k, None)?;
                 }
                 kids.InsertAtBottom(&l.visual)?;
             }
@@ -255,6 +255,9 @@ pub struct Page {
     focus: Option<Frame>,
     caret: Option<Caret>,
     wave: Option<(Rect, Color, Wave)>,
+    talk: [Option<(Rect, Color, Wave)>; 2],
+    /// Until then it is still coming in.
+    veil: Option<Instant>,
     marquee: Option<(Rect, String, Marquee)>,
     sprites: HashMap<String, Live>,
     /// On their way out: from where to take them, and when.
@@ -286,6 +289,8 @@ impl Page {
             focus: None,
             caret: None,
             wave: None,
+            talk: [None, None],
+            veil: None,
             marquee: None,
             sprites: HashMap::new(),
             gone: vec![],
@@ -391,29 +396,32 @@ impl Page {
                 }
             }
         }
-        match self.out.wave {
-            Some((r, c)) => {
-                let r = px(r, k);
-                match &mut self.wave {
-                    Some((at, col, w)) if *at == r => {
-                        if *col != c {
-                            *col = c;
-                            w.color(cx.gfx, c)?;
+        let [one, two] = &mut self.talk;
+        for (want, have) in [(self.out.wave, &mut self.wave), (self.out.talk[0], one), (self.out.talk[1], two)] {
+            match want {
+                Some((r, c)) => {
+                    let r = px(r, k);
+                    match have {
+                        Some((at, col, w)) if *at == r => {
+                            if *col != c {
+                                *col = c;
+                                w.color(cx.gfx, c)?;
+                            }
                         }
-                    }
-                    _ => {
-                        if let Some(w) = self.wave.take() {
-                            self.drop_part(&w.2.visual);
+                        _ => {
+                            if let Some(w) = have.take() {
+                                let _ = kids.Remove(&w.2.visual);
+                            }
+                            let w = Wave::new(cx.gfx, r, c)?;
+                            kids.InsertAtTop(&w.visual)?;
+                            *have = Some((r, c, w));
                         }
-                        let w = Wave::new(cx.gfx, r, c)?;
-                        kids.InsertAtTop(&w.visual)?;
-                        self.wave = Some((r, c, w));
                     }
                 }
-            }
-            None => {
-                if let Some(w) = self.wave.take() {
-                    self.drop_part(&w.2.visual);
+                None => {
+                    if let Some(w) = have.take() {
+                        let _ = kids.Remove(&w.2.visual);
+                    }
                 }
             }
         }
@@ -547,6 +555,18 @@ impl Page {
         self.out.sprites = list;
         Ok(())
     }
+    /// The ring of a notification: only that is painted again, not what it is on.
+    pub fn burn(&self, cx: &Cx, left: f32) {
+        for l in self.sprites.values() {
+            if let (Drawn::Fuse(_, col, rest), Some((_, layer))) = (&l.sprite.draw, &l.pic) {
+                let r = l.sprite.r;
+                let _ = layer.paint(r.w, r.h, cx.scale, |p| {
+                    let a = p.area();
+                    draw_sprite(p, &self.pal, &Drawn::Fuse(left, *col, *rest), a)
+                });
+            }
+        }
+    }
     /// Where a sprite belongs. The dot under the pointer is wider.
     fn dash(&self, s: &Sprite) -> Rect {
         match &self.over {
@@ -664,6 +684,57 @@ impl Page {
     }
     pub fn has_wave(&self) -> bool {
         self.wave.is_some()
+    }
+    /// How loud a call is: you, and the others.
+    pub fn talk(&self, v: &[[f32; 5]; 2], time: Duration) {
+        for (w, v) in self.talk.iter().zip(v).filter_map(|(w, v)| Some((w.as_ref()?, v))) {
+            let _ = w.2.set(v, time);
+        }
+    }
+    pub fn has_talk(&self) -> bool {
+        self.talk.iter().any(|w| w.is_some())
+    }
+
+    /// Come in from the edge of the screen where the bar is, once the glass is on its way.
+    fn unfold(&mut self, cx: &Cx) -> Result<()> {
+        let (after, time) = cx.motion.unfold();
+        if time.is_zero() {
+            return Ok(());
+        }
+        let (h, k) = (self.size.h, cx.scale);
+        let up = cx.st.cfg.bar.edge == Edge::Bottom;
+        let w = Sweep { h, up, time, after };
+        w.over(cx.gfx, &self.chrome, 0.0)?;
+        let when = |y: f32| after + time.mul_f32(0.55 * (if up { h - y } else { y } / h.max(1.0)).clamp(0.0, 1.0));
+        if let Some(b) = &self.body {
+            let top = (b.area.y * k).round();
+            let front = if b.limit() > 0.0 { Some(w.front(cx.gfx, top)?) } else { None };
+            for (i, l) in &b.strips {
+                let y = (strip(*i, b.total, k).0 * k).round();
+                match &front {
+                    Some(f) => {
+                        soft_edges(cx.gfx, l, &b.scroller.cast()?, y, b.area.h * k, b.total * k, 26.0 * k, Some((&w, f)))?;
+                        // At first the soft edges leave a little of it to be seen.
+                        fade(&l.visual, Some(0.0), 1.0, time.mul_f32(0.4), after)?;
+                    }
+                    None => w.over(cx.gfx, l, top + y)?,
+                }
+            }
+        }
+        for l in self.sprites.values() {
+            if let Some((v, _)) = &l.pic {
+                fade(v, Some(0.0), 1.0, time.mul_f32(0.45), when(l.sprite.r.cy() * k))?;
+            }
+        }
+        self.veil = Some(Instant::now() + after + time + Duration::from_millis(40));
+        self.small_things(false)
+    }
+    /// The caret and the frame around what is selected are not there before what they belong to.
+    fn small_things(&self, on: bool) -> Result<()> {
+        let carets = [self.caret.as_ref(), self.body.as_ref().and_then(|b| b.caret.as_ref())];
+        let frames = [self.ring.as_ref(), self.body.as_ref().and_then(|b| b.ring.as_ref())];
+        carets.into_iter().flatten().try_for_each(|c| c.visual.SetIsVisible(on))?;
+        frames.into_iter().flatten().try_for_each(|f| f.visual.SetIsVisible(on))
     }
 
     /// What is at a point of the page. Later spots lie on top of earlier ones.
@@ -850,6 +921,14 @@ impl Page {
         let _ = glass.above.Children().and_then(|c| c.Remove(&self.above));
     }
     fn tick(&mut self, now: Instant) -> Option<Instant> {
+        if self.veil.is_some_and(|t| now >= t) {
+            self.veil = None;
+            let _ = self.chrome.visual.SetBrush(self.chrome.brush()).and_then(|_| self.small_things(true));
+            // Those with soft edges keep them: the wave has gone past, and nothing of it is left.
+            for l in self.body.iter().filter(|b| b.limit() <= 0.0).flat_map(|b| b.strips.values()) {
+                let _ = l.visual.SetBrush(l.brush());
+            }
+        }
         // Touching the compositor without need would wake this thread again, forever.
         self.gone.retain(|(host, v, t)| {
             if now >= *t {
@@ -857,7 +936,7 @@ impl Page {
             }
             now < *t
         });
-        self.gone.iter().map(|g| g.2).min()
+        self.gone.iter().map(|g| g.2).chain(self.veil).min()
     }
 }
 
@@ -888,6 +967,9 @@ impl Surface {
         let mut s = Surface { what: what.clone(), key: views::key(cx.st, what), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r, swell: 0.0, style: style.clone() };
         s.glass.move_to(s.shape(cx, r), None)?;
         s.page.paint(cx, &s.glass, what, r, false)?;
+        if cx.st.cfg.look.unfold && views::unfolds(what) {
+            s.page.unfold(cx)?;
+        }
         Ok(s)
     }
     fn shape(&self, cx: &Cx, r: Rect) -> Shape {
@@ -908,6 +990,7 @@ impl Surface {
         let key = views::key(cx.st, what);
         let mut change = views::change(&self.key, &key);
         let other = self.what != *what;
+        let opens = matches!(self.what, What::Island(_)) && views::unfolds(what);
         if change == views::Change::InPlace && other && !views::flows(&self.what, what) {
             change = views::Change::Page;
         }
@@ -938,7 +1021,9 @@ impl Surface {
             }
             next.paint(cx, &self.glass, what, r, false)?;
             let (out, into) = (cx.motion.content_out(), cx.motion.content_in());
-            if !into.is_zero() {
+            if opens && cx.st.cfg.look.unfold && !into.is_zero() {
+                next.unfold(cx)?;
+            } else if !into.is_zero() {
                 let (ax, ay) = self.glass.anchor();
                 for v in [&next.root, &next.above] {
                     fade(v, Some(0.0), 1.0, into, out.mul_f32(0.5))?;

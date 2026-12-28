@@ -33,6 +33,10 @@ pub fn growth(b: &Bar) -> f32 {
 }
 /// The sprite of the mark, among those of the apps.
 const START: &str = "start:";
+/// How many buttons stand next to it.
+pub fn beside_start(b: &Bar) -> usize {
+    b.search as usize + b.task_view as usize
+}
 /// The dot under an app that is open, how wide it is under the pointer, and how its sprite is called.
 const DOT: f32 = 4.0;
 pub const DASH: f32 = 18.0;
@@ -136,18 +140,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
     let w = |s: &'static str| Some((tr(s).to_string(), Act::Toggle(What::Widget(i))));
     match i {
         Island::Pill => Some(match st.pill() {
-            Pill::Toast => {
-                let t = st.toast.as_ref()?;
-                (
-                    format!("{}: {}. {}", t.note.app, t.note.title, t.note.body),
-                    match &t.to {
-                        To::Sender => Act::NoteOpen(t.note.id),
-                        To::Thread(id) => Act::Agent(id.clone()),
-                        To::Update => Act::Open(What::Update),
-                        To::Spaces => Act::SpaceOpen(usize::MAX),
-                    },
-                )
-            }
+            Pill::Toast => said(st.toast.as_ref()?),
             Pill::Agents => match st.busy_agents()[..] {
                 [a] => (format!("{}: {}", a.title, doing(a.phase)), Act::Agent(a.id.clone())),
                 _ => ("T3 Code".into(), st.t3().map_or(Act::Toggle(What::Home), |a| Act::App(a.id.clone()))),
@@ -167,8 +160,62 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Wallpaper => w("Wallpaper"),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
         Island::Downloads => Some(("Downloads".into(), Act::Toggle(What::Widget(i)))),
-        Island::Status | Island::Apps | Island::Tray | Island::Call => None,
+        Island::Alerts => Some((plural(st.unread() as u64, "notification", "notifications"), Act::Toggle(What::Widget(i)))),
+        Island::Status | Island::Clock | Island::Apps | Island::Tray | Island::Call => None,
     }
+}
+
+/// A notification in words, and where a click on it leads.
+fn said(t: &Toast) -> (String, Act) {
+    let act = match &t.to {
+        To::Sender => Act::NoteOpen(t.note.id),
+        To::Thread(id) => Act::Agent(id.clone()),
+        To::Update => Act::Open(What::Update),
+        To::Spaces => Act::SpaceOpen(usize::MAX),
+    };
+    (format!("{}: {}. {}", t.note.app, t.note.title, t.note.body), act)
+}
+/// Who it is from: a face, an app, a colour that was picked, or we.
+fn from(ui: &Ui, n: &smooth_platform::notify::Note, r: Rect) {
+    match Color::parse(&n.body) {
+        _ if !n.aumid.is_empty() || n.face.is_some() => ui.sender(n, r),
+        Some(picked) => ui.p.fill(r.inset(2.0, 2.0), ui.lit_round(9.0), picked),
+        None if n.app == smooth_core::APP => super::welcome::mark(ui, r.center(26.0, 26.0)),
+        None => ui.p.icon(g::BELL, r, 20.0, ui.c.dim),
+    }
+}
+
+/// The same at the corner of the screen, with more room for what is said.
+const NOTE_W: f32 = 372.0;
+const NOTE_TEXT: Rect = Rect { x: 70.0, y: 13.0, w: NOTE_W - 70.0 - 54.0, h: 0.0 };
+const NOTE_LINES: f32 = 3.0;
+fn note_text(sh: &Shared, body: &str) -> f32 {
+    if body.is_empty() { 0.0 } else { sh.measure(body, 12.5, 400, Some(NOTE_TEXT.w)).1.min(17.0 * NOTE_LINES) }
+}
+pub fn note_size(st: &State, sh: &Shared) -> (f32, f32) {
+    let body = st.toast.as_ref().map_or(0.0, |t| note_text(sh, &t.note.body));
+    (NOTE_W, (NOTE_TEXT.y * 2.0 + 17.0 + 20.0 + 2.0 + body).ceil().max(72.0))
+}
+pub fn note(ui: &mut Ui) {
+    let (st, c) = (ui.st, ui.c);
+    let Some(t) = &st.toast else { return };
+    let (n, all) = (&t.note, ui.p.area());
+    let (label, act) = said(t);
+    ui.spot(all, &label, 0.0, act);
+    from(ui, n, rect(16.0, 16.0, 38.0, 38.0));
+    let a = NOTE_TEXT;
+    ui.text(&n.app, rect(a.x, a.y, a.w, 17.0), 11.5, 400, c.dim);
+    ui.text(if n.title.is_empty() { &n.app } else { &n.title }, rect(a.x, a.y + 17.0, a.w, 20.0), 14.0, 600, c.text);
+    if !n.body.is_empty() {
+        let q = rect(a.x, a.y + 39.0, a.w, all.h - a.y * 2.0 - 39.0 + 1.0);
+        ui.p.clip(rect(q.x, q.y, q.w, q.h + 2.0));
+        ui.para(&n.body, q, 12.5, c.dim);
+        ui.p.unclip();
+    }
+    // How long it is still there runs around the way to close it.
+    let b = rect(all.w - 46.0, 14.0, 32.0, 32.0);
+    ui.out.sprites.push(Sprite { key: "fuse".into(), r: b.center(30.0, 30.0), draw: Drawn::Fuse(t.left(), c.accent, c.track), magnify: false });
+    ui.icon_button(b.center(24.0, 24.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id)).glow = Some(12.0);
 }
 
 /// The AI accounts on the bar, each with the limit that stands for it.
@@ -296,8 +343,11 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Tray => return tray(f, st, ctx),
         Island::Call => return call(f, st),
         Island::Downloads => return downloads(f, st),
+        Island::Alerts => return alerts(f, st),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
-        Island::Status => {
+        Island::Status | Island::Clock => {
+            // Together, or the quick settings here and the rest there.
+            let (quick, clock) = (i == Island::Status, i == Island::Clock || !st.cfg.bar.own_clock);
             f.gap(6.0);
             let chunk = |f: &mut Flow, label: &str, detail: String, act: Act, draw: &mut dyn FnMut(&mut Flow)| {
                 let from = f.x;
@@ -312,33 +362,39 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     s.detail = detail;
                 }
             };
-            if let Some(w) = st.weather.as_ref().filter(|_| st.cfg.bar.sky) {
+            if let Some(w) = st.weather.as_ref().filter(|_| st.cfg.bar.sky && clock) {
                 chunk(f, tr("Weather"), degrees(st, w.temp), Act::Toggle(What::Weather), &mut |f| {
                     f.text(sky_glyph(w.sky, w.day), 14.0, 400, c.text);
                     f.gap(5.0);
                     f.text(&degrees(st, w.temp), 13.0, 600, c.text);
                 });
             }
-            let now = format!("{}, {}", if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name }, percent(st.sound.volume));
-            chunk(f, tr("Quick settings"), now, Act::Toggle(What::Quick(Quick::Main)), &mut |f| {
-                if !st.in_use.microphone.is_empty() {
-                    f.icon(g::MIC, 13.0, c.warn);
-                    f.gap(7.0);
-                }
-                if !st.in_use.camera.is_empty() {
-                    f.icon(g::CAMERA, 13.0, c.good);
-                    f.gap(7.0);
-                }
-                f.icon(net_glyph(st), 15.0, if st.net.online { c.text } else { c.dim });
-                f.gap(8.0);
-                f.icon(volume_glyph(st), 15.0, if st.sound.muted { c.dim } else { c.text });
-                if let Some(b) = &st.battery {
+            if quick {
+                let now = format!("{}, {}", if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name }, percent(st.sound.volume));
+                chunk(f, tr("Quick settings"), now, Act::Toggle(What::Quick(Quick::Main)), &mut |f| {
+                    if !st.in_use.microphone.is_empty() {
+                        f.icon(g::MIC, 13.0, c.warn);
+                        f.gap(7.0);
+                    }
+                    if !st.in_use.camera.is_empty() {
+                        f.icon(g::CAMERA, 13.0, c.good);
+                        f.gap(7.0);
+                    }
+                    f.icon(net_glyph(st), 15.0, if st.net.online { c.text } else { c.dim });
                     f.gap(8.0);
-                    f.icon(battery_glyph(b), 17.0, if b.percent <= 10 && !b.plugged { c.bad } else { c.text });
-                    f.gap(3.0);
-                    f.sized(&smooth_core::i18n::percent(b.percent), "88%", 12.5, 400, c.dim);
-                }
-            });
+                    f.icon(volume_glyph(st), 15.0, if st.sound.muted { c.dim } else { c.text });
+                    if let Some(b) = &st.battery {
+                        f.gap(8.0);
+                        f.icon(battery_glyph(b), 17.0, if b.percent <= 10 && !b.plugged { c.bad } else { c.text });
+                        f.gap(3.0);
+                        f.sized(&smooth_core::i18n::percent(b.percent), "88%", 12.5, 400, c.dim);
+                    }
+                });
+            }
+            if !clock {
+                f.gap(6.0);
+                return;
+            }
             let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
             chunk(f, tr("Home"), now, Act::Toggle(What::Home), &mut |f| {
                 if st.cfg.general.date {
@@ -503,6 +559,18 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
         s.alt = Act::Open(What::Menu(Menu::Power));
         s.pic = Some(START.into());
     });
+    for (on, key, glyph, name, act) in [(st.cfg.bar.search, "search:", g::SEARCH, tr("Search"), Act::Toggle(What::Start)), (st.cfg.bar.task_view, "tasks:", g::TASKS, "Task View", Act::TaskView)] {
+        if on {
+            f.add(SLOT, |ui, r| {
+                let a = r.center(36.0, 32.0);
+                ui.out.sprites.push(Sprite { key: key.into(), r: a.center(icon, icon), draw: Drawn::Sign(glyph, c.text), magnify: true });
+                let s = ui.spot(a, name, 11.0, act);
+                s.glow = None;
+                s.alt = Act::Open(What::Menu(Menu::Bar));
+                (s.pic, s.tip) = (Some(key.into()), Some(name.into()));
+            });
+        }
+    }
     let tasks = st.tasks_on(ctx.monitor);
     let n = tasks.len().min(ctx.apps);
     for t in &tasks[..n] {
@@ -608,6 +676,32 @@ fn downloads(f: &mut Flow, st: &State) {
     }
     f.gap(13.0);
 }
+/// Who has sent something, the newest first, and how much there is.
+fn alerts(f: &mut Flow, st: &State) {
+    let c = f.c;
+    let n = st.unread();
+    if n == 0 {
+        return;
+    }
+    let mut who: Vec<&smooth_platform::notify::Note> = vec![];
+    for n in &st.notes {
+        if who.len() < 3 && !who.iter().any(|w| st.sender(w) == st.sender(n)) {
+            who.push(n);
+        }
+    }
+    f.gap(11.0);
+    if st.quiet() {
+        f.icon(g::MOON, 13.0, c.dim);
+        f.gap(7.0);
+    }
+    for n in who {
+        f.add(20.0, |ui, r| ui.picture(&if n.aumid.is_empty() { IconRef::Glyph(g::BELL) } else { IconRef::App(st.sender(n)) }, r.center(19.0, 19.0)));
+        f.gap(5.0);
+    }
+    f.gap(3.0);
+    f.text(&n.to_string(), 13.0, 600, c.text);
+    f.gap(14.0);
+}
 /// Something that is crossed out while it is off.
 pub fn crossed(ui: &mut Ui, r: Rect, glyph: char, size: f32, off: bool) {
     let c = ui.c;
@@ -634,16 +728,22 @@ fn call(f: &mut Flow, st: &State) {
     }
     let deaf = st.call_deaf();
     let muted = st.call_muted();
-    for (glyph, off, name, act) in [
+    for (i, (glyph, off, name, act)) in [
         (g::MIC, muted, if muted { "Unmute your microphone" } else { "Mute your microphone" }, Act::CallMic),
         (g::HEADPHONES, deaf, if deaf { "Undeafen" } else { "Deafen" }, Act::CallSound),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         f.add(32.0, move |ui, r| {
             let b = r.center(30.0, 30.0);
             crossed(ui, b, glyph, 15.0, off);
             let s = ui.spot(b, name, 15.0, act);
             (s.role, s.tip) = (Role::Toggle(off), Some(name.into()));
         });
+        if st.cfg.bar.call_bars {
+            f.add(24.0, |ui, r| ui.out.talk[i] = Some((rect(r.x, r.cy() - 8.0, 18.0, 16.0), if off { c.faint } else { c.accent })));
+        }
     }
     if st.can_leave() {
         f.add(32.0, |ui, r| {
@@ -796,12 +896,7 @@ fn pill(f: &mut Flow, st: &State) {
         Pill::Toast => {
             let Some(Toast { note: n, .. }) = &st.toast else { return };
             f.gap(16.0);
-            f.add(32.0, |ui, r| match smooth_core::color::Color::parse(&n.body) {
-                _ if !n.aumid.is_empty() || n.face.is_some() => ui.sender(n, r.center(34.0, 34.0)),
-                Some(picked) => ui.p.fill(r.center(30.0, 30.0), ui.lit_round(9.0), picked),
-                None if n.app == smooth_core::APP => super::welcome::mark(ui, r.center(26.0, 26.0)),
-                None => ui.p.icon(g::BELL, r, 20.0, c.dim),
-            });
+            f.add(32.0, |ui, r| from(ui, n, r.center(34.0, 34.0)));
             f.gap(13.0);
             let body = n.body.replace('\n', " · ");
             let w = f.sh.measure(&n.title, 13.5, 600, None).0.max(f.sh.measure(&body, 12.5, 400, None).0).clamp(150.0, 330.0).ceil() + 2.0;

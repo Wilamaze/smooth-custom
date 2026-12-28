@@ -29,6 +29,8 @@ pub enum Msg {
     Face(Option<String>, Option<Pixels>),
     Players(Vec<os::media::Player>),
     Levels([f32; os::audio::BANDS]),
+    /// How loud you are in a call, and the others.
+    Talk([f32; 2]),
     Sound(os::audio::Sound),
     Net(os::net::Net),
     Screens(Vec<os::power::Screen>),

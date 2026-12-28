@@ -3,6 +3,23 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 3.1.0
+
+More to choose from. Nobody's settings change, and everything new is off until you switch it on.
+
+### New
+
+- Panels can fill in a wave: the panel opens first, and what is on it follows from the edge of the screen. Under Appearance, Fine-tuning.
+- The home panel in tiles: a ring for the timer, your to-dos, rings for memory, processor, disk and AI limits, and your week.
+- Notifications can slide in at the corner of the screen, with a ring that shows how long they stay. They wait while you point at them.
+- A part of the bar for notifications: who has sent something and how many there are. A click lists them.
+- The clock can be a part of its own, apart from the quick settings, so that each goes where you like.
+- Buttons for the search and for the Task View of Windows next to Start.
+- Tall, upright sliders for volume and brightness in quick settings, in every style.
+- The large player in the colour of the album cover.
+- During a call in Discord, small bars that move while you or the others speak.
+- Four more small buttons for quick settings: VPN, hotspot, airplane mode and displays. They open the page of Windows.
+
 ## 3.0.0
 
 This version is about making the bar your own. Nobody's settings change, and everything new is off until you switch it on.

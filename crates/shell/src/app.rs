@@ -42,6 +42,8 @@ pub enum Tick {
     Stats,
     /// Something the pill shows has run out.
     Pill,
+    /// The ring of a notification gets shorter.
+    Fuse,
     Windows,
     /// Is anything covering a screen?
     Look,
@@ -245,6 +247,9 @@ pub struct App {
     visible: bool,
     /// The player whose sound moves the bars.
     listening: Option<String>,
+    /// The program whose call is being followed, and how loud it was just now, the newest first.
+    following: Option<String>,
+    talk: [[f32; 3]; 2],
     used: (String, i64),
     /// The last notification shown, and when.
     said: (String, Instant),
@@ -370,6 +375,8 @@ impl App {
             game: false,
             visible: true,
             listening: None,
+            following: None,
+            talk: [[0.0; 3]; 2],
             used: (String::new(), util::now()),
             said: (String::new(), Instant::now()),
             failed: 0,
@@ -577,6 +584,10 @@ impl App {
         crate::uia::publish(self);
     }
 
+    /// The home panel is open and shows how the PC is doing.
+    fn tiled_home(&self) -> bool {
+        self.st.cfg.home.tiles && matches!(self.panel(), Some(What::Home))
+    }
     /// Start and stop whatever costs something, depending on what is on show.
     fn demand(&mut self) {
         let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
@@ -585,14 +596,15 @@ impl App {
             _ => None,
         };
         let measured = |i: &Island| matches!(i, Island::Memory | Island::Cpu | Island::Disk | Island::Network);
-        let stats = widget.is_some_and(|i| measured(&i)) || bar && self.st.cfg.bar.order.iter().any(measured);
+        let tiles = self.tiled_home();
+        let stats = tiles || widget.is_some_and(|i| measured(&i)) || bar && self.st.cfg.bar.order.iter().any(measured);
         if stats && !self.waiting(Tick::Stats) {
             // Real numbers as soon as possible: the processor's load needs two looks.
             self.after(
                 Tick::Stats,
                 if self.st.cpu.len() < 2 {
                     250
-                } else if widget.is_some() {
+                } else if widget.is_some() || tiles {
                     1000
                 } else {
                     2000
@@ -629,6 +641,18 @@ impl App {
         if let Some(t) = ends.into_iter().flatten().filter(|t| *t > now).min() {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
+        }
+        if self.shown.note.is_some() && self.st.toast.as_ref().is_some_and(|t| t.held.is_none()) {
+            self.after(Tick::Fuse, 40);
+        }
+        let call = self.st.call.as_ref().filter(|_| self.visible && !self.game && !self.motion.reduced && self.screens.iter().any(|s| s.has_talk())).map(|c| c.exe.clone());
+        if call != self.following {
+            self.following = call.clone();
+            self.talk = Default::default();
+            match call {
+                Some(exe) => audio::follow_call(move |x| x.eq_ignore_ascii_case(&exe) || smooth_core::tasks::discord(x), self.link.post(Msg::Talk)),
+                None => audio::forget_call(),
+            }
         }
         let dance = self.visible && !self.game && playing && !self.motion.reduced && self.screens.iter().any(|s| s.has_wave());
         let player = self.st.track.as_ref().filter(|_| dance).map(|t| t.app.clone());
@@ -670,7 +694,7 @@ impl App {
                 let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
                 let disk_bar = bar && self.st.cfg.bar.order.contains(&Island::Disk);
                 let ask = StatsAsk {
-                    disks: widget == Some(Island::Disk) || disk_bar,
+                    disks: widget == Some(Island::Disk) || disk_bar || self.tiled_home(),
                     disk_activity: widget == Some(Island::Disk) || disk_bar && self.st.cfg.bar.disk == DiskShows::Activity,
                     top: match widget {
                         Some(Island::Memory) => Some(true),
@@ -693,6 +717,15 @@ impl App {
                 }
                 self.shot_expires();
                 self.dirty |= topic::PILL | topic::NOTES;
+            }
+            Tick::Fuse => {
+                if let Some((p, t)) = self.shown.note.as_ref().zip(self.st.toast.as_ref().filter(|t| t.held.is_none())) {
+                    let (left, monitor) = (t.left(), p.monitor);
+                    for s in self.screens.iter_mut().filter(|s| s.m.id == monitor) {
+                        s.with(&self.st, self.motion, Slot::Note, |cx, s| s.page.burn(cx, left));
+                    }
+                    self.after(Tick::Fuse, 40);
+                }
             }
             Tick::Paste => self.go_on_pasting(),
             Tick::Land => self.land(),
@@ -1090,6 +1123,20 @@ impl App {
                     s.levels(&v, Duration::from_millis(60));
                 }
             }
+            Msg::Talk(v) => {
+                if self.following.is_none() {
+                    return;
+                }
+                let v = [if st.call_muted() { 0.0 } else { v[0] }, if st.call_deaf() { 0.0 } else { v[1] }];
+                for (all, now) in self.talk.iter_mut().zip(v) {
+                    *all = [now, all[0], all[1]];
+                }
+                // A voice starts in the middle and runs out to both sides.
+                let bars = self.talk.map(|t| [t[2] * 0.7, t[1] * 0.9, t[0], t[1] * 0.9, t[2] * 0.7]);
+                for s in &self.screens {
+                    s.talk(&bars, Duration::from_millis(70));
+                }
+            }
             Msg::Sound(s) => {
                 // While a slider is being dragged it knows better.
                 let mine = matches!(&self.grab, crate::input::Grab::Slide(Slide::Volume | Slide::App(_), ..));
@@ -1181,6 +1228,9 @@ impl App {
                     st.top = t;
                 }
                 self.dirty |= topic::STATS;
+                if self.tiled_home() {
+                    self.dirty |= topic::VIEW;
+                }
             }
             Msg::Copied(c) => self.copied(c),
             Msg::Dragged => self.drag_on(),
@@ -1769,6 +1819,14 @@ impl App {
     }
     /// Show as much of the bar on each screen as is wanted there.
     pub fn aside(&mut self) {
+        // Its part of the bar goes with the last of them, and the panel that came out of it too.
+        if self.st.notes.is_empty() && self.screens.iter().any(|s| s.grown == Some(Island::Alerts)) {
+            self.close(false);
+        }
+        // It stays on the screen where it came. Not over a video, nor in a game.
+        let at = self.shown.note.as_ref().map(|p| p.monitor).filter(|m| self.screen(*m).is_some_and(|s| !s.guest)).unwrap_or_else(|| self.here());
+        let free = !self.game && !self.covered.contains(&at);
+        self.shown.note = (self.st.in_corner() && free).then(|| Panel { what: What::Note, monitor: at, from: Rect::default(), owner: None });
         for n in 0..self.screens.len() {
             let id = self.screens[n].m.id;
             let full = self.covered.contains(&id) || self.game && self.covered.is_empty();
@@ -1788,6 +1846,7 @@ impl App {
             let parked = self.shown.parked.as_ref().is_some_and(|p| p.monitor == id);
             let cargo = self.shown.cargo.as_ref().is_some_and(|c| s.concerns(c)) || self.taking.as_ref().is_some_and(|t| s.touches(t.size, t.at));
             let menu = self.shown.menu.as_ref().is_some_and(|p| p.monitor == id);
+            let note = self.shown.note.as_ref().is_some_and(|p| p.monitor == id);
             // A screenshot preview can float above the pill while the other islands stay hidden.
             let shot = panel.is_some() && self.panel() == Some(&What::Shot);
             // Nor does the pill, while it is pointed at.
@@ -1796,7 +1855,7 @@ impl App {
                 away,
                 revealed: self.revealed == Some(id),
                 used: panel == Some(false) && !shot || panel.is_none() && menu,
-                middle: panel == Some(true) || parked || cargo || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
+                middle: panel == Some(true) || parked || cargo || note || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
                 news: pointed || shot || !tucked && self.news(full),
             });
             let side = match side {
@@ -1820,7 +1879,7 @@ impl App {
         // A code is offered for longer than anyone wants the pill in the way.
         let code = st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));
         let shot = st.shot.is_some_and(|s| s.until > now);
-        st.volume_until.is_some_and(|t| t > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
+        st.volume_until.is_some_and(|t| t > now) || !full && (shot || !st.cfg.alerts.corner && st.toast.as_ref().is_some_and(|t| t.until > now) || code)
     }
     /// Where the pointer is on the desktop. Automatic checks only pretend to have one.
     pub fn pointer(&self) -> (i32, i32) {
@@ -2225,7 +2284,7 @@ impl App {
         self.dirty |= topic::NOTES;
     }
     pub fn quiet(&self) -> bool {
-        self.st.cfg.alerts.do_not_disturb || self.st.timer.as_ref().is_some_and(|t| t.focus && t.paused.is_none())
+        self.st.quiet()
     }
     /// Let the pill say something.
     pub fn toast(&mut self, n: notify::Note) {
@@ -2241,7 +2300,6 @@ impl App {
         if self.st.cfg.alerts.agents != Agents::Off && self.st.t3().is_some_and(|a| a.id == self.st.sender(&n)) {
             return;
         }
-        let secs = Duration::from_secs(self.st.cfg.alerts.seconds as u64);
         if self.st.cfg.alerts.codes {
             if let Some(d) = smooth_core::codes::find(&format!("{}\n{}", n.title, n.body)) {
                 let from = if n.title.is_empty() { n.app.clone() } else { n.title.clone() };
@@ -2252,14 +2310,14 @@ impl App {
             }
         }
         if self.st.cfg.alerts.in_pill && !self.quiet() {
-            self.st.toast = Some(Toast { note: n, until: Instant::now() + secs, to: To::Sender });
+            self.st.toast = Some(Toast::new(n, self.st.cfg.alerts.seconds as u64));
             self.dirty |= topic::NOTES;
         }
     }
     /// A message of our own.
     pub fn say(&mut self, title: &str, body: &str) {
         let n = notify::Note { id: 0, app: smooth_core::APP.into(), aumid: String::new(), title: title.into(), body: body.into(), at: util::now(), face: None, link: None };
-        self.st.toast = Some(Toast { note: n, until: Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds as u64), to: To::Sender });
+        self.st.toast = Some(Toast::new(n, self.st.cfg.alerts.seconds as u64));
         crate::uia::announce(self, &format!("{title} {body}"));
         self.dirty |= topic::NOTES;
     }
@@ -2432,6 +2490,7 @@ impl App {
         if let Some(t) = &mut self.st.toast {
             t.to = To::Update;
             t.until += Duration::from_secs(6);
+            t.all += Duration::from_secs(6);
         }
     }
     pub fn look_for_update(&mut self) {

@@ -384,6 +384,10 @@ pub fn strike(keys: &[VIRTUAL_KEY]) {
         SendInput(&up, size_of::<INPUT>() as i32);
     });
 }
+/// Win+Tab, for the windows and desktops of Windows itself.
+pub fn task_view() {
+    strike(&[VK_LWIN, VK_TAB]);
+}
 /// Press Ctrl+V for the user.
 pub fn paste() {
     unsafe {

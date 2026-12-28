@@ -42,6 +42,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
             Island::Call => (330.0, (PAD * 2.0 + 30.0 + 44.0 + 12.0 + 34.0 + if st.can_leave() { 48.0 } else { 0.0 }).min(max)),
             Island::Downloads => (340.0, PAD * 2.0 + 30.0 + st.downloads.len().clamp(1, 5) as f32 * 68.0 + 6.0 + 34.0),
+            Island::Alerts => (380.0, (PAD * 2.0 + 30.0 + if st.notes.is_empty() { 110.0 } else { st.notes.len().min(6) as f32 * NOTE + 10.0 + 34.0 }).min(max)),
             Island::Apps => {
                 let n = st.tasks_on(ctx.monitor).len().saturating_sub(ctx.apps).max(1);
                 (n.min(5) as f32 * 84.0 + 24.0, (n.div_ceil(5) as f32 * 86.0 + 24.0).min(max))
@@ -52,6 +53,8 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
     }
 }
 
+/// A notification in the panel of its own.
+const NOTE: f32 = 52.0;
 /// How much of a folder on the bar is shown, and how large one thing is there.
 pub const SHELF: usize = 16;
 const TILE: (f32, f32) = (102.0, 96.0);
@@ -184,6 +187,22 @@ pub fn draw(ui: &mut Ui, w: &What) {
         }
         Island::Ai => limits(ui, a),
         Island::Call => call(ui, a),
+        Island::Alerts => {
+            title(ui, &mut a, tr("Notifications"), "");
+            if st.notes.is_empty() {
+                return ui.empty(a, g::BELL, tr("No notifications"), tr("Enjoy the quiet"));
+            }
+            let mut foot = a.cut_bottom(34.0).columns(2, 8.0).into_iter();
+            a.cut_bottom(10.0);
+            let quiet = st.cfg.alerts.do_not_disturb;
+            if let Some(q) = foot.next() {
+                ui.button(q, Some(g::MOON), tr("Quiet"), if quiet { Kind::Primary } else { Kind::Normal }, Act::Set(std::rc::Rc::new(|c| c.alerts.do_not_disturb ^= true))).role = Role::Toggle(quiet);
+            }
+            if let Some(q) = foot.next() {
+                ui.button(q, None, tr("Clear everything"), Kind::Normal, Act::NotesClear);
+            }
+            ui.out.body = Some((a, st.notes.len() as f32 * NOTE));
+        }
         Island::Downloads => {
             title(ui, &mut a, "Downloads", "");
             for d in st.downloads.iter().take(5) {
@@ -664,6 +683,12 @@ pub fn body(ui: &mut Ui, w: &What) {
         for p in &all {
             let r = a.cut_top(plan_height(p, utc(st)));
             plan(ui, rect(r.x, r.y, r.w, r.h - 10.0), p);
+        }
+        return;
+    }
+    if *w == What::Widget(Island::Alerts) {
+        for n in &st.notes {
+            super::home::note(ui, a.cut_top(NOTE), n);
         }
         return;
     }

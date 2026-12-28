@@ -563,6 +563,12 @@ impl App {
                 }
             }
             Act::Tile => self.tile(),
+            Act::TaskView => {
+                self.close(false);
+                if !self.run.hands_off {
+                    smooth_platform::keys::task_view();
+                }
+            }
             Act::MapZoom(by) => self.zoom_map(by),
             Act::MapPlay => {
                 let m = &mut self.st.map;

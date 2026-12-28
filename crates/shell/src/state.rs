@@ -56,6 +56,8 @@ pub enum What {
     Carried(isize),
     Menu(Menu),
     Tip(String),
+    /// What somebody has sent, at the corner of the screen.
+    Note,
     Settings(Page),
     Welcome(u8),
 }
@@ -318,6 +320,8 @@ pub enum Act {
     SpaceDelete(usize),
     SpaceQuiet(usize),
     Tile,
+    /// All windows and desktops, as Windows shows them.
+    TaskView,
     /// Closer or further away.
     MapZoom(isize),
     MapPlay,
@@ -414,13 +418,42 @@ impl Timer {
     }
 }
 
-/// Something the pill says for a few seconds.
+/// Something the pill says for a few seconds, or a corner of the screen.
 #[derive(Clone, Debug)]
 pub struct Toast {
     pub note: os::notify::Note,
     pub until: Instant,
+    /// For how long in all, and what was left when somebody pointed at it: until the pointer is gone it stays.
+    pub all: Duration,
+    pub held: Option<Duration>,
     /// Where a click leads.
     pub to: To,
+}
+impl Toast {
+    pub fn new(note: os::notify::Note, secs: u64) -> Toast {
+        let all = Duration::from_secs(secs);
+        Toast { note, until: Instant::now() + all, all, held: None, to: To::Sender }
+    }
+    /// How much of its time is left, from 1 to 0.
+    pub fn left(&self) -> f32 {
+        let left = self.held.unwrap_or_else(|| self.until.saturating_duration_since(Instant::now()));
+        (left.as_secs_f32() / self.all.as_secs_f32().max(0.1)).clamp(0.0, 1.0)
+    }
+    /// Somebody points at it, or no longer does. It does not go from under the pointer, and stays for a moment after.
+    pub fn hold(&mut self, on: bool) {
+        let now = Instant::now();
+        match self.held {
+            None if on => {
+                self.held = Some(self.until.saturating_duration_since(now));
+                self.until = now + Duration::from_secs(86_400);
+            }
+            Some(left) if !on => {
+                self.held = None;
+                self.until = now + left.max(Duration::from_millis(1500));
+            }
+            _ => {}
+        }
+    }
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum To {
@@ -747,7 +780,7 @@ impl What {
     /// Which kind of panel it is, for its look.
     pub fn part(&self) -> Part {
         match self {
-            What::Island(_) | What::Tip(_) => Part::Bar,
+            What::Island(_) | What::Tip(_) | What::Note => Part::Bar,
             What::Quick(_) => Part::Quick,
             What::Home | What::Player | What::Code | What::Shot | What::Update => Part::Home,
             What::Start => Part::Start,
@@ -1125,7 +1158,7 @@ impl State {
     }
     pub fn pill(&self) -> Pill {
         let now = Instant::now();
-        let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now);
+        let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now && !self.cfg.alerts.corner);
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
         if self.volume_until.is_some_and(|t| t > now) {
             Pill::Volume
@@ -1187,6 +1220,14 @@ impl State {
         v.extend(self.own.iter().enumerate().filter(|(_, e)| e.start >= a && e.start < b).map(|(i, e)| (e.start, e.start, e.title.clone(), String::new(), Some(i))));
         v.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.cmp(&b.2)));
         v
+    }
+    /// Something is to be said at the corner of the screen.
+    pub fn in_corner(&self) -> bool {
+        self.cfg.alerts.corner && self.toast.as_ref().is_some_and(|t| t.until > Instant::now())
+    }
+    /// Nobody wants to be told anything now.
+    pub fn quiet(&self) -> bool {
+        self.cfg.alerts.do_not_disturb || self.timer.as_ref().is_some_and(|t| t.focus && t.paused.is_none())
     }
     pub fn unread(&self) -> usize {
         self.notes.len()
