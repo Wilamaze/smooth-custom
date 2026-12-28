@@ -356,6 +356,11 @@ pub enum Act {
     Import,
     Usual,
     Awake,
+    NightLight,
+    /// The look as a code, one from somebody else, and back to one's own.
+    LookCopy,
+    LookPaste,
+    LookBack,
     InkClear,
     InkPick,
     Quit,
@@ -560,6 +565,10 @@ pub struct State {
     /// Asked once whether everything should be as it was at first.
     pub sure: bool,
     pub awake: bool,
+    /// Whether the night light of Windows is on, if it can be switched from here.
+    pub night: Option<bool>,
+    /// The look there was before one from somebody else was put on.
+    pub look_before: Option<Box<smooth_core::config::Look>>,
     pub hsv: (f32, f32, f32),
     pub wheel: std::cell::OnceCell<Rc<Bitmap>>,
     /// A colour is being taken from the screen for this.
@@ -777,6 +786,8 @@ impl State {
             all_notes: false,
             sure: false,
             awake: false,
+            night: None,
+            look_before: None,
             hsv: (0.0, 0.0, 0.0),
             wheel: Default::default(),
             pick_for: None,

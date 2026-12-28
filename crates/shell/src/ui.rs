@@ -149,6 +149,8 @@ pub enum Drawn {
     Dot(Color),
     /// The mark of Start.
     Mark,
+    /// A folder with the first of what is in it, and how round it is.
+    Folder(Vec<Rc<Bitmap>>, f32),
     /// A letter in a round of its own.
     Bubble(char),
 }
@@ -159,6 +161,7 @@ impl PartialEq for Drawn {
             (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
             (Drawn::Dot(a), Drawn::Dot(b)) => a == b,
             (Drawn::Mark, Drawn::Mark) => true,
+            (Drawn::Folder(a, x), Drawn::Folder(b, y)) => x == y && a.len() == b.len() && a.iter().zip(b).all(|(a, b)| Rc::ptr_eq(a, b)),
             (Drawn::Bubble(a), Drawn::Bubble(b)) => a == b,
             _ => false,
         }
@@ -628,6 +631,12 @@ pub fn letter(p: &Painter, c: &Palette, name: &str, r: Rect) {
     p.text(&l, r, Ui::style(r.h * 0.5, 600, c.dim, Align::Center));
 }
 
+/// Where the four small pictures on a folder go.
+pub fn folder_places(r: Rect) -> [Rect; 4] {
+    let (edge, small) = (r.w * 0.115, r.w * 0.36);
+    let step = r.w - 2.0 * edge - small;
+    [0, 1, 2, 3].map(|k| rect(r.x + edge + (k % 2) as f32 * step, r.y + edge + (k / 2) as f32 * step, small, small))
+}
 pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
     match d {
         Drawn::Icon(b, o) => p.image_fit(b, r, *o),
@@ -636,6 +645,12 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
         Drawn::Bubble(l) => {
             p.fill(r, r.h / 2.0, c.accent);
             p.text(&l.to_string(), r, Ui::style(24.0, 600, c.on_accent, Align::Center));
+        }
+        Drawn::Folder(all, q) => {
+            p.fill(r, *q, c.solid.mix(c.text, 0.16));
+            for (b, a) in all.iter().zip(folder_places(r)) {
+                p.image_fit(b, a, 1.0);
+            }
         }
         // Four drops around a point.
         Drawn::Mark => {

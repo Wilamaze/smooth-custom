@@ -178,17 +178,25 @@ pub fn draw(ui: &mut Ui) {
         let b = foot.cut_right(40.0);
         ui.icon_button(b.center(36.0, 36.0), gl, l, act).tip = Some(l.into());
     }
-    // An app on its way into a folder hangs on the pointer.
+    // An app on its way into a folder hangs on the pointer, and so does a folder on its way to another place.
     if let Some((id, x, y)) = &st.lift {
-        let key = st.cfg.bar.icons.get(id).map_or(id.as_str(), |s| s.as_str());
-        let draw = match st.icon(key) {
-            Some(b) => Drawn::Icon(b, 0.9),
-            None => Drawn::Letter(st.app_name(id)),
+        let icon = |id: &str| st.icon(st.cfg.bar.icons.get(id).map_or(id, |s| s.as_str()));
+        let draw = match folder_of(id) {
+            Some(i) => Drawn::Folder(inside(st, i).into_iter().take(4).filter_map(icon).collect(), ui.small_round(44.0).min(13.0)),
+            None => icon(id).map_or_else(|| Drawn::Letter(st.app_name(id)), |b| Drawn::Icon(b, 0.9)),
         };
         ui.out.sprites.push(Sprite { key: LIFT.into(), r: rect(x - 22.0, y - 22.0, 44.0, 44.0), draw, magnify: false });
     }
 }
 pub const LIFT: &str = "lift";
+/// What a folder is called while it is being dragged. No app is called like that.
+const FOLDER: &str = "folder\u{1}";
+pub fn folder_key(i: usize) -> String {
+    format!("{FOLDER}{i}")
+}
+pub fn folder_of(key: &str) -> Option<usize> {
+    key.strip_prefix(FOLDER)?.parse().ok()
+}
 
 /// The letters beside the list. The frame shows which one the list has got to, and glides along with it.
 fn rail(ui: &mut Ui, r: Rect, all: &[(char, f32)]) {
@@ -327,12 +335,17 @@ fn folder(ui: &mut Ui, r: Rect, i: Option<usize>) {
         return s.call(ui, NEW_FOLDER, c.dim);
     };
     let t = ui.spot(q, &f.name, round, Act::Folder(i));
-    t.alt = Act::Open(What::Menu(Menu::Folder(i.unwrap())));
+    let i = i.unwrap();
+    t.alt = Act::Open(What::Menu(Menu::Folder(i)));
+    t.tile = Some(folder_key(i));
+    if st.lift.as_ref().is_some_and(|l| folder_of(&l.0) == Some(i)) {
+        // It hangs on the pointer. Its place is kept.
+        ui.p.stroke(pic, corner, 1.4, c.faint);
+        return s.call(ui, &f.name, c.faint);
+    }
     ui.p.fill(pic, corner, c.track);
-    let (edge, small) = (side * 0.115, side * 0.36);
-    for (k, id) in inside(st, i.unwrap()).into_iter().take(4).enumerate() {
-        let step = side - 2.0 * edge - small;
-        picture(ui, id, rect(pic.x + edge + (k % 2) as f32 * step, pic.y + edge + (k / 2) as f32 * step, small, small));
+    for (id, a) in inside(st, i).into_iter().zip(folder_places(pic)) {
+        picture(ui, id, a);
     }
     s.call(ui, &f.name, c.text);
 }

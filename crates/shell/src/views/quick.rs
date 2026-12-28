@@ -581,7 +581,7 @@ fn shortcut(ui: &Ui, t: Tile) -> (char, &'static str, Option<bool>, Act) {
         }),
         Tile::Screenshot => (g::PICTURE, tr("Screenshot"), None, url("ms-screenclip:")),
         Tile::Picker => (g::PICKER, tr("Colour picker"), None, Act::ColorPicker),
-        Tile::NightLight => (g::NIGHT, tr("Night light"), None, url("ms-settings:nightlight")),
+        Tile::NightLight => (g::NIGHT, tr("Night light"), st.night, Act::NightLight),
         Tile::Cast => (g::CAST, tr("Cast"), None, url("ms-settings-connectabledevices:devicediscovery")),
         Tile::Access => (g::ACCESS, tr("Accessibility"), None, url("ms-settings:easeofaccess")),
         Tile::Look => (g::BRUSH, "Look", None, Act::Open(What::Settings(Page::Look))),
@@ -637,6 +637,12 @@ fn shortcuts(ui: &mut Ui, mut a: Rect) {
             let Some(t) = it.next() else { break 'all };
             let (gl, l, on, act) = shortcut(ui, *t);
             small(ui, r, gl, l, on, act);
+            if *t == Tile::NightLight {
+                // How warm it is and when it comes by itself.
+                if let Some(s) = ui.out.spots.last_mut() {
+                    s.alt = Act::Url("ms-settings:nightlight".into());
+                }
+            }
         }
         a.cut_top(between);
     }

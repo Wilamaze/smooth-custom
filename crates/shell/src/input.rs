@@ -6,6 +6,7 @@ use crate::state::*;
 use crate::surface::{Place, Poke};
 use crate::ui::Role;
 use crate::uia::Ask;
+use crate::views::start::{folder_key, folder_of};
 use crate::views::{settings, topic};
 use crate::win::{self, Button, Ev};
 use smooth_core::config::{Bar, Island};
@@ -44,7 +45,7 @@ pub enum Grab {
     Window,
     /// The settings, and where on them the pointer holds them.
     Sheet(f32, f32),
-    /// An app in Start on its way into a folder, and the panel it is in.
+    /// An app in Start on its way into a folder, or a folder on its way to another place, and the panel it is in.
     Tile(String, Slot),
     /// On the colour wheel, which lies there.
     Wheel(Rect),
@@ -841,6 +842,9 @@ impl App {
     }
     /// What happens to an app that is let go over a place in Start.
     fn tile_goes(&self, n: usize, slot: Slot, id: &str, x: f32, y: f32) -> Option<(Place, Act)> {
+        if folder_of(id).is_some() {
+            return None;
+        }
         let place = self.screens[n].hit(&self.st, x, y).filter(|h| h.0 == slot)?.1?;
         let act = match &self.screens[n].spot(slot, place)?.0.act {
             Act::Folder(Some(i)) => Act::FolderPut(*i, id.into(), true),
@@ -851,10 +855,29 @@ impl App {
         };
         Some((place, act))
     }
+    /// Which place among the folders is under the pointer. After the last one there is the button for a new one.
+    fn folder_goes(&self, n: usize, slot: Slot, x: f32, y: f32) -> Option<usize> {
+        let place = self.screens[n].hit(&self.st, x, y).filter(|h| h.0 == slot)?.1?;
+        match &self.screens[n].spot(slot, place)?.0.act {
+            Act::Folder(Some(i)) => Some(*i),
+            Act::FolderNew(_) => self.st.cfg.search.folders.len().checked_sub(1),
+            _ => None,
+        }
+    }
     fn drag_tile(&mut self, n: usize, x: f32, y: f32) {
         let Grab::Tile(id, slot) = &self.grab else { return };
-        let (id, slot) = (id.clone(), *slot);
-        let to = self.tile_goes(n, slot, &id, x, y).map(|t| t.0);
+        let (mut id, slot) = (id.clone(), *slot);
+        let mut to = self.tile_goes(n, slot, &id, x, y).map(|t| t.0);
+        if let Some(from) = folder_of(&id) {
+            // The others make room at once.
+            to = None;
+            if let Some(there) = self.folder_goes(n, slot, x, y).filter(|t| *t != from) {
+                self.set(|c| c.search.move_folder(from, there));
+                id = folder_key(there);
+                self.grab = Grab::Tile(id.clone(), slot);
+                self.dirty |= topic::VIEW;
+            }
+        }
         let Some(r) = self.screens[n].surface(slot).map(|s| s.rect) else { return };
         let scale = self.screens[n].scale;
         let (px, py) = (x - r.x, y - r.y);

@@ -66,6 +66,8 @@ pub enum Tick {
     Apps,
     Files,
     Towns,
+    /// Is the night light as it was told to be?
+    Night,
     Rescan,
     Weather,
     /// Ask for what the weather map shows.
@@ -724,6 +726,10 @@ impl App {
                 if self.st.cfg.search.files && q.chars().count() >= 2 {
                     jobs::files(&self.link, q);
                 }
+            }
+            Tick::Night => {
+                self.st.night = os::night::on();
+                self.dirty |= topic::VIEW;
             }
             Tick::Towns => {
                 let q = self.st.draft(Field::Town).trim().to_string();
@@ -1967,6 +1973,7 @@ impl App {
                         self.after(Tick::Rescan, 0);
                     }
                     Quick::Main => {
+                        self.st.night = os::night::on();
                         let _ = self.to.net.send(net::Cmd::Refresh);
                     }
                     _ => {}

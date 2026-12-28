@@ -28,7 +28,8 @@ blocks it, leave it blocked and open an issue here.
 - Notes in plain text files, a calculator, spaces that open apps in their places and websites with them, and tiling of windows.
 - Quick settings with the small buttons you choose, and a player that comes up when you point at the song on the bar.
 - Alt+Tab in five styles, and the volume of a single app with the mouse wheel.
-- Start has folders, all apps by letter, and a place for hidden apps. It has no pins of its own.
+- The night light of Windows is switched with one click, and your style and colours can be sent to a friend as a short code.
+- Start has folders you can drag into any order, all apps by letter, and a place for hidden apps. It has no pins of its own.
 - The settings have a search, can be moved and resized, and stay open until you close them.
 - The lists in the home panel can be minimized.
 - The weather has a map of the area with rain, temperature and wind, and units for all of them.
@@ -47,6 +48,8 @@ blocks it, leave it blocked and open an issue here.
   those are on and whether the call goes on, and nothing else there. When it cannot find them it mutes the microphone in
   Windows instead, and undoes that when the call ends. It knows about a call because Windows says which program uses the
   microphone.
+- The night light has no official switch for other programs. A click on it changes the note in your registry that Windows itself keeps
+  about whether it is on, and only when that looks exactly as expected. Otherwise it opens the page in Windows settings.
 - To go to the tab in which something plays it looks for the title among the names of the browser's open tabs: when you click
   on it, and when the home panel lists other tabs that were playing. It never looks at the pages.
 - It looks in your Downloads folder and at Steam's notes about games for what is being downloaded: names and sizes, never
@@ -66,4 +69,5 @@ Windows and publishes it. Whether a download was really built here can be checke
 GPL-3.0, like the original. See [LICENSE](LICENSE).
 
 Weather data by [Open-Meteo](https://open-meteo.com/) (CC BY 4.0). The outlines of the map are made with
-[Natural Earth](https://www.naturalearthdata.com/) (public domain).
+[Natural Earth](https://www.naturalearthdata.com/) (public domain). How Windows writes down its night light was learned from the notes of
+[win-nightlight-cli](https://github.com/kvnxiao/win-nightlight-cli) (MIT).

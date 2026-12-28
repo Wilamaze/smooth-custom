@@ -680,6 +680,37 @@ impl App {
                 util::keep_awake(self.st.awake);
                 self.dirty |= topic::VIEW;
             }
+            Act::NightLight => {
+                let on = smooth_platform::night::on();
+                if on.is_some_and(|on| self.run.hands_off || smooth_platform::night::switch(!on)) {
+                    self.st.night = on.map(|on| !on);
+                    // What Windows makes of it.
+                    self.later(Tick::Night, 1800);
+                } else {
+                    util::open("ms-settings:nightlight");
+                    self.say("Switch it on there once", "After that it works from here");
+                }
+                self.dirty |= topic::VIEW;
+            }
+            Act::LookCopy => {
+                let code = smooth_core::share::code(&self.st.cfg.look, self.st.dark, self.st.accent_now);
+                if self.copy(&code) {
+                    self.say("Copied. Send it to a friend", &code);
+                }
+            }
+            Act::LookPaste => {
+                let text = match clipboard::read(self.link_host()) {
+                    Some(clipboard::Clip::Text(t)) => t,
+                    _ => String::new(),
+                };
+                self.wear_code(&text);
+            }
+            Act::LookBack => {
+                if let Some(l) = self.st.look_before.take() {
+                    self.st.mix = None;
+                    self.set(|c| c.look = *l);
+                }
+            }
             Act::InkClear => self.dye(None),
             Act::InkPick => {
                 self.st.pick_for = Some(self.st.ink);
@@ -1046,6 +1077,24 @@ impl App {
         self.dirty |= topic::VIEW;
     }
     /// Settings from a file, or the usual ones.
+    /// Put on the look in a code from somebody else. There is a way back.
+    pub fn wear_code(&mut self, text: &str) {
+        use smooth_core::share::{read, Wrong, BEGIN};
+        match read(text) {
+            Ok(l) => {
+                self.set_field(None);
+                self.st.mix = None;
+                if self.st.look_before.is_none() {
+                    self.st.look_before = Some(Box::new(self.st.cfg.look.clone()));
+                }
+                self.set(|c| l.wear(&mut c.look));
+                self.dirty |= topic::VIEW;
+            }
+            Err(Wrong::Nothing) => self.say("There is no look to paste", &format!("Copy the code first. It begins with {BEGIN}")),
+            Err(Wrong::Damaged) => self.say("A part of the code is missing", "Copy all of it and try again"),
+            Err(Wrong::Newer) => self.say("This look needs a newer Smooth", "Look for an update under About"),
+        }
+    }
     pub fn adopt(&mut self, new: smooth_core::config::Config) {
         self.st.mix = None;
         self.set(|c| *c = new);

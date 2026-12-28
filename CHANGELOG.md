@@ -3,6 +3,14 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 2.6.0
+
+### New
+
+- The Night light button in quick settings turns it on and off, and shows whether it is on. A right-click opens the page in Windows settings, where you choose how warm it is.
+- Share your look: in Settings, Appearance you can copy a short code with your style and colours and send it to a friend. They copy it and press Paste code. Nothing else is in it, and one click brings your own look back.
+- Drag the folders in Start into any order. The others make room while you move one.
+
 ## 2.5.1
 
 ### Changed

@@ -440,6 +440,13 @@ fn rows(l: &mut List, p: Page) {
                     l.note(tr("Animation effects are switched off in Windows, so everything appears at once here too."));
                 }
             }
+            l.section("Share");
+            l.button("Share your look", "Copies a short code with your style and colours, nothing else", "Copy code", Act::LookCopy);
+            if st.look_before.is_some() {
+                l.button("Use a friend\u{2019}s look", "Yours is kept until Smooth closes", "Back to mine", Act::LookBack);
+            } else {
+                l.button("Use a friend\u{2019}s look", "Copy the code they sent you, then press this", "Paste code", Act::LookPaste);
+            }
         }
         Page::Bar => {
             l.section(tr("Position"));

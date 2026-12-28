@@ -396,6 +396,55 @@ fn walks_through_everything() {
     w.fits(STATUS);
     w.close();
 
+    w.at("a look from somebody else");
+    w.a.act(Act::Open(What::Settings(Page::Look)), w.a.keyboard());
+    w.wait(300);
+    let mine = w.a.st.cfg.look.clone();
+    let mut theirs = smooth_core::config::Look::default();
+    theirs.everywhere(Design::Mosaic);
+    (theirs.colors.back, theirs.colors.round) = ("#203040".into(), 0.0);
+    let code = smooth_core::share::code(&theirs, true, smooth_core::color::Color::parse("#fb7185").unwrap());
+    w.a.wear_code("no code at all");
+    ok!(w, w.a.st.cfg.look == mine && w.a.st.look_before.is_none(), "something changed without a code");
+    w.a.wear_code(&format!("look: {code}"));
+    w.wait(300);
+    same!(w, (w.a.st.cfg.look.design, w.a.st.cfg.look.colors.back.as_str(), w.a.st.cfg.look.accent.as_str()), (Design::Mosaic, "#203040", "#fb7185"));
+    w.a.act(Act::LookBack, w.a.keyboard());
+    w.wait(300);
+    ok!(w, w.a.st.cfg.look == mine, "one's own look did not come back");
+    w.close();
+
+    w.at("folders in another order");
+    w.a.set(|c| {
+        c.search.folders.clear();
+        for n in ["One", "Two", "Three"] {
+            c.search.new_folder(n, vec![]);
+        }
+    });
+    let names = |w: &Walk| w.a.st.cfg.search.folders.iter().map(|f| f.name.clone()).collect::<Vec<_>>().join(" ");
+    w.press(APPS, start);
+    w.wait(300);
+    let place = |w: &Walk, i: usize| w.find(APPS, |a| matches!(a, Act::Folder(Some(k)) if *k == i));
+    let (from, last) = (place(&w, 0), place(&w, 2));
+    w.move_to(from);
+    w.button(true, from);
+    for k in 1..=8 {
+        let t = k as f32 / 8.0;
+        w.move_to((from.0 + (last.0 - from.0) * t, from.1 + (last.1 - from.1) * t));
+        w.wait(40);
+    }
+    ok!(w, w.a.st.lift.is_some(), "nothing hangs on the pointer");
+    w.button(false, last);
+    w.wait(200);
+    same!(w, names(&w), "Two Three One".to_string());
+    ok!(w, w.a.st.lift.is_none() && w.a.st.folder.is_none() && w.a.panel() == Some(&What::Start), "it did not end well");
+    // A click still opens it.
+    let at = place(&w, 1);
+    w.click(at);
+    same!(w, w.a.st.folder, Some(1));
+    w.close();
+    w.a.set(|c| c.search.folders.clear());
+
     w.at("the player next to the pill");
     let pill = Slot::Bar(Island::Pill);
     let other = smooth_platform::media::Source { key: 5, app: "MSEdge".into(), title: "A stream".into(), playing: true, can: true, can_next: true, ..Default::default() };

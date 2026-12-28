@@ -545,6 +545,13 @@ impl SearchCfg {
             f.apps.insert(b, x);
         }
     }
+    /// Move a folder to where another one is.
+    pub fn move_folder(&mut self, from: usize, to: usize) {
+        if from.max(to) < self.folders.len() {
+            let f = self.folders.remove(from);
+            self.folders.insert(to, f);
+        }
+    }
     pub fn hide(&mut self, id: &str, on: bool) {
         self.hidden.retain(|a| a != id);
         if on {
@@ -1072,5 +1079,17 @@ mod tests {
         assert!(!c.bar.magnify && !c.bar.magnify_bar);
         c.bar.magnify = true;
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+    }
+    #[test]
+    fn folders_go_where_they_are_put() {
+        let mut s = SearchCfg::default();
+        for n in ["a", "b", "c", "d"] {
+            s.new_folder(n, vec![]);
+        }
+        let names = |s: &SearchCfg| s.folders.iter().map(|f| f.name.as_str()).collect::<String>();
+        for (from, to, want) in [(0, 2, "bcad"), (3, 0, "dbca"), (1, 1, "dbca"), (0, 3, "bcad"), (9, 0, "bcad"), (0, 4, "bcad")] {
+            s.move_folder(from, to);
+            assert_eq!(names(&s), want);
+        }
     }
 }

@@ -100,6 +100,14 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Home
         }
         "start" => What::Start,
+        "start-lift" => {
+            if st.cfg.search.folders.len() < 2 {
+                let ids: Vec<String> = st.apps.iter().take(3).map(|a| a.id.clone()).collect();
+                st.cfg.search.new_folder("Study", ids);
+            }
+            st.lift = Some((crate::views::start::folder_key(0), 250.0, 150.0));
+            What::Start
+        }
         "search" => {
             st.drafts.insert(Field::Search, TextBox::new("no"));
             st.field = Some(Field::Search);
@@ -158,7 +166,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Windows(id.into())
         }
         "carried" => What::Carried(61),
-        "quick" => What::Quick(Quick::Main),
+        "quick" => {
+            st.night = Some(true);
+            What::Quick(Quick::Main)
+        }
         "tray-quick" | "tray-pins" | "tray-bar" => {
             for (id, label) in [
                 ("Microsoft.Windows.Explorer", "Explorer"),
