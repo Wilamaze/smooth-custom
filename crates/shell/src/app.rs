@@ -70,6 +70,8 @@ pub enum Tick {
     Night,
     /// Long enough was said that something is on the clipboard.
     Copied,
+    /// What is in the Recycle Bin on the bar?
+    Bin,
     Rescan,
     Weather,
     /// Ask for what the weather map shows.
@@ -237,6 +239,8 @@ pub struct App {
     reached: Vec<isize>,
     /// The screen where the pointer called the bar back.
     pub revealed: Option<isize>,
+    /// Since when the pointer is no longer where the bar came for it.
+    left_at: Option<Instant>,
     pub game: bool,
     visible: bool,
     /// The player whose sound moves the bars.
@@ -362,6 +366,7 @@ impl App {
             covered: vec![],
             reached: vec![],
             revealed: None,
+            left_at: None,
             game: false,
             visible: true,
             listening: None,
@@ -596,6 +601,14 @@ impl App {
         } else if !stats {
             self.cancel(Tick::Stats);
         }
+        // Windows does not say when something is thrown away.
+        if self.visible && !self.game && self.st.tasks.iter().any(|t| t.id == smooth_core::tasks::BIN) {
+            if !self.waiting(Tick::Bin) {
+                self.after(Tick::Bin, if self.st.bin.is_none() { 0 } else { 6000 });
+            }
+        } else {
+            self.cancel(Tick::Bin);
+        }
         let look = self.st.cfg.bar.downloads && !self.game && self.visible;
         if look != std::mem::replace(&mut self.looking, look) {
             let _ = self.to.downloads.send(look);
@@ -710,7 +723,7 @@ impl App {
             }
             Tick::Reveal => {
                 if let Some(s) = self.screens.iter().find(|s| !s.guest && s.side != Side::Here && !self.covered.contains(&s.m.id) && self.at_edge(s)) {
-                    self.revealed = Some(s.m.id);
+                    (self.revealed, self.left_at) = (Some(s.m.id), None);
                     self.look_around();
                 }
             }
@@ -729,6 +742,7 @@ impl App {
                     jobs::files(&self.link, q);
                 }
             }
+            Tick::Bin => jobs::bin(&self.link),
             Tick::Copied => {
                 self.st.look_copied = false;
                 self.dirty |= topic::VIEW;
@@ -1353,6 +1367,31 @@ impl App {
                     self.dirty |= topic::ALL;
                 }
             }
+            Msg::Bin(b) => {
+                // Only whether there is something in it can be seen.
+                let some = |b: Option<os::shelf::Bin>| b.map(|b| b.items > 0);
+                // Known to be empty is not the same as not known yet.
+                let b = b.or(st.bin).or(Some(Default::default()));
+                if some(st.bin) != some(b) {
+                    self.dirty |= topic::APPS;
+                }
+                st.bin = b;
+                self.demand();
+            }
+            Msg::Shelf(p, v) => {
+                if let Some(s) = st.shelf.as_mut().filter(|s| s.0 == p) {
+                    s.1 = Some(v);
+                    self.dirty |= topic::LISTS;
+                }
+            }
+            Msg::ChosenFolder(p) => self.act(Act::Pin(smooth_core::tasks::folder_id(&p)), self.keyboard()),
+            Msg::Moved(()) => {
+                self.later(Tick::Bin, 0);
+                if let Some(What::Files(p)) = self.panel().cloned() {
+                    jobs::shelf(&self.link, p);
+                }
+            }
+            Msg::Refused(id) => self.say(&format!("{} does not take files here", self.st.app_name(&id)), "Open them from inside the app"),
             Msg::ChosenPicture(p) => self.set(move |c| c.look.picture = p),
             Msg::Settings(Some(c)) => self.adopt(*c),
             Msg::NoTab(app) => self.to_player(&app),
@@ -1537,8 +1576,10 @@ impl App {
         keys::CLIPS.store(on && clips, Relaxed);
         keys::NOTES.store(on && self.st.cfg.home.notifications, Relaxed);
         let tools = self.st.cfg.tools.keys;
+        let hide = self.st.cfg.tools.hide_key;
         keys::TOOL_KEYS.store(on && tools, Relaxed);
-        if win_only || alt_tab || on && (tools || g.win_key || g.media_keys || clips) {
+        keys::HIDE_KEY.store(on && hide, Relaxed);
+        if win_only || alt_tab || on && (tools || hide || g.win_key || g.media_keys || clips) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
@@ -1563,10 +1604,10 @@ impl App {
         self.reserve();
     }
     /// Keep maximised windows off the bar, or keep an eye on whether they reach it.
-    fn reserve(&mut self) {
+    pub fn reserve(&mut self) {
         let c = &self.st.cfg;
         wins::FOLLOW.store(c.bar.hide == Hide::Covered, Relaxed);
-        let on = c.bar.reserve_space && c.bar.hide == Hide::Never && c.general.replace_taskbar && !self.run.trial;
+        let on = c.bar.reserve_space && c.bar.hide == Hide::Never && c.general.replace_taskbar && !self.run.trial && !self.st.tucked;
         for s in self.screens.iter_mut().filter(|s| !s.guest) {
             s.reserve(&self.st, on);
         }
@@ -1704,8 +1745,16 @@ impl App {
             // Shown by the pointer at the edge; hidden again once the pointer is elsewhere.
             let near = !covered.contains(&m) && self.screens.iter().any(|s| s.m.id == m && self.near(s));
             let busy = self.shown.panel.is_some() || self.shown.menu.is_some() || !matches!(self.grab, crate::input::Grab::None) || self.in_tray_menu();
-            if !near && !busy {
-                self.revealed = None;
+            if near || busy {
+                self.left_at = None;
+            }
+            let wait = Duration::from_millis(self.st.cfg.bar.hide_after as u64);
+            let gone = self.left_at.get_or_insert_with(Instant::now).elapsed();
+            if !near && !busy && gone >= wait {
+                (self.revealed, self.left_at) = (None, None);
+            } else if !near && !busy {
+                // On time, and not only at the next look.
+                self.after(Tick::Look, ((wait - gone).as_millis() as u64 + 5).min(400));
             } else {
                 self.after(Tick::Look, 400);
             }
@@ -1727,9 +1776,10 @@ impl App {
             let guest = self.screens[n].guest;
             self.screens[n].keep_off(&self.st, full || guest);
             let s = &self.screens[n];
-            let away = full || guest || self.st.cfg.bar.hide == Hide::Always || self.reached.contains(&id);
+            let tucked = self.st.tucked;
+            let away = full || guest || tucked || self.st.cfg.bar.hide == Hide::Always || self.reached.contains(&id);
             // It does not leave from under the pointer, except for something that is full screen.
-            if away && !full && !guest && s.side == Side::Here && self.revealed.is_none() && self.near(s) {
+            if away && !full && !guest && !tucked && s.side == Side::Here && self.revealed.is_none() && self.near(s) {
                 self.revealed = Some(id);
                 self.after(Tick::Look, 400);
             }
@@ -1747,7 +1797,7 @@ impl App {
                 revealed: self.revealed == Some(id),
                 used: panel == Some(false) && !shot || panel.is_none() && menu,
                 middle: panel == Some(true) || parked || cargo || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
-                news: pointed || shot || self.news(full),
+                news: pointed || shot || !tucked && self.news(full),
             });
             let side = match side {
                 Side::Here | Side::Pill if guest => if menu || panel.is_some() || parked { Side::Panel } else { Side::Gone },
@@ -1859,7 +1909,7 @@ impl App {
         let owner = crate::overlay::panel_owner(&what).map(|o| self.pressed.unwrap_or(o));
         let island = match &what {
             What::Widget(i) => *i,
-            What::Windows(_) => Island::Apps,
+            What::Windows(_) | What::Files(_) => Island::Apps,
             _ => owner.unwrap_or(Island::Pill),
         };
         // From the forecast to the map and back it stays where it is.
@@ -1994,6 +2044,10 @@ impl App {
             }
             What::Widget(Island::Call) => {
                 let _ = self.to.audio.send(audio::Cmd::Watch(true));
+            }
+            What::Files(p) => {
+                self.st.shelf = Some((p.clone(), None));
+                jobs::shelf(&self.link, p.clone());
             }
             What::Spaces => self.st.sites = None,
             What::Widget(Island::Wallpaper) => jobs::wallpapers(&self.link),
@@ -2477,7 +2531,7 @@ impl App {
         if was.bar.calls != now.bar.calls {
             self.calls();
         }
-        if was.tools.keys != now.tools.keys {
+        if (was.tools.keys, was.tools.hide_key) != (now.tools.keys, now.tools.hide_key) {
             self.take_over();
         }
         if was.weather.town != now.weather.town {
@@ -2515,8 +2569,12 @@ impl App {
         if (was.bar.order != now.bar.order || was.bar.disk != now.bar.disk) && now.bar.order.contains(&Island::Disk) {
             self.later(Tick::Stats, 0);
         }
-        if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify || was.bar.magnify_bar != now.bar.magnify_bar || was.bar.icon_size != now.bar.icon_size {
+        if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify || was.bar.magnify_bar != now.bar.magnify_bar || was.bar.icon_size != now.bar.icon_size || was.bar.wave != now.bar.wave {
             self.after(Tick::Restyle, 0);
+        }
+        if was.tools.hide_key && !now.tools.hide_key && self.st.tucked {
+            // Nobody could bring it back.
+            self.tuck();
         }
         self.dirty = topic::ALL;
     }

@@ -9,7 +9,7 @@ use crate::win;
 use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
 use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Thumbs};
-use smooth_core::config::{Edge, Island};
+use smooth_core::config::{Arrange, Edge, Island};
 use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
 use smooth_platform::taskbar::Strip;
@@ -363,7 +363,8 @@ impl Overlay {
                 });
             }
         }
-        if self.alone {
+        // Where parts have places of their own it stays in its own.
+        if self.alone && st.cfg.bar.arrange == Arrange::Together {
             if let Some(p) = places.iter_mut().find(|p| p.0 == Island::Pill) {
                 p.1.x = ((self.ctx.w - p.1.w) / 2.0).round();
             }
@@ -427,6 +428,20 @@ impl Overlay {
             s.glass.pop_out(motion.popover())?;
             let c = self.carriers.iter().position(|c| c.0 == i).map(|k| self.carriers.remove(k).1);
             self.leaving.push((s, c));
+        }
+
+        // A line between those that stand next to each other. What is a panel right now has none.
+        let line = st.cfg.bar.dividers.then(|| st.paint(&What::Island(Island::Apps)).text.alpha(0.38));
+        for (i, r) in &places {
+            let near = |o: &&(Island, Rect)| o.0 != *i && r.x > o.1.x && r.x - o.1.right() <= st.cfg.bar.gap + 1.5;
+            let next = line.filter(|_| grown.is_none_or(|g| g.0 != *i) && shown.held.is_none()).and_then(|c| Some((c, places.iter().find(near)?)));
+            let next = next.filter(|(_, o)| grown.is_none_or(|g| g.0 != o.0)).map(|(c, o)| {
+                let k = self.scale;
+                ((r.x - o.1.right()) / 2.0 * k, (2.0 * k).round(), (22.0 * k).round(), c)
+            });
+            if let Some((_, s)) = self.bar.iter().find(|b| b.0 == *i) {
+                s.glass.divide(next)?;
+            }
         }
 
         if first {
@@ -911,6 +926,19 @@ impl Overlay {
             let _ = v.leave(motion.retreat(), time);
         }
         self.fading_drags.push((v.root, Instant::now() + time));
+    }
+    /// Something was taken off the bar and is gone in a puff.
+    pub fn puff(&mut self, st: &State, motion: Motion, x: f32, y: f32) {
+        let time = motion.bloom();
+        if time.is_zero() {
+            return;
+        }
+        let k = self.scale;
+        let col = if st.pal.dark { smooth_core::color::rgb(0xffffff).alpha(0.8) } else { smooth_core::color::rgb(0x8a8a94).alpha(0.8) };
+        if let Ok(v) = smooth_compose::play::puff(&self.gfx, (x * k, y * k), st.cfg.bar.icon_size * 2.4 * k, col, time) {
+            let _ = self.panels.Children().and_then(|c| c.InsertAtTop(&v));
+            self.fading_drags.push((v, Instant::now() + time));
+        }
     }
     pub fn end_flight(&mut self) -> bool {
         let Some(v) = self.shot_flight.take() else { return false };

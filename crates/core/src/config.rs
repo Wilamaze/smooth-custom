@@ -49,6 +49,15 @@ choice!(
     /// What the disk island tells: the space that is left, or how busy the drive is.
     DiskShows { Free, Activity }
 );
+choice!(
+    /// Where the parts of the bar go: side by side in the middle, each to a side, or wherever somebody has put them.
+    Arrange { Together, Sides, Free }
+);
+choice!(Side { Middle, Left, Right });
+choice!(
+    /// How far icons under the pointer take their neighbours along: as always, only a little, with a flat top, or far.
+    Wave { Normal, Narrow, Flat, Wide }
+);
 choice!(Glass { Live, Wallpaper, Solid });
 choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm });
@@ -193,10 +202,12 @@ pub struct Tools {
     pub wheel: bool,
     /// Between windows that share the screen.
     pub gap: f32,
+    /// Win+Alt+H takes the bar away and brings it back.
+    pub hide_key: bool,
 }
 impl Default for Tools {
     fn default() -> Self {
-        Self { keys: true, remember: true, ask: true, switching: Switching::Grid, wheel: true, gap: 10.0 }
+        Self { keys: true, remember: true, ask: true, switching: Switching::Grid, wheel: true, gap: 10.0, hide_key: false }
     }
 }
 
@@ -403,9 +414,36 @@ pub struct Bar {
     pub downloads: bool,
     /// The small buttons in quick settings, in their order.
     pub tiles: Vec<Tile>,
+    /// Where its parts go. `sides` and `spots` only count in the arrangement they are for.
+    pub arrange: Arrange,
+    pub sides: BTreeMap<Island, Side>,
+    /// From 0, at the left edge, to 1, at the right one.
+    pub spots: BTreeMap<Island, f32>,
+    /// Between one part and the next, and whether there is a line in between.
+    pub gap: f32,
+    pub dividers: bool,
+    /// How long the pointer has to be away until the bar hides again, and at the edge until it comes, in milliseconds.
+    pub hide_after: u32,
+    pub show_after: u32,
+    pub wave: Wave,
+    /// Files can be dropped on the apps.
+    pub drop_files: bool,
+    /// An icon that is dragged away from the bar is taken off it.
+    pub drag_off: bool,
+    /// The weather next to the clock.
+    pub sky: bool,
 }
 
 impl Bar {
+    /// The gap there always was.
+    pub const GAP: f32 = 8.0;
+    pub const GAP_MOST: f32 = 40.0;
+    /// The longest anybody would want to wait for the bar.
+    pub const SLOWEST: u32 = 5000;
+    /// The side a part is on. The button for the desktop has always been in the corner.
+    pub fn side(&self, i: Island) -> Side {
+        self.sides.get(&i).copied().unwrap_or(if i == Island::ShowDesktop { Side::Right } else { Side::Middle })
+    }
     /// The parts that come and go have their place in the row even when they are not there.
     pub fn settle(&mut self) {
         for (i, on) in [(Island::Downloads, self.downloads), (Island::Call, self.calls)] {
@@ -684,6 +722,17 @@ impl Default for Bar {
             call_keys: String::new(),
             downloads: true,
             tiles: Tile::ALL[..Tile::FIRST].to_vec(),
+            arrange: Arrange::Together,
+            sides: BTreeMap::new(),
+            spots: BTreeMap::new(),
+            gap: Self::GAP,
+            dividers: false,
+            hide_after: 0,
+            show_after: 0,
+            wave: Wave::Normal,
+            drop_files: false,
+            drag_off: false,
+            sky: true,
         }
     }
 }
@@ -865,6 +914,10 @@ impl Config {
             }
         }
         self.bar.settle();
+        self.bar.gap = if self.bar.gap.is_finite() { self.bar.gap.clamp(0.0, Bar::GAP_MOST).round() } else { Bar::GAP };
+        self.bar.spots.retain(|_, v| v.is_finite());
+        self.bar.spots.values_mut().for_each(|v| *v = v.clamp(0.0, 1.0));
+        (self.bar.hide_after, self.bar.show_after) = (self.bar.hide_after.min(Bar::SLOWEST), self.bar.show_after.min(Bar::SLOWEST));
         let mut seen = vec![];
         self.bar.tiles.retain(|t| !seen.contains(t) && { seen.push(*t); true });
         self.general.step = self.general.step.clamp(1, 20);
@@ -973,6 +1026,26 @@ mod tests {
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }
 
+    #[test]
+    fn what_can_be_arranged_is_off_until_somebody_wants_it() {
+        // The settings of the version before this one.
+        let old = Config::parse("[bar]\norder = [\"pill\", \"status\", \"apps\"]\nhide = \"always\"");
+        let (b, d) = (&old.bar, Bar::default());
+        assert_eq!((b.arrange, b.gap, b.dividers, b.hide_after, b.show_after, b.wave), (Arrange::Together, 8.0, false, 0, 0, Wave::Normal));
+        assert!(!b.drop_files && !b.drag_off && b.sky && !old.tools.hide_key && b.sides.is_empty() && b.spots.is_empty());
+        assert_eq!((d.side(Island::Apps), d.side(Island::ShowDesktop)), (Side::Middle, Side::Right));
+        let mut c = old.clone();
+        c.bar.sides.insert(Island::ShowDesktop, Side::Middle);
+        c.bar.sides.insert(Island::ScreenTime, Side::Left);
+        c.bar.spots.insert(Island::Pill, 0.25);
+        (c.bar.arrange, c.bar.wave, c.bar.gap) = (Arrange::Free, Wave::Flat, 20.0);
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        c.bar.spots.insert(Island::Apps, 7.0);
+        c.bar.spots.insert(Island::Cpu, f32::NAN);
+        (c.bar.gap, c.bar.hide_after) = (-3.0, 99_999);
+        c.repair();
+        assert_eq!((c.bar.spots.len(), c.bar.spots[&Island::Apps], c.bar.gap, c.bar.hide_after), (2, 1.0, 0.0, 5000));
+    }
     #[test]
     fn tray_pins_keep_their_order_and_their_place_on_the_bar() {
         let mut c = Config::parse("[bar]\norder = [\"status\", \"pill\", \"apps\"]");

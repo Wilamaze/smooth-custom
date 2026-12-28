@@ -121,6 +121,9 @@ pub struct Glass {
     /// What it is made of, and the corners its shadow has now.
     made: RefCell<Option<GlassStyle>>,
     shaded: Cell<Option<u32>>,
+    /// A line beside it, between this piece of glass and the one before, and what it is like.
+    line: RefCell<Option<SpriteVisual>>,
+    lined: Cell<Option<(f32, f32, f32, Color)>>,
 }
 
 const NAMES: [&HSTRING; 5] = [h!("px"), h!("py"), h!("w"), h!("h"), h!("r")];
@@ -198,6 +201,8 @@ impl Glass {
             frost: RefCell::new(None),
             made: RefCell::new(None),
             shaded: Cell::new(None),
+            line: RefCell::new(None),
+            lined: Cell::new(None),
         })
     }
 
@@ -216,6 +221,29 @@ impl Glass {
         let x = self.gfx.compositor.CreateExpressionAnimationWithExpression(e)?;
         x.SetReferenceParameter(h!("g"), &self.props)?;
         Ok(x)
+    }
+
+    /// A line that far to the left of it, so wide and so high, or none. It goes wherever the glass goes.
+    pub fn divide(&self, line: Option<(f32, f32, f32, Color)>) -> Result<()> {
+        if self.lined.replace(line) == line {
+            return Ok(());
+        }
+        if let Some(old) = self.line.take() {
+            self.root.Children()?.Remove(&old)?;
+        }
+        let Some((away, w, h, col)) = line else { return Ok(()) };
+        let c = &self.gfx.compositor;
+        let v = c.CreateSpriteVisual()?;
+        v.SetSize(Vector2 { X: w, Y: h })?;
+        v.SetBrush(&c.CreateColorBrushWithColor(ui_color(col))?)?;
+        let geo = c.CreateRoundedRectangleGeometry()?;
+        geo.SetSize(Vector2 { X: w, Y: h })?;
+        geo.SetCornerRadius(Vector2 { X: w / 2.0, Y: w / 2.0 })?;
+        v.SetClip(&c.CreateGeometricClipWithGeometry(&geo)?)?;
+        v.StartAnimation(h!("Offset"), &self.expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {}, g.py - g.h * g.ay + (g.h - {h}) / 2, 0)", away + w / 2.0)))?)?;
+        self.root.Children()?.InsertAtTop(&v)?;
+        self.line.replace(Some(v));
+        Ok(())
     }
 
     pub fn style(&self, s: &GlassStyle, p: &Palette) -> Result<()> {

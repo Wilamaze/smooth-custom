@@ -9,7 +9,7 @@ use crate::uia::Ask;
 use crate::views::start::{folder_key, folder_of};
 use crate::views::{settings, topic};
 use crate::win::{self, Button, Ev};
-use smooth_core::config::{Bar, Island};
+use smooth_core::config::{Arrange, Bar, Island, Side as Part};
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::i18n::tr;
 use smooth_core::layout::{drop_index, move_item};
@@ -109,16 +109,20 @@ impl App {
     fn at_the_edge(&mut self, n: usize) {
         // What is full screen has the edge to itself: a video has buttons there, and in a game the
         // pointer goes anywhere without being seen.
+        // Whoever only passes by does not count towards the time it takes.
+        if self.st.cfg.bar.show_after > 0 && self.waiting(Tick::Reveal) && !self.at_edge(&self.screens[n]) {
+            self.cancel(Tick::Reveal);
+        }
         if self.screens[n].guest || self.screens[n].side == Side::Here || self.waiting(Tick::Reveal) || self.covered.contains(&self.screens[n].m.id) {
             return;
         }
         // While the bar is away, a panel in the middle of the screen hears the pointer too.
-        if !self.at_edge(&self.screens[n]) {
+        if !self.at_edge(&self.screens[n]) || self.st.tucked {
             return;
         }
         let x = self.screens[n].point(self.last.0 - self.screens[n].m.x, 0).0;
         self.screens[n].touched(&self.st, self.motion, x);
-        self.after(Tick::Reveal, 30);
+        self.after(Tick::Reveal, (self.st.cfg.bar.show_after as u64).max(30));
     }
     fn moved(&mut self, h: isize, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
@@ -170,15 +174,17 @@ impl App {
                         self.hide_tip();
                         self.feel(n, Slot::Bar(Island::Apps), place, None);
                         self.grab = Grab::App(key, h);
-                        self.drag_app(n, x);
+                        self.drag_app(n, x, y);
                     }
-                    (Slot::Bar(i), None) if far > ISLAND_DRAG && *i != Island::Pill && self.free() => {
+                    // In a row the pill stays, and the others go around it.
+                    (Slot::Bar(i), None) if far > ISLAND_DRAG && (*i != Island::Pill || self.st.cfg.bar.arrange != Arrange::Together) && self.free() => {
                         let i = *i;
                         let place = *place;
                         self.hide_tip();
                         self.squeeze(n, Slot::Bar(i), false);
                         self.feel(n, Slot::Bar(i), place, None);
                         self.grab = Grab::Island(i);
+                        self.pin_down(n);
                         self.drag_island(n, i, x);
                     }
                     (Slot::Pop, None) if far > WINDOW_DRAG && matches!(self.panel(), Some(What::Windows(_))) => {
@@ -220,7 +226,7 @@ impl App {
                     self.pull_map(dx, dy);
                 }
             }
-            Grab::App(..) => self.drag_app(n, x),
+            Grab::App(..) => self.drag_app(n, x, y),
             Grab::Tile(..) => self.drag_tile(n, x, y),
             Grab::Island(i) => {
                 let i = *i;
@@ -423,7 +429,9 @@ impl App {
     /// Whether the pill tells about a song, or about nothing while one waits.
     fn plays_in_pill(&self) -> bool {
         let shut = !matches!(self.panel(), Some(p) if *p != What::Player && !matches!(p, What::Windows(_) | What::Settings(_)));
-        self.st.cfg.bar.player && self.st.track.is_some() && shut && matches!(self.st.pill(), Pill::Media | Pill::Idle)
+        // While the parts of the bar are being arranged, it must be possible to take hold of it.
+        let moving = matches!(self.panel(), Some(What::Settings(Page::Bar))) && self.st.cfg.bar.arrange != Arrange::Together;
+        self.st.cfg.bar.player && !moving && self.st.track.is_some() && shut && matches!(self.st.pill(), Pill::Media | Pill::Idle)
     }
     /// An icon of the bar as large as it is under the pointer, for what goes next to it.
     fn raised(&self, slot: Slot, r: Rect) -> Rect {
@@ -649,11 +657,18 @@ impl App {
                 self.feel(n, slot, place, None);
             }
             Grab::Slide(s, ..) => self.slide_end(&s),
-            Grab::App(id, _) => self.drop_app(n, &id),
+            Grab::App(id, _) => {
+                if self.is_off(n, &id, y) {
+                    self.screens[n].puff(&self.st, self.motion, x, y);
+                    self.act(Act::Unpin(id.clone()), At { monitor, slot: Slot::Bar(Island::Apps), from: rect(x, y, 0.0, 0.0), x, y });
+                }
+                self.drop_app(n, &id)
+            }
             Grab::Tile(id, slot) => self.drop_tile(n, id, slot, Some((x, y))),
             Grab::Island(..) => {
                 self.shown.held = None;
                 self.dirty |= topic::VIEW;
+                self.put_down();
             }
             Grab::Window => self.drop_window(),
             Grab::Edge(..) => self.sized(),
@@ -696,6 +711,7 @@ impl App {
             Grab::Island(..) => {
                 self.shown.held = None;
                 self.dirty |= topic::VIEW;
+                self.put_down();
             }
             Grab::Window => {
                 self.shown.cargo = None;
@@ -811,14 +827,31 @@ impl App {
         }
     }
 
-    fn drag_app(&mut self, n: usize, x: f32) {
+    /// Whether something from the bar is so far away from it that it goes when it is let go.
+    fn is_off(&self, n: usize, id: &str, y: f32) -> bool {
+        const FAR: f32 = 64.0;
+        let Some(r) = self.screens[n].island(Island::Apps) else { return false };
+        self.st.cfg.bar.drag_off && (y < r.y - FAR || y > r.bottom() + FAR) && self.st.pins().iter().any(|p| p == id)
+    }
+    fn drag_app(&mut self, n: usize, x: f32, y: f32) {
         let Grab::App(id, _) = &self.grab else { return };
         let id = id.clone();
         let scale = self.screens[n].scale;
+        // Close to the bar it stays in the row.
+        let up = self.st.cfg.bar.drag_off && self.screens[n].island(Island::Apps).is_some_and(|r| y < r.y - 16.0 || y > r.bottom() + 16.0);
         let _ = self.screens[n].with(&self.st, self.motion, Slot::Bar(Island::Apps), |_, s| {
             s.page.held = Some(id.clone());
-            s.page.carry(&id, x - s.rect.x, scale)
+            if up { s.page.carry_to(&id, x - s.rect.x, y - s.rect.y, scale) } else { s.page.carry(&id, x - s.rect.x, scale) }
         });
+        let words = self.is_off(n, &id, y).then(|| What::Tip("Let go to take it off the bar".into()));
+        if words.is_some() || self.shown.tip.is_some() {
+            let from = rect(x - 20.0, y - 26.0, 40.0, 52.0);
+            self.shown.tip = words.map(|what| Panel { what, monitor: self.screens[n].m.id, from, owner: None });
+            self.dirty |= topic::VIEW;
+        }
+        if up {
+            return;
+        }
         // The others make room.
         let Some(s) = self.screens[n].surface(Slot::Bar(Island::Apps)) else { return };
         let centres: Vec<(String, f32)> = s.page.out.spots.iter().filter_map(|p| Some((p.drag.clone()?, p.r.cx() + s.rect.x))).collect();
@@ -834,6 +867,9 @@ impl App {
     }
     fn drop_app(&mut self, n: usize, _id: &str) {
         let _ = self.screens[n].with(&self.st, self.motion, Slot::Bar(Island::Apps), |_, s| s.page.held = None);
+        if self.shown.tip.take().is_some() {
+            self.dirty |= topic::VIEW;
+        }
         self.dirty |= topic::APPS;
         let pins: Vec<String> = self.st.order.iter().filter(|o| self.st.pins().contains(o)).cloned().collect();
         if pins != self.st.pins() {
@@ -906,9 +942,53 @@ impl App {
             _ => {}
         }
     }
+    /// Before the first part is moved to a place of its own, the others get theirs: where they are now.
+    fn pin_down(&mut self, n: usize) {
+        use crate::layout::MARGIN;
+        if self.st.cfg.bar.arrange != Arrange::Free {
+            return;
+        }
+        let (w, spots) = (self.screens[n].ctx.w, &mut self.st.cfg.bar.spots);
+        for (i, s) in &self.screens[n].bar {
+            // Those that come and go stand next to the one before them.
+            if !matches!(i, Island::Call | Island::Downloads) {
+                spots.entry(*i).or_insert(smooth_core::layout::share_of(s.rect.x, s.rect.w, w, MARGIN));
+            }
+        }
+    }
+    /// A part of the bar was let go: that is worth writing down.
+    fn put_down(&mut self) {
+        self.unsaved.config = true;
+        self.after(Tick::Save, 400);
+    }
     fn drag_island(&mut self, n: usize, i: Island, x: f32) {
         self.shown.held = Some((i, x));
         self.dirty |= topic::VIEW;
+        match self.st.cfg.bar.arrange {
+            Arrange::Free => {
+                use crate::layout::MARGIN;
+                let (s, gap) = (&self.screens[n], self.st.cfg.bar.gap);
+                let Some(w) = s.island(i).map(|r| r.w) else { return };
+                let others: Vec<(f32, f32)> = s.bar.iter().filter(|b| b.0 != i).map(|b| (b.1.rect.x, b.1.rect.w)).collect();
+                let to = smooth_core::layout::snap(x - w / 2.0, w, &others, s.ctx.w, gap, MARGIN);
+                let t = smooth_core::layout::share_of(to, w, s.ctx.w, MARGIN);
+                self.st.cfg.bar.spots.insert(i, t);
+                return;
+            }
+            Arrange::Sides => {
+                let side = match x / self.screens[n].ctx.w.max(1.0) {
+                    t if t < 0.3 => Part::Left,
+                    t if t > 0.7 => Part::Right,
+                    _ => Part::Middle,
+                };
+                if self.st.cfg.bar.side(i) != side {
+                    self.set(|c| {
+                        c.bar.sides.insert(i, side);
+                    });
+                }
+            }
+            Arrange::Together => {}
+        }
         // The first island to the right of the pointer comes after it.
         let next = self.screens[n].bar.iter().filter(|b| b.0 != i && b.1.rect.cx() > x).min_by(|a, b| a.1.rect.x.total_cmp(&b.1.rect.x)).map(|b| b.0);
         let mut order = self.st.cfg.bar.order.clone();
@@ -1609,13 +1689,52 @@ impl App {
                     }
                 }
                 self.cancel(Tick::Unhover);
+                self.take_aim(n, Some((x, y)));
             }
-            None => self.after(Tick::Unhover, 350),
+            None => {
+                self.take_aim(n, None);
+                self.after(Tick::Unhover, 350)
+            }
         }
+    }
+    /// What on the bar a file is held over, and what would happen to it there.
+    fn take_aim(&mut self, n: usize, at: Option<(f32, f32)>) {
+        use smooth_core::tasks::{extra, Extra};
+        let wanted = self.st.cfg.bar.drop_files && crate::drop::FILES.load(Relaxed);
+        let over = at.filter(|_| wanted).and_then(|(x, y)| {
+            let (slot, place) = self.screens[n].hit(&self.st, x, y)?;
+            let (s, r) = self.screens[n].spot(slot, place?)?;
+            match &s.act {
+                Act::App(id) if slot == Slot::Bar(Island::Apps) => Some((id.clone(), r)),
+                _ => None,
+            }
+        });
+        let id = over.as_ref().map(|o| o.0.clone());
+        if self.st.aim == id {
+            return;
+        }
+        self.shown.tip = over.map(|(id, r)| {
+            let name = self.st.app_name(&id);
+            let words = match extra(&id) {
+                Some(Extra::Bin) => "Move to the Recycle Bin".into(),
+                Some(Extra::Folder(_)) => format!("Copy to {name}"),
+                _ => format!("Open with {name}"),
+            };
+            Panel { what: What::Tip(words), monitor: self.screens[n].m.id, from: r, owner: None }
+        });
+        self.st.aim = id;
+        self.dirty |= topic::APPS | topic::VIEW;
     }
     pub fn dropped(&mut self, _h: isize, files: Vec<String>, text: Option<String>) {
         use smooth_core::stash::StashKind;
-        if !files.is_empty() {
+        let aim = self.st.aim.take();
+        if aim.is_some() {
+            self.shown.tip = None;
+            self.dirty |= topic::APPS | topic::VIEW;
+        }
+        if let Some(id) = aim.filter(|_| !files.is_empty()) {
+            self.hand_over(&id, files);
+        } else if !files.is_empty() {
             self.keep(StashKind::Files(files));
         } else if let Some(t) = text.filter(|t| !t.trim().is_empty()) {
             self.keep(StashKind::Text(t));

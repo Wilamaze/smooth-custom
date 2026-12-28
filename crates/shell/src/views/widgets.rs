@@ -27,6 +27,11 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             let keys = if preview_player(st, id).is_some() { TRANSPORT } else { 0.0 };
             (cols * 236.0 + 20.0, (n.div_ceil(4) as f32 * 176.0 + 20.0 + keys).min(max))
         }
+        What::Files(p) => {
+            let n = shelf(st, p).map_or(0, |s| s.0.len());
+            let rows = if n == 0 { 0.6 } else { n.div_ceil(4) as f32 };
+            (4.0 * TILE.0 + 2.0 * PAD, (PAD * 2.0 + 30.0 + rows * TILE.1 + 44.0).min(max))
+        }
         What::Widget(i) => match i {
             Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
@@ -47,6 +52,49 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
     }
 }
 
+/// How much of a folder on the bar is shown, and how large one thing is there.
+pub const SHELF: usize = 16;
+const TILE: (f32, f32) = (102.0, 96.0);
+fn shelf<'a>(st: &'a State, p: &str) -> Option<&'a (Vec<smooth_platform::shelf::Entry>, usize)> {
+    st.shelf.as_ref().filter(|s| s.0 == p)?.1.as_ref()?.as_ref()
+}
+/// The newest things in a folder. They can be opened, and dragged to where they are needed.
+fn files(ui: &mut Ui, mut a: Rect, p: &str) {
+    let (st, c) = (ui.st, ui.c);
+    let looked = st.shelf.as_ref().filter(|s| s.0 == p).and_then(|s| s.1.as_ref());
+    let all = shelf(st, p).map_or(0, |s| s.1);
+    title(ui, &mut a, &st.app_name(&smooth_core::tasks::folder_id(p)), &if all > SHELF { format!("The newest {SHELF} of {all}") } else { String::new() });
+    let open = a.cut_bottom(34.0);
+    ui.button(open, Some(g::FOLDER), "Open the folder", Kind::Normal, Act::Url(p.into()));
+    a.cut_bottom(10.0);
+    let Some((v, _)) = shelf(st, p).filter(|s| !s.0.is_empty()) else {
+        let words = match looked {
+            None => "One moment\u{2026}",
+            Some(None) => "This folder cannot be opened",
+            _ => "Nothing in here",
+        };
+        return ui.center(words, a, 13.0, 400, c.dim);
+    };
+    for (n, e) in v.iter().enumerate() {
+        let r = rect(a.x + (n % 4) as f32 * TILE.0, a.y + (n / 4) as f32 * TILE.1, TILE.0, TILE.1).inset(2.0, 2.0);
+        if r.bottom() > a.bottom() + 4.0 {
+            break;
+        }
+        let s = ui.spot(r, &e.name, 14.0, Act::Url(e.path.clone()));
+        s.alt = Act::Open(What::Menu(Menu::File(e.path.clone())));
+        s.take = Some(FROM_SHELF + n as u64);
+        s.tip = Some(e.name.clone());
+        let q = rect(r.cx() - 24.0, r.y + 10.0, 48.0, 44.0);
+        match st.icon(&format!("preview:{}", e.path)) {
+            Some(b) => ui.p.image_fit(&b, q, 1.0),
+            None => ui.p.icon(if e.folder { g::FOLDER } else { g::FILE }, q, 28.0, c.dim),
+        }
+        ui.center(&e.name, rect(r.x + 5.0, r.bottom() - 30.0, r.w - 10.0, 18.0), 11.5, 400, c.text);
+    }
+}
+/// These are not from the stash: which one it is of what the folder shows.
+pub const FROM_SHELF: u64 = 1 << 40;
+
 fn title(ui: &mut Ui, a: &mut Rect, s: &str, right: &str) {
     let mut h = a.cut_top(24.0);
     a.cut_top(6.0);
@@ -61,6 +109,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
     let i = match w {
         What::Weather => return weather(ui, a),
         What::Windows(id) => return app_windows(ui, id),
+        What::Files(p) => return files(ui, a, p),
         What::Carried(h) => {
             if let Some(w) = st.wins.iter().find(|w| w.hwnd == *h) {
                 preview(ui, w, ui.p.area(), false, None);

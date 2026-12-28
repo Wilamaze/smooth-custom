@@ -10,6 +10,7 @@ use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
+use smooth_core::tasks::{extra, Extra};
 use smooth_core::{quickadd, Rect};
 use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
 use std::time::{Duration, Instant};
@@ -87,6 +88,22 @@ impl App {
             Act::Close if matches!(self.panel(), Some(What::Settings(_))) => self.shut(true),
             Act::Close => self.close(true),
 
+            // What is no app cannot be started, only opened.
+            Act::App(id) | Act::Launch(id) | Act::NewWindow(id) | Act::Admin(id) if extra(&id).is_some() => match extra(&id) {
+                Some(Extra::Bin) => self.act(Act::Url(smooth_platform::shelf::BIN.into()), at),
+                Some(Extra::Folder(p)) => self.act(Act::Toggle(What::Files(p.into())), at),
+                _ => {}
+            },
+            Act::CloseApp(id) if extra(&id).is_some() => {}
+            Act::FolderPin => jobs::choose_folder(&self.link),
+            Act::LinePin => {
+                let line = smooth_core::tasks::new_line(self.st.pins());
+                self.act(Act::Pin(line), at)
+            }
+            Act::BinEmpty => {
+                self.close(false);
+                smooth_platform::shelf::empty_bin(self.link.post(crate::jobs::Msg::Moved));
+            }
             Act::App(id) => self.app(&id, at.monitor),
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),
             Act::Launch(id) => self.launch(id, false),
@@ -837,6 +854,44 @@ impl App {
         self.close(false);
         self.poke(id, Poke::Hop(STEP));
         wins::activate(w);
+    }
+    /// Files were let go over something on the bar.
+    pub fn hand_over(&mut self, id: &str, files: Vec<String>) {
+        use smooth_platform::shelf;
+        // Automatic checks do nothing to files.
+        if self.run.hands_off {
+            return;
+        }
+        let done = self.link.post(crate::jobs::Msg::Moved);
+        match extra(id) {
+            Some(Extra::Bin) => {
+                self.poke(id, Poke::Hop(STEP));
+                shelf::throw_away(files, done)
+            }
+            Some(Extra::Folder(to)) => {
+                // What is there already would only get a second copy.
+                let there = |f: &String| std::path::Path::new(f).parent().is_some_and(|p| p.as_os_str().eq_ignore_ascii_case(to.trim_end_matches('\\')));
+                let files: Vec<String> = files.into_iter().filter(|f| !there(f)).collect();
+                if !files.is_empty() {
+                    self.poke(id, Poke::Hop(STEP));
+                    shelf::copy_into(files, to.into(), done);
+                }
+            }
+            Some(Extra::Line) => {}
+            None if id.eq_ignore_ascii_case(smooth_core::tasks::EXPLORER) => files.iter().take(1).for_each(|f| util::reveal(f)),
+            None => {
+                let exe = self.st.wins.iter().find(|w| self.st.owner.get(&w.hwnd).is_some_and(|o| o == id)).map(|w| w.exe.clone());
+                let exe = exe.or_else(|| self.st.app(id).map(|a| a.target.clone())).unwrap_or_default();
+                self.expect();
+                self.starts(id);
+                let (link, id) = (self.link.clone(), id.to_string());
+                util::thread("hand over", move || {
+                    if !shelf::open_with(&id, &exe, &files) {
+                        link.send(crate::jobs::Msg::Refused(id));
+                    }
+                });
+            }
+        }
     }
     fn launch(&mut self, id: String, admin: bool) {
         self.expect();

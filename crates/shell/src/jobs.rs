@@ -55,6 +55,15 @@ pub enum Msg {
     Pins(Vec<smooth_core::tasks::Shortcut>),
     Name(String, String),
     Recent(Vec<(String, String)>),
+    /// What is in the Recycle Bin, if Windows says so.
+    Bin(Option<os::shelf::Bin>),
+    /// What is in a folder.
+    Shelf(String, crate::state::Shelf),
+    ChosenFolder(String),
+    /// Files were copied or thrown away.
+    Moved(()),
+    /// An app did not take the files it was given.
+    Refused(String),
     Files(String, Vec<os::files::Hit>),
     Weather(Option<Weather>),
     /// The forecast for a piece of the map, if it came.
@@ -302,6 +311,26 @@ pub fn describe(link: &Link, exe: String) {
 pub fn recent(link: &Link) {
     let link = link.clone();
     thread("recent", move || link.send(Msg::Recent(os::apps::recent(6))));
+}
+pub fn bin(link: &Link) {
+    let link = link.clone();
+    thread("bin", move || link.send(Msg::Bin(os::shelf::bin())));
+}
+/// Look into a folder. It may be on a network that takes its time.
+pub fn shelf(link: &Link, folder: String) {
+    let link = link.clone();
+    thread("shelf", move || {
+        let v = os::shelf::newest(&folder, crate::views::widgets::SHELF);
+        link.send(Msg::Shelf(folder, v));
+    });
+}
+pub fn choose_folder(link: &Link) {
+    let link = link.clone();
+    thread("folder", move || {
+        if let Some(p) = crate::pick::folder() {
+            link.send(Msg::ChosenFolder(p));
+        }
+    });
 }
 pub fn wallpapers(link: &Link) {
     let link = link.clone();

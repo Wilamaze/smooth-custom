@@ -15,7 +15,7 @@ use smooth_core::config::Island;
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::rect;
-use smooth_core::stash::{is_shot, Picture, Sort, StashKind};
+use smooth_core::stash::{is_shot, Picture, Sort, StashItem, StashKind};
 use smooth_platform::image::Pixels;
 use smooth_platform::{apps, clipboard, keys, util, wins};
 use std::rc::Rc;
@@ -384,7 +384,11 @@ impl App {
     // Dragging it into another program.
 
     pub fn take_out(&mut self, id: u64, scale: f32) {
-        let Some(item) = self.st.stash.get(id).cloned() else { return };
+        let from = |n: u64| {
+            let e = self.st.shelf.as_ref()?.1.as_ref()?.as_ref()?.0.get(n as usize)?;
+            Some(StashItem { id, at: 0, pinned: false, kind: StashKind::Files(vec![e.path.clone()]), picture: None })
+        };
+        let Some(item) = id.checked_sub(crate::views::widgets::FROM_SHELF).map_or_else(|| self.st.stash.get(id).cloned(), from) else { return };
         let load = match &item.kind {
             StashKind::Text(t) | StashKind::Code { code: t, .. } => Load::Text(t.clone()),
             StashKind::Files(f) => Load::Files(f.clone()),

@@ -621,6 +621,17 @@ impl App {
             self.dirty |= topic::CALL;
         }
     }
+    /// The bar goes away with all it has to say, until the same key brings it back. Panels can still be opened.
+    pub fn tuck(&mut self) {
+        self.st.tucked ^= true;
+        self.revealed = None;
+        if self.st.tucked {
+            self.close(false);
+        }
+        self.reserve();
+        self.look_around();
+        self.dirty |= topic::VIEW;
+    }
     /// Win+Alt with that key.
     pub fn tool_key(&mut self, k: char) {
         let open = |a: &mut App, w: What| {
@@ -637,6 +648,7 @@ impl App {
             'L' => open(self, What::Settings(Page::Look)),
             'S' => open(self, What::Spaces),
             'T' => self.tile(),
+            smooth_platform::keys::HIDE => self.tuck(),
             '0' => self.space_open(usize::MAX),
             _ => self.space_open(k as usize - '1' as usize),
         }

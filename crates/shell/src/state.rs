@@ -13,7 +13,7 @@ use smooth_core::spaces::{Space, Tiling};
 use smooth_core::release::{Release, Version};
 use smooth_core::stash::{Sort, Stash};
 use smooth_core::store::{OwnEvent, ScreenTime, Todo};
-use smooth_core::tasks::Task;
+use smooth_core::tasks::{extra, Extra, Task};
 use smooth_core::usage::Plan;
 use smooth_platform as os;
 use smooth_platform::image::Pixels;
@@ -50,6 +50,8 @@ pub enum What {
     Windows(String),
     /// What plays, with its buttons, next to the pill.
     Player,
+    /// The newest things in a folder on the bar.
+    Files(String),
     /// One of them, taken from there by the pointer.
     Carried(isize),
     Menu(Menu),
@@ -94,8 +96,10 @@ pub enum Page {
     General,
     Look,
     Bar,
+    /// The apps and what else is on it.
+    Items,
+    /// Start and the home panel.
     Home,
-    Search,
     Alerts,
     Keys,
     Ai,
@@ -106,7 +110,9 @@ pub enum Page {
     About,
 }
 impl Page {
-    pub const ALL: [Page; 12] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::Story, Page::About];
+    /// With which ones a new group begins in the list.
+    pub const GROUPS: [Page; 3] = [Page::Bar, Page::Alerts, Page::Privacy];
+    pub const ALL: [Page; 12] = [Page::General, Page::Look, Page::Bar, Page::Items, Page::Home, Page::Alerts, Page::Keys, Page::Feeds, Page::Ai, Page::Privacy, Page::Story, Page::About];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -210,6 +216,10 @@ pub enum Act {
     NewWindow(String),
     Pin(String),
     Unpin(String),
+    /// Choose a folder for the bar; a line between two apps; and what is in the Recycle Bin goes.
+    FolderPin,
+    LinePin,
+    BinEmpty,
     /// Open a folder in Start, or go back to all of them.
     Folder(Option<usize>),
     /// A new folder, perhaps with an app in it.
@@ -550,6 +560,9 @@ pub enum Pill {
     Idle,
 }
 
+/// The newest things in a folder, and how many there are in all.
+pub type Shelf = Option<(Vec<os::shelf::Entry>, usize)>;
+
 pub struct State {
     pub cfg: Config,
     pub look: os::util::SystemLook,
@@ -603,6 +616,14 @@ pub struct State {
     pub taskbar_pins: Vec<String>,
     /// The same pins as Windows keeps them.
     pub shortcuts: Vec<smooth_core::tasks::Shortcut>,
+    /// What is in the Recycle Bin, while it is on the bar.
+    pub bin: Option<os::shelf::Bin>,
+    /// The folder that is being looked into, and what is in it: nothing yet, or `None` inside when it cannot be read.
+    pub shelf: Option<(String, Option<Shelf>)>,
+    /// What a file from elsewhere is held over on the bar.
+    pub aim: Option<String>,
+    /// The bar was taken away with a key.
+    pub tucked: bool,
     pub icons: RefCell<HashMap<String, Option<Rc<Bitmap>>>>,
     pub wanted: RefCell<HashSet<String>>,
 
@@ -733,7 +754,7 @@ impl What {
             What::Weather | What::Map => Part::Weather,
             What::Switcher => Part::Switcher,
             What::Clips | What::Calc | What::Notes | What::Spaces => Part::Tools,
-            What::Widget(_) | What::Windows(_) | What::Carried(_) => Part::Widgets,
+            What::Widget(_) | What::Windows(_) | What::Files(_) | What::Carried(_) => Part::Widgets,
             What::Settings(_) | What::Welcome(_) | What::Menu(_) => Part::Settings,
         }
     }
@@ -821,6 +842,10 @@ impl State {
             order: vec![],
             taskbar_pins: vec![],
             shortcuts: vec![],
+            bin: None,
+            shelf: None,
+            aim: None,
+            tucked: false,
             icons: Default::default(),
             wanted: Default::default(),
             track: None,
@@ -951,6 +976,12 @@ impl State {
         app.or_else(|| self.apps.iter().find(|a| !name.is_empty() && a.name == *name)).map_or(id, |a| &a.id).clone()
     }
     pub fn app_name(&self, id: &str) -> String {
+        match extra(id) {
+            Some(Extra::Bin) => return "Recycle Bin".into(),
+            Some(Extra::Line) => return "Divider".into(),
+            Some(Extra::Folder(p)) => return p.trim_end_matches('\\').rsplit('\\').next().unwrap_or(p).into(),
+            None => {}
+        }
         if let Some(a) = self.app(id) {
             return a.name.clone();
         }

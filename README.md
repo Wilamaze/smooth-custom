@@ -31,6 +31,8 @@ blocks it, leave it blocked and open an issue here.
 - The night light of Windows is switched with one click, and your style and colours can be sent to a friend as a short code.
 - Start has folders you can drag into any order, all apps by letter, and a place for hidden apps. It has no pins of its own.
 - Patch notes in the settings: every version with what it brought.
+- The parts of the bar can stand together, at the sides or anywhere, with folders, the Recycle Bin and dividers next to the apps.
+- Files can be dropped on what is on the bar: an app opens them, a folder gets a copy, the Recycle Bin takes them.
 - The settings have a search, can be moved and resized, and stay open until you close them.
 - The lists in the home panel can be minimized.
 - The weather has a map of the area with rain, temperature and wind, and units for all of them.
@@ -55,6 +57,8 @@ blocks it, leave it blocked and open an issue here.
   on it, and when the home panel lists other tabs that were playing. It never looks at the pages.
 - It looks in your Downloads folder and at Steam's notes about games for what is being downloaded: names and sizes, never
   the history of a browser. This can be switched off.
+- With the Recycle Bin on the bar it asks Windows every few seconds whether there is something in it. Of a folder on the bar it
+  reads what is in it when you click it. It copies or deletes files only when you drop them there.
 - It goes online for the weather (Open-Meteo) once you search for a town, for calendar links you add, and to GitHub when you
   check for updates. The town you search for and its coordinates go to Open-Meteo, and when
   you open the weather map also those of points on it, wherever you move it.

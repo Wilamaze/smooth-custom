@@ -53,6 +53,72 @@ pub fn grow<K: Copy + PartialEq>(row: &[Placed<K>], who: K, w: f32, hold: f32, w
     out
 }
 
+/// Everything as close to where it is wanted as it gets without lying on something else. `items` are what it is, how wide
+/// it is and where its left edge would like to be. The sum of the squares of the ways they have to give is as small as can be.
+pub fn spread<K: Copy>(items: &[(K, f32, f32)], width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
+    let mut v = items.to_vec();
+    v.sort_by(|a, b| (a.2 + a.1 / 2.0).total_cmp(&(b.2 + b.1 / 2.0)));
+    // Without the widths of those before them, everybody only has to be no further left than the one before.
+    let mut before = 0.0;
+    let mut offs = vec![];
+    let mut runs: Vec<(f32, usize)> = vec![];
+    for (_, w, x) in &v {
+        offs.push(before);
+        runs.push((x - before, 1));
+        before += w + gap;
+        while let [.., a, b] = runs[..] {
+            if a.0 <= b.0 {
+                break;
+            }
+            runs.truncate(runs.len() - 2);
+            runs.push(((a.0 * a.1 as f32 + b.0 * b.1 as f32) / (a.1 + b.1) as f32, a.1 + b.1));
+        }
+    }
+    let last = (width - margin - (before - gap)).max(margin);
+    let all = runs.iter().flat_map(|r| std::iter::repeat_n(r.0, r.1));
+    v.iter().zip(offs).zip(all).map(|((i, off), x)| Placed { kind: i.0, x: (x.clamp(margin, last) + off).round(), w: i.1 }).collect()
+}
+/// Like `grow`, but the others stay where they are as long as there is room.
+pub fn grow_apart<K: Copy + PartialEq>(row: &[Placed<K>], who: K, w: f32, hold: f32, width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
+    let Some(at) = row.iter().position(|p| p.kind == who) else { return row.to_vec() };
+    let (old, last) = (row[at], (width - margin - w).max(margin));
+    let new = Placed { x: (old.x + (old.w - w) * hold).round().clamp(margin, last), w, ..old };
+    let mut out = vec![new];
+    let mut end = new.x;
+    for p in row[..at].iter().rev() {
+        let x = p.x.min(end - gap - p.w);
+        if x < margin {
+            break;
+        }
+        out.insert(0, Placed { x, ..*p });
+        end = x;
+    }
+    let mut end = new.x + new.w;
+    for p in &row[at + 1..] {
+        let x = p.x.max(end + gap);
+        if x + p.w > width - margin {
+            break;
+        }
+        out.push(Placed { x, ..*p });
+        end = x + p.w;
+    }
+    out
+}
+/// Where between the edges something is, 0–1, and the other way around.
+pub fn share_of(x: f32, w: f32, width: f32, margin: f32) -> f32 {
+    ((x - margin) / (width - 2.0 * margin - w).max(1.0)).clamp(0.0, 1.0)
+}
+pub fn place_of(t: f32, w: f32, width: f32, margin: f32) -> f32 {
+    margin + (width - 2.0 * margin - w).max(0.0) * t
+}
+/// Where something lands that is let go with its left edge at `x`: at an edge, in the middle or next to `others` (left edge
+/// and width) when that is close.
+pub fn snap(x: f32, w: f32, others: &[(f32, f32)], width: f32, gap: f32, margin: f32) -> f32 {
+    const NEAR: f32 = 14.0;
+    let to = [margin, width - margin - w, (width - w) / 2.0].into_iter().chain(others.iter().flat_map(|o| [o.0 + o.1 + gap, o.0 - gap - w]));
+    to.filter(|t| (t - x).abs() <= NEAR && *t >= margin - 0.5 && *t <= width - margin - w + 0.5).min_by(|a, b| (a - x).abs().total_cmp(&(b - x).abs())).unwrap_or(x)
+}
+
 /// How many apps fit. With overflow one slot goes to the "more" button.
 pub fn fit_apps(count: usize, slot: f32, pad: f32, room: f32) -> usize {
     let slots = ((room - pad) / slot).floor().max(1.0) as usize;
@@ -149,6 +215,40 @@ pub fn input_bounds(boxes: &[(i32, i32, i32, i32, i32)], w: i32, h: i32) -> (i32
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn things_that_were_put_somewhere_stay_there() {
+        let at = |v: Vec<Placed<char>>| v.iter().map(|p| (p.kind, p.x)).collect::<Vec<_>>();
+        // With room for all of them everybody is where it wants to be, whatever the order.
+        assert_eq!(at(spread(&[('b', 100.0, 700.0), ('a', 50.0, 8.0)], 1000.0, 8.0, 8.0)), [('a', 8.0), ('b', 700.0)]);
+        // Two on top of each other give way by the same.
+        assert_eq!(at(spread(&[('a', 100.0, 400.0), ('b', 100.0, 410.0)], 1000.0, 10.0, 8.0)), [('a', 350.0), ('b', 460.0)]);
+        // At an edge there is nowhere to go but in.
+        assert_eq!(at(spread(&[('a', 100.0, 8.0), ('b', 100.0, 20.0)], 1000.0, 10.0, 8.0)), [('a', 8.0), ('b', 118.0)]);
+        assert_eq!(at(spread(&[('a', 100.0, 892.0), ('b', 100.0, 899.0)], 1000.0, 10.0, 8.0)), [('a', 782.0), ('b', 892.0)]);
+        for n in 1..9 {
+            let items: Vec<_> = (0..n).map(|i| (i, 60.0 + i as f32 * 7.0, (i * i * 137 % 900) as f32)).collect();
+            let v = spread(&items, 1000.0, 8.0, 8.0);
+            assert!(v.len() == n && v.windows(2).all(|p| p[0].x + p[0].w + 7.0 <= p[1].x) && v[0].x >= 8.0 && v[n - 1].x + v[n - 1].w <= 992.0, "{v:?}");
+        }
+        assert!(spread::<char>(&[], 1000.0, 8.0, 8.0).is_empty());
+    }
+    #[test]
+    fn a_panel_only_pushes_what_is_in_its_way() {
+        let row = [('a', 8.0, 100.0), ('b', 400.0, 100.0), ('c', 520.0, 80.0), ('d', 900.0, 92.0)].map(|p| Placed { kind: p.0, x: p.1, w: p.2 });
+        let v = grow_apart(&row, 'b', 300.0, 0.5, 1000.0, 8.0, 8.0);
+        assert_eq!(v.iter().map(|p| (p.kind, p.x)).collect::<Vec<_>>(), [('a', 8.0), ('b', 300.0), ('c', 608.0), ('d', 900.0)]);
+        // Who has no room left leaves.
+        let v = grow_apart(&row, 'b', 700.0, 0.0, 1000.0, 8.0, 8.0);
+        assert_eq!(v.iter().map(|p| (p.kind, p.x)).collect::<Vec<_>>(), [('a', 8.0), ('b', 292.0)]);
+    }
+    #[test]
+    fn letting_go_near_something_goes_next_to_it() {
+        let to = |x| snap(x, 100.0, &[(300.0, 50.0)], 1000.0, 8.0, 8.0);
+        assert_eq!((to(12.0), to(885.0), to(455.0), to(365.0), to(185.0), to(620.0)), (8.0, 892.0, 450.0, 358.0, 192.0, 620.0));
+        for t in [0.0, 0.3, 0.5, 1.0] {
+            assert!((share_of(place_of(t, 120.0, 1900.0, 8.0), 120.0, 1900.0, 8.0) - t).abs() < 1e-4);
+        }
+    }
     #[test]
     fn every_letter_gets_its_turn() {
         for (n, h, view) in [(26, 118.0, 420.0), (26, 26.0, 420.0), (4, 300.0, 400.0), (2, 210.0, 400.0)] {

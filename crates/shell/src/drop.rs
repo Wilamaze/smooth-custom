@@ -3,7 +3,7 @@ use crate::win::{push, Ev};
 use smooth_platform::clipboard;
 use smooth_platform::util::hwnd;
 use std::cell::Cell;
-use std::sync::atomic::Ordering::Relaxed;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::Com::*;
@@ -40,6 +40,9 @@ fn text(d: &IDataObject) -> Option<String> {
     }
 }
 
+/// Whether files are being dragged, and not only words.
+pub static FILES: AtomicBool = AtomicBool::new(false);
+
 impl Target {
     fn effect(&self) -> DROPEFFECT {
         if self.good.get() {
@@ -54,6 +57,7 @@ impl IDropTarget_Impl for Target_Impl {
         unsafe {
             let ok = !crate::take::OURS.load(Relaxed) && d.as_ref().is_some_and(|d| [CF_HDROP, CF_UNICODETEXT].iter().any(|f| d.QueryGetData(&format(*f)).is_ok()));
             self.good.set(ok);
+            FILES.store(ok && d.as_ref().is_some_and(|d| d.QueryGetData(&format(CF_HDROP)).is_ok()), Relaxed);
             *out = self.effect();
             if let (Some(h), Some(d)) = (&self.helper, d.as_ref()) {
                 let _ = h.DragEnter(hwnd(self.win), d, &POINT { x: pt.x, y: pt.y }, self.effect());

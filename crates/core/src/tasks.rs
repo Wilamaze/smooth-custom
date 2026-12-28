@@ -3,6 +3,34 @@
 /// The app that is also the desktop.
 pub const EXPLORER: &str = "Microsoft.Windows.Explorer";
 
+/// What stands among the apps without being one. Each has an id like an app, so it is pinned, moved and taken off the same way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Extra<'a> {
+    /// The Recycle Bin.
+    Bin,
+    /// A thin line between two groups of apps.
+    Line,
+    Folder(&'a str),
+}
+pub const BIN: &str = "smooth:bin";
+const LINE: &str = "smooth:line:";
+const FOLDER: &str = "folder:";
+pub fn extra(id: &str) -> Option<Extra<'_>> {
+    match id.strip_prefix(FOLDER) {
+        Some(p) if !p.is_empty() => Some(Extra::Folder(p)),
+        _ if id == BIN => Some(Extra::Bin),
+        _ if id.starts_with(LINE) => Some(Extra::Line),
+        _ => None,
+    }
+}
+pub fn folder_id(path: &str) -> String {
+    format!("{FOLDER}{path}")
+}
+/// A line that is not among these yet.
+pub fn new_line(pins: &[String]) -> String {
+    (1..).map(|i| format!("{LINE}{i}")).find(|l| !pins.contains(l)).unwrap_or_default()
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Task {
     pub id: String,
@@ -194,6 +222,11 @@ pub fn packaged(id: &str, exe: &str) -> bool {
 pub fn mend(pins: &[String], shortcuts: &[Shortcut], apps: &[(&str, &str)]) -> Vec<String> {
     let mut out: Vec<String> = vec![];
     for p in pins {
+        // They stand for themselves.
+        if extra(p).is_some() {
+            out.push(p.clone());
+            continue;
+        }
         let known = apps.iter().any(|a| a.0 == p);
         let shortcut = shortcuts.iter().find(|s| s.id == *p);
         let exe = if p.contains(":\\") { p } else { shortcut.map_or("", |s| &s.program) };
@@ -227,6 +260,20 @@ mod tests {
     }
     fn ids(t: &[Task]) -> String {
         t.iter().map(|t| t.id.as_str()).collect()
+    }
+    #[test]
+    fn what_is_no_app_is_told_apart() {
+        assert_eq!((extra(BIN), extra(&folder_id(r"C:\Users\a\Downloads"))), (Some(Extra::Bin), Some(Extra::Folder(r"C:\Users\a\Downloads"))));
+        for app in ["Notes", r"C:\x\a.exe", "folder:", "steam://rungameid/1", "smooth"] {
+            assert_eq!(extra(app), None, "{app}");
+        }
+        let mut pins = vec!["a".to_string()];
+        for _ in 0..3 {
+            pins.push(new_line(&pins));
+        }
+        assert!(pins[1..].iter().all(|p| extra(p) == Some(Extra::Line)) && pins[1] != pins[2] && pins[2] != pins[3]);
+        pins.remove(1);
+        assert!(!pins.contains(&new_line(&pins)));
     }
     #[test]
     fn finds_who_makes_the_sound() {

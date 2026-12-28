@@ -3,6 +3,27 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 3.0.0
+
+This version is about making the bar your own. Nobody's settings change, and everything new is off until you switch it on.
+
+### Changed
+
+- The settings are tidier: what belongs together is on one card, pages are in groups with signs in colour, and nothing is there twice. "Bar" is where it is and when it hides, "Apps and widgets" is what is on it, and "Start and home" are one page.
+
+### New
+
+- Parts of the bar can each go to the left, the middle or the right, or stay anywhere you drag them. When the apps grow, the others stay where they are.
+- The space between parts can be changed, with thin lines in it if you like.
+- Folders on the bar: a click shows the newest files, to open or to drag somewhere.
+- The Recycle Bin on the bar, which shows whether there is something in it, and dividers between groups of apps.
+- Drop files on an app to open them there, on a folder to copy them, on the Recycle Bin to delete them.
+- Drag an app off the bar to remove it.
+- When the bar hides by itself it can wait before it goes and before it comes back.
+- Win+Alt+H takes the bar away, notifications included, and brings it back.
+- Four ways for icons next to the pointer to grow along.
+- The weather next to the clock can be switched off.
+
 ## 2.6.2
 
 ### Changed

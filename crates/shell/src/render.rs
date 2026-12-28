@@ -232,6 +232,42 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.cfg.look.colors.clear = true;
             What::Settings(Page::Look)
         }
+        "arranged" | "arranged-free" | "bar-extras" => {
+            use smooth_core::config::{Arrange, Side};
+            use smooth_core::tasks::{folder_id, new_line, BIN};
+            let b = &mut st.cfg.bar;
+            b.order.retain(|i| !matches!(i, Island::Wallpaper | Island::Github));
+            if name != "bar-extras" {
+                (b.arrange, b.dividers) = (if name == "arranged" { Arrange::Sides } else { Arrange::Free }, true);
+                b.sides = [(Island::Cpu, Side::Left), (Island::Memory, Side::Left), (Island::Status, Side::Right), (Island::Ai, Side::Right), (Island::Disk, Side::Right), (Island::Pill, Side::Left)].into();
+                b.spots = [(Island::Pill, 0.0), (Island::Cpu, 0.22), (Island::Memory, 0.36), (Island::Status, 1.0), (Island::Apps, 0.62)].into();
+            }
+            let mut ids: Vec<String> = st.tasks.iter().map(|t| t.id.clone()).collect();
+            ids.insert(4, new_line(&ids));
+            ids.extend([folder_id(r"C:\Users\Ada\Downloads"), BIN.into()]);
+            st.tasks = ids.iter().map(|id| st.tasks.iter().find(|t| t.id == *id).cloned().unwrap_or(Task { id: id.clone(), windows: vec![], pinned: true })).collect();
+            st.taskbar_pins = ids;
+            st.bin = Some(os::shelf::Bin { items: 3, bytes: 1 });
+            st.code = None;
+            if name == "bar-extras" {
+                st.aim = Some("Notes".into());
+            }
+            return Some(vec![]);
+        }
+        "arranging" | "arranging-free" => {
+            use smooth_core::config::{Arrange, Hide, Side};
+            st.cfg.bar.arrange = if name == "arranging" { Arrange::Sides } else { Arrange::Free };
+            (st.cfg.bar.dividers, st.cfg.bar.hide) = (true, Hide::Always);
+            st.cfg.bar.sides.insert(Island::Status, Side::Right);
+            st.cfg.bar.spots.insert(Island::Status, 1.0);
+            What::Settings(Page::Bar)
+        }
+        "files" => {
+            let one = |n: &str, folder| os::shelf::Entry { name: n.into(), path: format!(r"C:\Users\Ada\Downloads\{n}"), folder };
+            let v = vec![one("lecture-07.mp4", false), one("Budget 2027.xlsx", false), one("Photos", true), one("ticket.pdf", false), one("poster-final.png", false), one("notes.txt", false), one("Smooth.zip", false)];
+            st.shelf = Some((r"C:\Users\Ada\Downloads".into(), Some(Some((v, 7)))));
+            What::Files(r"C:\Users\Ada\Downloads".into())
+        }
         "story" => {
             st.unfolded = vec![0, 2, 12];
             What::Settings(Page::Story)

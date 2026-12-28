@@ -148,6 +148,8 @@ pub enum Drawn {
     /// Name to take a letter from while there is no icon.
     Letter(String),
     Dot(Color),
+    /// A thin upright line in the middle of its place.
+    Rule(Color),
     /// The mark of Start.
     Mark,
     /// A folder with the first of what is in it, and how round it is.
@@ -161,6 +163,7 @@ impl PartialEq for Drawn {
             (Drawn::Icon(a, x), Drawn::Icon(b, y)) => Rc::ptr_eq(a, b) && x == y,
             (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
             (Drawn::Dot(a), Drawn::Dot(b)) => a == b,
+            (Drawn::Rule(a), Drawn::Rule(b)) => a == b,
             (Drawn::Mark, Drawn::Mark) => true,
             (Drawn::Folder(a, x), Drawn::Folder(b, y)) => x == y && a.len() == b.len() && a.iter().zip(b).all(|(a, b)| Rc::ptr_eq(a, b)),
             (Drawn::Bubble(a), Drawn::Bubble(b)) => a == b,
@@ -643,6 +646,7 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
         Drawn::Icon(b, o) => p.image_fit(b, r, *o),
         Drawn::Letter(n) => letter(p, c, n, r),
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
+        Drawn::Rule(col) => p.fill(r.center(1.6, r.h), 0.8, *col),
         Drawn::Bubble(l) => {
             p.fill(r, r.h / 2.0, c.accent);
             p.text(&l.to_string(), r, Ui::style(24.0, 600, c.on_accent, Align::Center));

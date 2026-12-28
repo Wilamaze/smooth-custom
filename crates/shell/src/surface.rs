@@ -508,7 +508,15 @@ impl Page {
                     if fresh && s.magnify {
                         holder.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: self.ground(cx, r.h), Z: 0.0 })?;
                         if cx.st.cfg.bar.magnify && !cx.motion.reduced {
-                            cx.lens.attach(&holder.cast()?, REACH * k, views::bar::growth(&cx.st.cfg.bar))?;
+                            use smooth_core::config::Wave;
+                            // A flat top begins to fall later, so it has to reach further.
+                            let (reach, steep) = match cx.st.cfg.bar.wave {
+                                Wave::Normal => (REACH, 1.0),
+                                Wave::Narrow => (REACH * 0.55, 1.0),
+                                Wave::Flat => (REACH * 1.15, 1.9),
+                                Wave::Wide => (REACH * 1.9, 1.0),
+                            };
+                            cx.lens.attach(&holder.cast()?, reach * k, views::bar::growth(&cx.st.cfg.bar), steep)?;
                         }
                     }
                     if self.held.as_deref() != Some(&s.key) {

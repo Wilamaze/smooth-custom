@@ -9,12 +9,15 @@ use smooth_core::config::{Ai, Bar, Count, Detail, DiskShows, Edge, Island};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, span, tr, weekday_short};
+use smooth_core::tasks::{extra, Extra};
 use smooth_core::{rect, Rect};
 
 pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
 /// The room for each app.
 pub const SLOT: f32 = 42.0;
+/// The room for a line between two of them.
+const LINE_SLOT: f32 = 16.0;
 /// Where an icon ends that stands in the bar, seen from the side away from the screen's edge.
 fn foot(icon: f32) -> f32 {
     H / 2.0 - 1.0 + icon / 2.0
@@ -309,7 +312,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     s.detail = detail;
                 }
             };
-            if let Some(w) = &st.weather {
+            if let Some(w) = st.weather.as_ref().filter(|_| st.cfg.bar.sky) {
                 chunk(f, tr("Weather"), degrees(st, w.temp), Act::Toggle(What::Weather), &mut |f| {
                     f.text(sky_glyph(w.sky, w.day), 14.0, 400, c.text);
                     f.gap(5.0);
@@ -503,7 +506,24 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let tasks = st.tasks_on(ctx.monitor);
     let n = tasks.len().min(ctx.apps);
     for t in &tasks[..n] {
+        if extra(&t.id) == Some(Extra::Line) {
+            f.add(LINE_SLOT, |ui, r| {
+                let s = ui.spot(r.center(LINE_SLOT, 36.0), "Divider", 5.0, Act::None);
+                s.glow = None;
+                s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
+                s.drag = Some(t.id.clone());
+                s.pic = s.drag.clone();
+                ui.out.sprites.push(Sprite { key: t.id.clone(), r: r.center(4.0, 22.0), draw: Drawn::Rule(c.text.alpha(0.3)), magnify: false });
+            });
+            continue;
+        }
         f.add(SLOT, |ui, r| {
+            // Where a file would go that is let go now.
+            if st.aim.as_ref() == Some(&t.id) {
+                let q = ui.lit_round(11.0);
+                ui.p.fill(r.center(SLOT - 2.0, 36.0), q, c.accent.alpha(0.3));
+                ui.p.stroke(r.center(SLOT - 3.0, 35.0), q, 1.5, c.accent);
+            }
             let name = st.app_name(&t.id);
             let on = t.windows.contains(&st.active);
             let alert = st.alert(t);
@@ -515,7 +535,9 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             s.tip = Some(name.clone());
             s.drag = Some(t.id.clone());
             s.pic = s.drag.clone();
-            let key = st.cfg.bar.icons.get(&t.id).unwrap_or(&t.id);
+            let full = format!("{}{}", t.id, crate::icons::FULL);
+            let own = if t.id == smooth_core::tasks::BIN && st.bin.is_some_and(|b| b.items > 0) { &full } else { &t.id };
+            let key = st.cfg.bar.icons.get(&t.id).unwrap_or(own);
             let draw = match ui.st.icon(key) {
                 Some(b) => Drawn::Icon(b, 1.0),
                 None => Drawn::Letter(name),

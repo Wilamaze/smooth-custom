@@ -7,6 +7,7 @@ use smooth_core::i18n::tr;
 use smooth_core::rect;
 use smooth_core::removal::{self, Remove};
 use smooth_core::stash::StashKind;
+use smooth_core::tasks::{extra, Extra};
 
 struct Item {
     glyph: char,
@@ -33,6 +34,17 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
     let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false });
     let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true });
     match m {
+        Menu::App(id) if extra(id).is_some() => {
+            let gone = i(g::UNPIN, "Take it off the bar", Act::Unpin(id.clone()));
+            match extra(id) {
+                Some(Extra::Bin) => vec![i(g::WINDOW, tr("Open"), Act::App(id.clone())), bad(g::DELETE, "Empty the Recycle Bin", Act::BinEmpty), None, gone],
+                Some(Extra::Folder(p)) => {
+                    let icon = if st.cfg.bar.icons.contains_key(id) { i(g::RESTART, tr("Original icon"), Act::ResetIcon(id.clone())) } else { i(g::PICTURE, tr("Change icon…"), Act::ChooseIcon(id.clone())) };
+                    vec![i(g::FOLDER, "Open the folder", Act::Url(p.into())), i(g::COPY, tr("Copy the path"), Act::Copy(p.into())), None, icon, gone]
+                }
+                _ => vec![i(g::ADD, "Another divider", Act::LinePin), None, gone],
+            }
+        }
         Menu::App(id) => {
             let t = st.tasks.iter().find(|t| t.id == *id);
             let windows = st.windows_on(id, monitor).len();
@@ -121,7 +133,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             }
             v.extend([
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
-                i(g::APPS, tr("What is on the bar"), Act::Open(What::Settings(Page::Bar))),
+                i(g::APPS, tr("What is on the bar"), Act::Open(What::Settings(Page::Items))),
                 None,
                 i(g::SPEED, tr("Task Manager"), Act::Url("taskmgr.exe".into())),
                 i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer),

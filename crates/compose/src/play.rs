@@ -218,6 +218,30 @@ pub fn bloom(gfx: &Gfx, r: Rect, radius: f32, at: (f32, f32), col: Color, time: 
     shine(&v, &[(0.0, 0.7), (0.15, 1.0), (0.4, 0.75), (1.0, 0.0)], time)?;
     Ok(spot)
 }
+/// A small cloud where something has just gone. It drifts apart around `at` and is as wide as `size` at the end.
+pub fn puff(gfx: &Gfx, at: (f32, f32), size: f32, col: Color, time: Duration) -> Result<ContainerVisual> {
+    let c = &gfx.compositor;
+    let cloud = c.CreateContainerVisual()?;
+    cloud.SetOffset(Vector3 { X: at.0, Y: at.1, Z: 0.0 })?;
+    let brush = light(c, col)?;
+    for (turn, far, big) in [(0.2f32, 0.30, 0.50), (1.3, 0.34, 0.42), (2.4, 0.28, 0.52), (3.5, 0.34, 0.44), (4.5, 0.30, 0.50), (5.5, 0.34, 0.40)] {
+        let (d, r) = (size * big, size * far);
+        let v = c.CreateSpriteVisual()?;
+        v.SetSize(Vector2 { X: d, Y: d })?;
+        v.SetCenterPoint(Vector3 { X: d / 2.0, Y: d / 2.0, Z: 0.0 })?;
+        v.SetBrush(&brush)?;
+        cloud.Children()?.InsertAtTop(&v)?;
+        let way = c.CreateVector3KeyFrameAnimation()?;
+        for (t, k) in [(0.0, 0.25), (0.5, 0.85), (1.0, 1.0)] {
+            way.InsertKeyFrame(t, Vector3 { X: turn.cos() * r * k - d / 2.0, Y: turn.sin() * r * k - d / 2.0, Z: 0.0 })?;
+        }
+        way.SetDuration(span(time))?;
+        v.StartAnimation(h!("Offset"), &way)?;
+        crate::glass::zoom(&v, Some(0.6), 1.25, time)?;
+        shine(&v, &[(0.0, 0.0), (0.12, 1.0), (0.45, 0.7), (1.0, 0.0)], time)?;
+    }
+    Ok(cloud)
+}
 /// Brightness over time.
 fn shine(v: &SpriteVisual, keys: &[(f32, f32)], time: Duration) -> Result<()> {
     let a = v.Compositor()?.CreateScalarKeyFrameAnimation()?;

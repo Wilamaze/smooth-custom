@@ -373,6 +373,139 @@ fn walks_through_everything() {
         same!(w, high(&w), rest);
     }
 
+    w.at("parts of the bar at the sides");
+    let c = w.a.screens[0].ctx;
+    let pill = Slot::Bar(Island::Pill);
+    w.a.set(|c| {
+        c.bar.dividers = true;
+        c.bar.arrange = smooth_core::config::Arrange::Sides;
+        c.bar.sides.insert(Island::Status, smooth_core::config::Side::Right);
+        c.bar.sides.insert(Island::Pill, smooth_core::config::Side::Left);
+    });
+    w.wait(600);
+    let edge = crate::layout::MARGIN;
+    ok!(w, (w.rect(pill).x - edge).abs() < 1.5 && (w.rect(STATUS).right() - (c.w - edge)).abs() < 1.5, "{:?} {:?} on {}", w.rect(pill), w.rect(STATUS), c.w);
+    w.press(STATUS, |a| matches!(a, Act::Toggle(What::Quick(_))));
+    w.fits(STATUS);
+    w.close();
+    w.at("parts of the bar anywhere");
+    w.a.set(|c| c.bar.arrange = smooth_core::config::Arrange::Free);
+    w.a.open(What::Settings(Page::Bar), None, None);
+    w.wait(600);
+    let drag = |w: &mut Walk, from: (f32, f32), to: (f32, f32)| {
+        w.move_to(from);
+        w.button(true, from);
+        for k in 1..=10 {
+            let t = k as f32 / 10.0;
+            w.move_to((from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t));
+            w.wait(30);
+        }
+        w.button(false, to);
+        w.wait(600);
+    };
+    // Also the pill, which stays in its row otherwise.
+    for slot in [STATUS, pill] {
+        let r = w.rect(slot);
+        for (x, want) in [(4.0, edge), (c.w - 4.0, c.w - edge - r.w)] {
+            let r = w.rect(slot);
+            drag(&mut w, (r.x + 24.0, r.cy()), (x, r.cy()));
+            let now = w.rect(slot);
+            ok!(w, (now.x - want).abs() < 2.0, "{slot:?} is at {now:?}, not at {want}");
+            ok!(w, w.a.shown.held.is_none() && w.a.unsaved.config | w.a.st.cfg.bar.spots.contains_key(&Island::Pill), "nobody wrote it down");
+        }
+    }
+    for (a, b) in [(STATUS, pill), (STATUS, APPS), (pill, APPS)] {
+        let (a, b) = (w.rect(a), w.rect(b));
+        ok!(w, a.right() <= b.x || b.right() <= a.x, "{a:?} lies on {b:?}");
+    }
+    w.close();
+    w.a.set(|c| {
+        c.bar.arrange = smooth_core::config::Arrange::Together;
+        (c.bar.dividers, c.bar.gap) = (false, 20.0);
+        c.bar.sides.clear();
+        c.bar.spots.clear();
+    });
+    w.wait(400);
+    w.a.set(|c| c.bar.gap = smooth_core::config::Bar::GAP);
+
+    w.at("a bin, a folder and a line on the bar");
+    let was = w.a.st.cfg.bar.pins.clone();
+    let folder = std::env::temp_dir().join(format!("smooth-walk-files-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&folder);
+    for f in ["one.txt", "two.txt"] {
+        let _ = std::fs::write(folder.join(f), f);
+    }
+    let shelf = smooth_core::tasks::folder_id(&folder.to_string_lossy());
+    let notepad = "C:\\Windows\\System32\\notepad.exe".to_string();
+    let pins = vec![notepad.clone(), smooth_core::tasks::new_line(&[]), shelf.clone(), smooth_core::tasks::BIN.to_string()];
+    let all = pins.clone();
+    w.a.set(move |c| c.bar.pins = Some(all));
+    w.a.act(Act::LinePin, w.a.keyboard());
+    w.wait(900);
+    same!(w, w.a.st.pins().len(), 5);
+    ok!(w, w.a.st.bin.is_some(), "nobody looked into the bin");
+    let app = |id: &str| { let id = id.to_string(); move |a: &Act| matches!(a, Act::App(x) if *x == id) };
+    w.press(APPS, app(&shelf));
+    w.wait(500);
+    same!(w, w.a.panel(), Some(&What::Files(folder.to_string_lossy().into_owned())));
+    same!(w, w.what(Slot::Pop).is_some() && w.what(APPS) == Some(What::Island(Island::Apps)), true, "it does not float");
+    w.fits(Slot::Pop);
+    let files = {
+        let s = w.a.screens[0].surface(Slot::Pop).unwrap();
+        s.page.order().into_iter().filter(|p| s.page.spot(*p).is_some_and(|s| s.take.is_some())).count()
+    };
+    same!(w, files, 2);
+    w.close();
+    w.at("files over the bar");
+    crate::drop::FILES.store(true, std::sync::atomic::Ordering::Relaxed);
+    let at = w.find(APPS, app(&shelf));
+    let (h, at) = {
+        let s = &w.a.screens[0];
+        (s.input, (s.m.x + (at.0 * s.scale) as i32, s.m.y + (at.1 * s.scale) as i32))
+    };
+    for on in [false, true] {
+        w.a.set(|c| c.bar.drop_files = on);
+        let kept = w.a.st.stash.items.len();
+        w.a.dragged(h, Some(at));
+        w.wait(200);
+        same!(w, w.a.st.aim, on.then(|| shelf.clone()));
+        w.a.dropped(h, vec![format!("C:\\walk-{on}.txt")], None);
+        w.wait(200);
+        same!(w, (w.a.st.aim.clone(), w.a.st.stash.items.len() > kept), (None, !on), "it went to the wrong place");
+        w.a.dragged(h, None);
+    }
+    w.a.set(|c| c.bar.drop_files = false);
+    w.close();
+    w.at("off the bar");
+    for on in [false, true] {
+        w.a.set(|c| c.bar.drag_off = on);
+        w.wait(200);
+        let at = w.find(APPS, app(&notepad));
+        drag(&mut w, at, (at.0, at.1 - 220.0));
+        same!(w, w.a.st.pins().contains(&notepad), !on);
+        ok!(w, w.a.shown.tip.is_none(), "the hint stays");
+    }
+    w.a.set(move |c| (c.bar.drag_off, c.bar.pins) = (false, was));
+    let _ = std::fs::remove_dir_all(folder);
+    w.close();
+
+    w.at("the bar goes with a key");
+    w.a.tool_key(smooth_platform::keys::HIDE);
+    w.wait(500);
+    same!(w, w.a.screens[0].side, Side::Gone);
+    w.a.tool_key(smooth_platform::keys::HIDE);
+    w.wait(700);
+    same!(w, w.a.screens[0].side, Side::Here);
+    for wave in smooth_core::config::Wave::ALL {
+        w.a.set(|c| c.bar.wave = *wave);
+        w.wait(150);
+        let r = w.rect(APPS);
+        w.move_to((r.cx(), r.cy()));
+        w.wait(100);
+    }
+    w.a.set(|c| c.bar.wave = smooth_core::config::Wave::Normal);
+    w.close();
+
     w.at("small buttons");
     let arrows = |w: &Walk| {
         let s = w.a.screens[0].surface(STATUS).unwrap();
