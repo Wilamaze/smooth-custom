@@ -797,6 +797,7 @@ fn walks_through_everything() {
     w.press(Slot::Note, |a| matches!(a, Act::NoteDismiss(9)));
     w.wait(500);
     ok!(w, w.a.shown.note.is_none() && w.what(Slot::Note).is_none(), "it cannot be sent away");
+    // The pointer is still where that was, and nobody moves it.
     w.a.toast(note(10, "And once more"));
     w.wait(5200);
     ok!(w, w.a.shown.note.is_none() && w.a.st.toast.is_none(), "it does not leave by itself");

@@ -249,6 +249,8 @@ pub struct App {
     listening: Option<String>,
     /// The program whose call is being followed, and how loud it was just now, the newest first.
     following: Option<String>,
+    /// Where the pointer was when a notification came in at the corner.
+    pub note_at: (i32, i32),
     talk: [[f32; 3]; 2],
     used: (String, i64),
     /// The last notification shown, and when.
@@ -376,6 +378,7 @@ impl App {
             visible: true,
             listening: None,
             following: None,
+            note_at: (0, 0),
             talk: [[0.0; 3]; 2],
             used: (String::new(), util::now()),
             said: (String::new(), Instant::now()),
@@ -1826,7 +1829,11 @@ impl App {
         // It stays on the screen where it came. Not over a video, nor in a game.
         let at = self.shown.note.as_ref().map(|p| p.monitor).filter(|m| self.screen(*m).is_some_and(|s| !s.guest)).unwrap_or_else(|| self.here());
         let free = !self.game && !self.covered.contains(&at);
+        let there = self.shown.note.is_some();
         self.shown.note = (self.st.in_corner() && free).then(|| Panel { what: What::Note, monitor: at, from: Rect::default(), owner: None });
+        if !there && self.shown.note.is_some() {
+            self.note_at = self.pointer();
+        }
         for n in 0..self.screens.len() {
             let id = self.screens[n].m.id;
             let full = self.covered.contains(&id) || self.game && self.covered.is_empty();

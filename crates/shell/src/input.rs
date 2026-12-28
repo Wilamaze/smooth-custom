@@ -140,6 +140,11 @@ impl App {
         match &self.grab {
             Grab::None => {
                 self.point(n, Some((x, y)));
+                // One that comes up under a pointer nobody moves goes in its time all the same.
+                let far = (sx - self.note_at.0).abs().max((sy - self.note_at.1).abs()) > 3;
+                if far && matches!(self.hover, Some((_, Slot::Note, _))) {
+                    self.hold_note(true);
+                }
                 self.point_clip();
             }
             Grab::Press { slot, place, x: px, y: py, tile: Some(id), button: Button::Left, .. } => {
@@ -341,6 +346,13 @@ impl App {
         }
     }
 
+    /// A notification at the corner stays while somebody points at it.
+    fn hold_note(&mut self, on: bool) {
+        if let Some(t) = self.st.toast.as_mut().filter(|t| t.held.is_some() != on && self.shown.note.is_some()) {
+            t.hold(on);
+            self.dirty |= topic::PILL;
+        }
+    }
     /// The pointer is at a point of screen `n`, or has left it.
     pub fn point(&mut self, n: usize, at: Option<(f32, f32)>) {
         let win = self.screens[n].input;
@@ -355,9 +367,8 @@ impl App {
             return;
         }
         let was = std::mem::replace(&mut self.hover, hit);
-        if let Some(t) = self.st.toast.as_mut().filter(|_| self.shown.note.is_some()) {
-            t.hold(matches!(hit, Some((_, Slot::Note, _))));
-            self.dirty |= topic::PILL;
+        if !matches!(hit, Some((_, Slot::Note, _))) {
+            self.hold_note(false);
         }
         // Another surface than before: that one loses its highlight.
         if let Some((w, slot, _)) = was.filter(|w| hit.is_none_or(|h| (h.0, h.1) != (w.0, w.1))) {
