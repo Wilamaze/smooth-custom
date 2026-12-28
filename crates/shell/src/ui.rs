@@ -271,7 +271,8 @@ impl<'a, 'p> Ui<'a, 'p> {
             Design::Bubble => 40.0,
             Design::Mosaic => 0.0,
             Design::Equalizer | Design::List => 7.0,
-            _ => 14.0,
+            // A third of its height: small things have small corners, and nothing looks like a pill unless the style is like that.
+            _ => (h * 0.32).min(14.0),
         };
         (q * if self.k > 0.0 { self.k.max(0.4) } else { 0.0 }).min(h / 2.0)
     }
@@ -509,14 +510,8 @@ impl<'a, 'p> Ui<'a, 'p> {
     pub fn segments(&mut self, r: Rect, items: &[(String, bool, Act)]) {
         let c = self.c;
         let (list, full) = (self.d == Design::List, matches!(self.d, Design::Poster | Design::Mosaic));
-        let q = match self.d {
-            Design::Bubble => r.h / 2.0,
-            Design::Mosaic => 0.0,
-            Design::Equalizer => 7.0,
-            _ => 12.0,
-        };
-        // Square when somebody wants everything square.
-        let q = q * self.k.min(1.0);
+        // As round as buttons and fields, and what is chosen as much less as it lies further in.
+        let q = self.small_round(r.h);
         if list {
             self.p.fill(rect(r.x, r.bottom() - 1.0, r.w, 1.0), 0.0, c.line);
         } else {

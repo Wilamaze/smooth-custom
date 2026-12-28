@@ -3,6 +3,7 @@ use super::bar::{limit, utc};
 use super::welcome::mark;
 use crate::state::*;
 use crate::ui::*;
+use smooth_core::color::Color;
 use smooth_core::config::*;
 use smooth_core::date::minutes;
 use smooth_core::i18n::{plural, tr};
@@ -66,37 +67,32 @@ fn page(p: Page) -> (char, &'static str) {
     }
 }
 
-/// What there is on a page, in a few words, and the colour of its sign.
-fn about(p: Page) -> (&'static str, u32) {
+/// What there is on a page, in a few words.
+fn about(p: Page) -> &'static str {
     match p {
-        Page::General => ("Your name, sizes, Windows and volume", 0x7c7f88),
-        Page::Look => ("Style, colours and panels", 0xa855e0),
-        Page::Bar => ("Where it is, how it is arranged and when it hides", 0x2f7ff0),
-        Page::Items => ("What is on the bar, and how it behaves", 0xf0861c),
-        Page::Home => ("Start, search and what the pill opens", 0x2fae5a),
-        Page::Alerts => ("What you are told, and for how long", 0xe5484d),
-        Page::Keys => ("Keys, Alt+Tab and windows", 0x5b606b),
-        Page::Feeds => ("Your town, its units and shared calendars", 0x1e9fd4),
-        Page::Ai => ("How much is left of your plans", 0x6259dc),
-        Page::Privacy => ("What stays here and what goes online", 0x14958a),
-        Page::Story => ("What each version brought", 0xdb4c8b),
-        Page::About => ("Version and updates", 0x7c7f88),
+        Page::General => "Your name, sizes, Windows and volume",
+        Page::Look => "Style, colours and panels",
+        Page::Bar => "Where it is, how it is arranged and when it hides",
+        Page::Items => "What is on the bar, and how it behaves",
+        Page::Home => "Start, search and what the pill opens",
+        Page::Alerts => "What you are told, and for how long",
+        Page::Keys => "Keys, Alt+Tab and windows",
+        Page::Feeds => "Your town, its units and shared calendars",
+        Page::Ai => "How much is left of your plans",
+        Page::Privacy => "What stays here and what goes online",
+        Page::Story => "What each version brought",
+        Page::About => "Version and updates",
     }
 }
-/// The sign of a page: white on a colour of its own, so that one finds it without reading.
-fn sign(ui: &Ui, p: Page, r: Rect) {
-    let white = smooth_core::color::rgb(0xffffff);
-    let col = smooth_core::color::rgb(about(p).1);
-    let q = ui.lit_round(r.w * 0.3);
-    ui.p.fill_gradient(r, q, &[(0.0, col.mix(white, 0.14)), (1.0, col)], false);
-    if p == Page::Bar {
-        // A screen with something at its lower edge.
-        let s = r.w * 0.56;
-        let b = r.center(s, s * 0.84);
-        ui.p.stroke(b, 2.0, 1.2, white);
-        return ui.p.fill(rect(b.x + b.w * 0.22, b.bottom() - b.h * 0.36, b.w * 0.56, b.h * 0.18), 1.0, white);
+/// The sign of a page: all of the same size and with lines of the same weight.
+fn sign(ui: &Ui, p: Page, r: Rect, col: Color) {
+    if p != Page::Bar {
+        return ui.p.icon(page(p).0, r, 16.0, col);
     }
-    ui.p.icon(page(p).0, r, r.w * 0.58, white);
+    // A screen with a bar at its lower edge.
+    let b = r.center(15.0, 12.0);
+    ui.p.stroke(b, if ui.lit_round(1.0) > 0.0 { 2.5 } else { 0.0 }, 1.1, col);
+    ui.p.fill(rect(b.x + 3.5, b.bottom() - 4.0, b.w - 7.0, 1.6), 0.8, col);
 }
 
 pub fn draw(ui: &mut Ui, p: Page) {
@@ -104,7 +100,7 @@ pub fn draw(ui: &mut Ui, p: Page) {
     let mut a = ui.p.area();
     let mut nav = a.cut_left(NAV).inset(12.0, 14.0);
     let mut top = nav.cut_top(46.0);
-    top.cut_left(8.0);
+    top.cut_left(10.0);
     mark(ui, top.cut_left(22.0).center(20.0, 20.0));
     top.cut_left(10.0);
     ui.text(smooth_core::APP, top, 15.0, 600, c.text);
@@ -121,7 +117,7 @@ pub fn draw(ui: &mut Ui, p: Page) {
         if let Some(i) = Page::GROUPS.iter().position(|g| *g == x) {
             let r = nav.cut_top(apart);
             if names {
-                ui.text(GROUPS[i], rect(r.x + 10.0, r.bottom() - 21.0, r.w - 20.0, 18.0), 12.0, 500, c.dim);
+                ui.text(GROUPS[i], rect(r.x + 12.0, r.bottom() - 22.0, r.w - 24.0, 18.0), 12.0, 500, c.dim);
             }
         }
         let r = nav.cut_top(line).inset(0.0, 1.5);
@@ -131,10 +127,10 @@ pub fn draw(ui: &mut Ui, p: Page) {
             ui.p.fill(r, ui.lit_round(10.0), c.track);
         }
         ui.spot(r, name, 10.0, Act::Open(What::Settings(x))).role = Role::Radio(on);
-        let mut q = r.inset(8.0, 0.0);
-        let k = (line - 9.0).clamp(16.0, 23.0);
-        sign(ui, x, q.cut_left(23.0).center(k, k));
-        q.cut_left(10.0);
+        // Signs, names of groups and the search all begin on the same line.
+        let mut q = r.inset(12.0, 0.0);
+        sign(ui, x, q.cut_left(16.0), if on { c.accent } else { c.dim });
+        q.cut_left(12.0);
         ui.text(name, q, 13.0, if on { 600 } else { 400 }, c.text);
         if x == Page::About && ui.st.update.newer().is_some() {
             ui.p.circle(r.right() - 14.0, r.cy(), 3.5, c.accent);
@@ -144,10 +140,9 @@ pub fn draw(ui: &mut Ui, p: Page) {
     let mut a = a.inset(26.0, 16.0);
     let mut head = a.cut_top(48.0);
     ui.icon_button(head.cut_right(34.0).offset(0.0, -4.0).center(32.0, 32.0), g::CLOSE, tr("Close"), Act::Close);
-    let (name, words) = if find.is_empty() { (page(p).1, about(p).0) } else { ("Search results", "From all pages") };
+    let (name, words) = if find.is_empty() { (page(p).1, about(p)) } else { ("Search results", "From all pages") };
     ui.text(name, head.cut_top(27.0), 20.0, 600, c.text);
     ui.text(words, head.cut_top(19.0), 12.5, 400, c.dim);
-    a.cut_top(6.0);
     // In a wide window the rows would be so long that one loses the line.
     let a = rect(a.x + ((a.w - WIDEST) / 2.0).max(0.0).floor(), a.y, a.w.min(WIDEST), a.h);
     // Measure the page by laying it out without painting.
@@ -203,6 +198,10 @@ impl<'u, 'a, 'p> List<'u, 'a, 'p> {
     /// The rows of a page, or of every page those that somebody is looking for.
     fn all(&mut self, p: Page) {
         if self.find.is_empty() {
+            // These begin with a card, and not with the name of a section.
+            if matches!(p, Page::Look | Page::Story) {
+                self.a.cut_top(14.0);
+            }
             return rows(self, p);
         }
         for p in Page::ALL {
@@ -226,10 +225,11 @@ impl<'u, 'a, 'p> List<'u, 'a, 'p> {
         }
     }
     fn heading(&mut self, s: &str) {
-        self.apart(10.0);
-        let r = self.a.cut_top(30.0);
+        // Further from what is above it than from its own rows, and in line with the title of the page.
+        self.apart(0.0);
+        let r = self.a.cut_top(44.0);
         if !self.dry {
-            self.ui.text(s, r.inset(4.0, 0.0), 12.5, 600, self.ui.c.dim);
+            self.ui.text(s, rect(r.x, r.bottom() - 28.0, r.w, 20.0), 13.0, 600, self.ui.c.text);
         }
     }
     /// Whether a row is to be shown: every word is somewhere in it, or in where it is.
@@ -294,9 +294,9 @@ impl<'u, 'a, 'p> List<'u, 'a, 'p> {
         } else {
             self.ui.text(title, rect(q.x, q.y + 11.0, w, 20.0), 13.5, 400, c.text);
             if more > 0.0 {
-                self.ui.para(sub, rect(q.x, q.y + 32.0, w, 18.0 + more), 12.0, c.faint);
+                self.ui.para(sub, rect(q.x, q.y + 32.0, w, 18.0 + more), 12.0, c.dim);
             } else {
-                self.ui.text(sub, rect(q.x, q.y + 31.0, w, 18.0), 12.0, 400, c.faint);
+                self.ui.text(sub, rect(q.x, q.y + 31.0, w, 18.0), 12.0, 400, c.dim);
             }
         }
         Some(if below { rect(r.x, r.y + words - 4.0, r.w, 36.0) } else { r })
@@ -476,11 +476,11 @@ impl<'u, 'a, 'p> List<'u, 'a, 'p> {
             return;
         }
         self.apart(0.0);
-        let w = self.a.w - 8.0;
+        let w = self.a.w;
         let h = self.ui.p.shared().measure(s, 12.0, 400, Some(w)).1;
         let r = self.a.cut_top(h + 16.0);
         if !self.dry {
-            self.ui.para(s, rect(r.x + 4.0, r.y + 7.0, w, h), 12.0, self.ui.c.dim);
+            self.ui.para(s, rect(r.x, r.y + 8.0, w, h), 12.0, self.ui.c.dim);
         }
     }
 }

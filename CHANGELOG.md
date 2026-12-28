@@ -9,7 +9,8 @@ This version is about making the bar your own. Nobody's settings change, and eve
 
 ### Changed
 
-- The settings are tidier: what belongs together is on one card, pages are in groups with signs in colour, and nothing is there twice. "Bar" is where it is and when it hides, "Apps and widgets" is what is on it, and "Start and home" are one page.
+- The settings are tidier: what belongs together is on one card, pages are in groups, small words are easier to read, and nothing is there twice. "Bar" is where it is and when it hides, "Apps and widgets" is what is on it, and "Start and home" are one page.
+- Buttons, fields and choices have corners that fit their size, in all panels. Styles that are square or round stay that way, and so do the corners you chose.
 
 ### New
 
