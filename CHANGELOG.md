@@ -3,6 +3,16 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 3.1.1
+
+### New
+
+- A power button next to the clock, to lock the PC, let it sleep, sign out, restart or shut down. Off until you switch it on under Apps and widgets.
+
+### Changed
+
+- The Recycle Bin on the bar always takes files that are dropped on it. Until now that needed "Drop files on apps", and without it they went to the stash.
+
 ## 3.1.0
 
 More to choose from. Nobody's settings change, and everything new is off until you switch it on.

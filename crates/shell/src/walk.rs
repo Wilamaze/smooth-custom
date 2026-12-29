@@ -475,6 +475,21 @@ fn walks_through_everything() {
         w.a.dragged(h, None);
     }
     w.a.set(|c| c.bar.drop_files = false);
+    // The bin takes them without being told to.
+    let at = w.find(APPS, app(smooth_core::tasks::BIN));
+    let at = {
+        let s = &w.a.screens[0];
+        (s.m.x + (at.0 * s.scale) as i32, s.m.y + (at.1 * s.scale) as i32)
+    };
+    let kept = w.a.st.stash.items.len();
+    w.a.dragged(h, Some(at));
+    w.wait(200);
+    same!(w, w.a.st.aim.as_deref(), Some(smooth_core::tasks::BIN));
+    ok!(w, matches!(w.a.shown.tip.as_ref().map(|t| &t.what), Some(What::Tip(t)) if t.contains("Recycle Bin")), "it does not say what will happen");
+    w.a.dropped(h, vec!["C:\\walk.txt".into()], None);
+    w.wait(200);
+    same!(w, (w.a.st.aim.clone(), w.a.st.stash.items.len()), (None, kept), "it was kept instead");
+    w.a.dragged(h, None);
     w.close();
     w.at("off the bar");
     for on in [false, true] {
@@ -777,6 +792,19 @@ fn walks_through_everything() {
     w.press(Slot::Bar(Island::Alerts), |a| matches!(a, Act::NotesClear));
     w.wait(500);
     ok!(w, w.a.panel().is_none() && bar(&w, Island::Alerts).is_none(), "it stays with nothing in it");
+
+    w.at("the power button");
+    w.a.set(|c| c.bar.power = true);
+    w.wait(400);
+    let power = |a: &Act| matches!(a, Act::Open(What::Menu(Menu::Power)));
+    w.press(Slot::Bar(Island::Clock), power);
+    w.wait(300);
+    same!(w, w.what(Slot::Menu), Some(What::Menu(Menu::Power)));
+    w.fits(Slot::Menu);
+    // The same button closes it.
+    w.press(Slot::Bar(Island::Clock), power);
+    w.wait(300);
+    ok!(w, w.a.shown.menu.is_none(), "it stays open");
 
     w.at("a notification in the corner");
     w.a.set(|c| (c.alerts.corner, c.alerts.seconds) = (true, 4));

@@ -264,7 +264,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "bar-parts" | "bar-call" => {
             let b = &mut st.cfg.bar;
-            (b.search, b.task_view, b.own_clock, b.alerts, b.call_bars) = (true, true, true, true, true);
+            (b.search, b.task_view, b.own_clock, b.alerts, b.call_bars, b.power) = (true, true, true, true, true, true);
             if name == "bar-call" {
                 busy(st);
                 (st.sound.mic_muted, st.downloads) = (false, vec![]);
@@ -359,6 +359,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "menu" => What::Menu(Menu::App("Notes".into())),
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
+        "menu-power" => What::Menu(Menu::Power),
         "menu-language" => What::Menu(Menu::Language),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
         "tip" => What::Tip("Visual Studio Code".into()),

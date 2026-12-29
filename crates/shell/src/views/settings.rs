@@ -723,7 +723,7 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Show names while pointing"), "", bar.labels, |c| c.bar.labels ^= true);
             l.toggle("Show windows while pointing", "Small pictures of what an app has open", bar.previews, |c| c.bar.previews ^= true);
             l.toggle(tr("Middle-click to close an app"), tr("Closes all its windows instead of opening a new one"), bar.middle_click_closes, |c| c.bar.middle_click_closes ^= true);
-            l.toggle("Drop files on apps", "To open them there. On a folder they are copied, on the Recycle Bin deleted", bar.drop_files, |c| c.bar.drop_files ^= true);
+            l.toggle("Drop files on apps", "To open them there. On a folder they are copied", bar.drop_files, |c| c.bar.drop_files ^= true);
             l.toggle("Drag an app off the bar to remove it", "Far enough away, it goes in a puff", bar.drag_off, |c| c.bar.drag_off ^= true);
             for id in &bar.hidden_apps {
                 let k = id.clone();
@@ -734,7 +734,7 @@ fn rows(l: &mut List, p: Page) {
             l.toggle("Task View button", "All windows and desktops of Windows", bar.task_view, |c| c.bar.task_view ^= true);
             let bin = smooth_core::tasks::BIN.to_string();
             let on = st.pins().contains(&bin);
-            l.switch("Recycle Bin", "Shows whether there is something in it", on, if on { Act::Unpin(bin) } else { Act::Pin(bin) });
+            l.switch("Recycle Bin", "Drop files on it to throw them away. A click opens it", on, if on { Act::Unpin(bin) } else { Act::Pin(bin) });
             l.button("Folder", "One click shows the newest files in it", "Add", Act::FolderPin);
             l.button("Divider", "A thin line, to keep groups of apps apart", "Add", Act::LinePin);
             l.note("Drag them where you want them. A right-click takes them off again.");
@@ -742,6 +742,7 @@ fn rows(l: &mut List, p: Page) {
             l.toggle("Date next to the clock", "", cfg.general.date, |c| c.general.date ^= true);
             l.toggle("Weather next to the clock", "Once you have chosen a town", bar.sky, |c| c.bar.sky ^= true);
             l.toggle("Settings button", "The cog next to the clock", bar.cog, |c| c.bar.cog ^= true);
+            l.toggle("Power button", "Next to the clock: lock, sleep, restart, shut down", bar.power, |c| c.bar.power ^= true);
             l.toggle("Clock as its own part", "Apart from the quick settings, so each can go where you like", bar.own_clock, |c| {
                 c.bar.own_clock ^= true;
                 c.bar.settle();

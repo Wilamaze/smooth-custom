@@ -418,6 +418,8 @@ pub struct Bar {
     pub tray_pins: Vec<String>,
     /// The button for the settings next to the clock.
     pub cog: bool,
+    /// Next to it, the one to lock the PC, let it sleep or shut it down.
+    pub power: bool,
     /// The part that comes during a call in Discord.
     pub calls: bool,
     /// The keys that mute in Discord itself, like `Ctrl+Shift+M`. Empty: mute the microphone for every program.
@@ -749,6 +751,7 @@ impl Default for Bar {
             start_pins: None,
             tray_pins: vec![],
             cog: true,
+            power: false,
             calls: true,
             call_keys: String::new(),
             downloads: true,
@@ -1088,7 +1091,7 @@ mod tests {
         let old = Config::parse("[bar]\norder = [\"pill\", \"status\", \"apps\"]\n[home]\nlists = false\n[look]\ntint = 0.5");
         for c in [&old, &Config::default()] {
             let b = &c.bar;
-            assert!(!b.search && !b.task_view && !b.own_clock && !b.alerts && !b.upright && !b.call_bars);
+            assert!(!b.power && !b.search && !b.task_view && !b.own_clock && !b.alerts && !b.upright && !b.call_bars);
             assert!(!c.look.unfold && !c.home.tiles && !c.home.tinted && !c.alerts.corner);
             assert!(!b.order.contains(&Island::Clock) && !b.order.contains(&Island::Alerts));
             assert!(![Tile::Vpn, Tile::Hotspot, Tile::Airplane, Tile::Displays].iter().any(|t| b.tiles.contains(t)));

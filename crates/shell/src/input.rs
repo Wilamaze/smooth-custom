@@ -1715,12 +1715,13 @@ impl App {
     /// What on the bar a file is held over, and what would happen to it there.
     fn take_aim(&mut self, n: usize, at: Option<(f32, f32)>) {
         use smooth_core::tasks::{extra, Extra};
-        let wanted = self.st.cfg.bar.drop_files && crate::drop::FILES.load(Relaxed);
-        let over = at.filter(|_| wanted).and_then(|(x, y)| {
+        let files = crate::drop::FILES.load(Relaxed);
+        let over = at.filter(|_| files).and_then(|(x, y)| {
             let (slot, place) = self.screens[n].hit(&self.st, x, y)?;
             let (s, r) = self.screens[n].spot(slot, place?)?;
             match &s.act {
-                Act::App(id) if slot == Slot::Bar(Island::Apps) => Some((id.clone(), r)),
+                // That is what a bin is for, whatever the apps next to it do.
+                Act::App(id) if slot == Slot::Bar(Island::Apps) && (self.st.cfg.bar.drop_files || extra(id) == Some(Extra::Bin)) => Some((id.clone(), r)),
                 _ => None,
             }
         });

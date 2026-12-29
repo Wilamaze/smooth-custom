@@ -406,6 +406,9 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             if st.cfg.bar.cog {
                 chunk(f, tr("Settings"), String::new(), Act::Toggle(What::Settings(Page::General)), &mut |f| f.icon(g::SETTINGS, 15.0, c.dim));
             }
+            if st.cfg.bar.power {
+                chunk(f, tr("Power"), String::new(), Act::Open(What::Menu(Menu::Power)), &mut |f| f.icon(g::POWER, 15.0, c.dim));
+            }
             f.gap(6.0);
             return;
         }

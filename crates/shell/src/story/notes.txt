@@ -5,6 +5,10 @@
 - Quick settings has Wi-Fi, sound, brightness and small buttons you choose yourself.
 - Everything can look the way you like. Begin with Settings, Appearance.
 
+# 3.1.1 | Power button and Recycle Bin
+- Settings, Apps and widgets: a power button next to the clock, to lock the PC, let it sleep, sign out, restart or shut down.
+- The Recycle Bin on the bar always takes files that are dropped on it, without another setting.
+
 # 3.1.0 | More to choose from
 > tiles
 - All of this is off until you switch it on, and none of your choices has changed.
