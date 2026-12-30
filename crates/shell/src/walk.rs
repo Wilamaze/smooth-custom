@@ -844,7 +844,9 @@ fn walks_through_everything() {
     let task = w.a.st.tasks.iter().find(|t| smooth_core::tasks::extra(&t.id).is_none()).cloned();
     if let Some(t) = task {
         use smooth_core::jumps::{Group, Jump};
-        w.a.open(What::Menu(Menu::App(t.id.clone())), None, None);
+        // Menus come up where the pointer is, not where the panels do.
+        let screen = w.a.screens[0].m.id;
+        w.a.open_menu(What::Menu(Menu::App(t.id.clone())), screen, 400.0, 400.0);
         w.a.st.jumps = vec![Group { title: String::new(), jumps: vec![Jump { label: "New private window".into(), exe: "x".into(), args: "--private".into() }] }];
         w.a.dirty |= topic::ALL;
         w.wait(600);
