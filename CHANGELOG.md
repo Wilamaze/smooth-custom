@@ -3,6 +3,33 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 3.2.0
+
+Your choices stay as they are. Apart from the fuller menus, what is new is off until you switch it on.
+
+### New
+
+- A right-click on an app on the bar shows what the app offers itself: a private window in browsers, your folders in the file explorer, and
+  the files it opened last. What you seldom need is behind "More…". It can be switched off under Apps and widgets.
+- The music can have a panel of its own, with a large cover, what else plays and how loud each app is. A click on the song opens it, and
+  the home panel then has no player. Choose "Music" at "A click on the song opens", under Start and home.
+- Icons can wear badges, such as the number of unread messages, and show how far a copy or a download is. Under Apps and widgets.
+- The banners of Windows can stay away while Smooth shows your notifications. Calls, alarms and reminders keep theirs. Under Notifications.
+- Notifications can stay quiet while your screen is shared or recorded, or on a projector. Under Notifications.
+- A finished download can wait in the pill for a moment, to be opened or dragged where you need it. Under Notifications.
+- Copy the text in a screenshot or another picture. Windows reads it on your PC, and nothing is sent anywhere.
+- The small buttons for airplane mode, the hotspot and the VPN switch these now. Before, they only opened the settings of Windows.
+- Hibernate is in the power menu, on PCs where Windows can do it.
+
+### Fixed
+
+- Smooth no longer keeps Windows writing to the disk while there are notifications. That could be a lot within minutes.
+- Notifications that have run out, or were only meant until the last restart, are no longer listed.
+- A click on a notification of Discord, and of many other programs, leads to the chat it is about. Until now it only brought the window.
+- Sleep works on PCs with Modern Standby.
+- Alt+Tab goes by which window you used last. One that stays on top no longer comes first, and one you just minimized comes back first.
+- Store games in full screen are on the bar and in Alt+Tab, and some overlays no longer make the bar go away.
+
 ## 3.1.1
 
 ### New

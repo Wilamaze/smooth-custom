@@ -102,7 +102,12 @@ pub fn draw(ui: &mut Ui, i: Island) {
         let s = ui.spot(a, &whole.0, a.h / 2.0, whole.1);
         s.alt = Act::Open(What::Menu(Menu::Bar));
         s.detail = detail(st, i);
-        s.take = st.shot.map(|s| s.id).filter(|_| i == Island::Pill && st.pill() == Pill::Shot);
+        s.take = match st.pill() {
+            _ if i != Island::Pill => None,
+            Pill::Shot => st.shot.map(|s| s.id),
+            Pill::Toast => st.toast.as_ref().filter(|t| matches!(t.to, To::File(_))).map(|_| super::widgets::FROM_TOAST),
+            _ => None,
+        };
         // Without words on it, it says them when pointed at.
         s.tip = match i {
             Island::Ai if st.cfg.ai.detail == Detail::Rings => Some(s.detail.clone()),
@@ -147,7 +152,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
             },
             Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
             Pill::Code => (format!("{}: {}", tr("Copy"), st.code.as_ref()?.digits), Act::CopyCode),
-            Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(What::Home)),
+            Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(super::home::song_opens(st))),
             _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
         }),
         Island::Memory => w("Memory"),
@@ -165,6 +170,10 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
     }
 }
 
+/// Open it, or show where a program is that has come from the internet.
+pub fn file(f: &str) -> Act {
+    if smooth_core::downloads::is_program(f) { Act::Reveal(f.into()) } else { Act::Url(f.into()) }
+}
 /// A notification in words, and where a click on it leads.
 fn said(t: &Toast) -> (String, Act) {
     let act = match &t.to {
@@ -172,6 +181,7 @@ fn said(t: &Toast) -> (String, Act) {
         To::Thread(id) => Act::Agent(id.clone()),
         To::Update => Act::Open(What::Update),
         To::Spaces => Act::SpaceOpen(usize::MAX),
+        To::File(f) => file(f),
     };
     (format!("{}: {}. {}", t.note.app, t.note.title, t.note.body), act)
 }
@@ -181,7 +191,7 @@ fn from(ui: &Ui, n: &smooth_platform::notify::Note, r: Rect) {
         _ if !n.aumid.is_empty() || n.face.is_some() => ui.sender(n, r),
         Some(picked) => ui.p.fill(r.inset(2.0, 2.0), ui.lit_round(9.0), picked),
         None if n.app == smooth_core::APP => super::welcome::mark(ui, r.center(26.0, 26.0)),
-        None => ui.p.icon(g::BELL, r, 20.0, ui.c.dim),
+        None => ui.p.icon(if n.app == "Downloads" { g::DOWNLOAD } else { g::BELL }, r, 20.0, ui.c.dim),
     }
 }
 
@@ -214,7 +224,7 @@ pub fn note(ui: &mut Ui) {
     }
     // How long it is still there runs around the way to close it.
     let b = rect(all.w - 46.0, 14.0, 32.0, 32.0);
-    ui.out.sprites.push(Sprite { key: "fuse".into(), r: b.center(30.0, 30.0), draw: Drawn::Fuse(t.left(), c.accent, c.track), magnify: false });
+    ui.out.sprites.push(Sprite { key: "fuse".into(), r: b.center(30.0, 30.0), draw: Drawn::Fuse(t.left(), c.accent, c.track), badge: None, magnify: false });
     ui.icon_button(b.center(24.0, 24.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id)).glow = Some(12.0);
 }
 
@@ -555,7 +565,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     f.gap(5.0);
     f.add(SLOT, |ui, r| {
         let a = r.center(36.0, 32.0);
-        ui.out.sprites.push(Sprite { key: START.into(), r: a.center(icon, icon), draw: Drawn::Mark, magnify: true });
+        ui.out.sprites.push(Sprite { key: START.into(), r: a.center(icon, icon), draw: Drawn::Mark, badge: None, magnify: true });
         let s = ui.spot(a, tr("Start"), 11.0, Act::Toggle(What::Start));
         // Growing says enough. There is nothing behind an icon.
         s.glow = None;
@@ -566,7 +576,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
         if on {
             f.add(SLOT, |ui, r| {
                 let a = r.center(36.0, 32.0);
-                ui.out.sprites.push(Sprite { key: key.into(), r: a.center(icon, icon), draw: Drawn::Sign(glyph, c.text), magnify: true });
+                ui.out.sprites.push(Sprite { key: key.into(), r: a.center(icon, icon), draw: Drawn::Sign(glyph, c.text), badge: None, magnify: true });
                 let s = ui.spot(a, name, 11.0, act);
                 s.glow = None;
                 s.alt = Act::Open(What::Menu(Menu::Bar));
@@ -584,7 +594,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
                 s.drag = Some(t.id.clone());
                 s.pic = s.drag.clone();
-                ui.out.sprites.push(Sprite { key: t.id.clone(), r: r.center(4.0, 22.0), draw: Drawn::Rule(c.text.alpha(0.3)), magnify: false });
+                ui.out.sprites.push(Sprite { key: t.id.clone(), r: r.center(4.0, 22.0), draw: Drawn::Rule(c.text.alpha(0.3)), badge: None, magnify: false });
             });
             continue;
         }
@@ -609,12 +619,30 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             let full = format!("{}{}", t.id, crate::icons::FULL);
             let own = if t.id == smooth_core::tasks::BIN && st.bin.is_some_and(|b| b.items > 0) { &full } else { &t.id };
             let key = st.cfg.bar.icons.get(&t.id).unwrap_or(own);
+            let badge = st.badge(t);
+            let progress = st.progress(t);
+            if let Some(p) = progress {
+                s.tip = Some(format!("{name} · {}", smooth_core::i18n::percent(p.percent)));
+            }
             let draw = match ui.st.icon(key) {
                 Some(b) => Drawn::Icon(b, 1.0),
                 None => Drawn::Letter(name),
             };
-            ui.out.sprites.push(Sprite { key: t.id.clone(), r: pic, draw, magnify: true });
-            if !t.windows.is_empty() {
+            ui.out.sprites.push(Sprite { key: t.id.clone(), r: pic, draw, badge, magnify: true });
+            if let Some(p) = progress {
+                // A line below it that fills up.
+                use smooth_platform::tray::Pace;
+                let col = match p.pace {
+                    Pace::Going => c.accent,
+                    Pace::Paused => c.warn,
+                    Pace::Failed => c.bad,
+                };
+                let line = |w: f32| rect(pic.x, r.bottom() - 6.0, w, 3.2);
+                let mut add = |key: String, w, col| ui.out.sprites.push(Sprite { key, r: line(w), draw: Drawn::Dot(col), badge: None, magnify: false });
+                // Each goes beneath the ones before.
+                add(format!("far:{}", t.id), (pic.w * p.percent as f32 / 100.0).max(4.0), col);
+                add(format!("all:{}", t.id), pic.w, c.text.alpha(0.18));
+            } else if !t.windows.is_empty() {
                 // A dot says that it is open. Under the pointer the page stretches it into a bar.
                 let col = if alert {
                     c.warn
@@ -623,7 +651,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 } else {
                     c.faint
                 };
-                ui.out.sprites.push(Sprite { key: format!("{DOTS}{}", t.id), r: rect(r.cx() - DOT / 2.0, r.bottom() - 6.4, DOT, DOT), draw: Drawn::Dot(col), magnify: false });
+                ui.out.sprites.push(Sprite { key: format!("{DOTS}{}", t.id), r: rect(r.cx() - DOT / 2.0, r.bottom() - 6.4, DOT, DOT), draw: Drawn::Dot(col), badge: None, magnify: false });
             }
         });
     }

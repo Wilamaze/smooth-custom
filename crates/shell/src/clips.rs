@@ -384,11 +384,16 @@ impl App {
     // Dragging it into another program.
 
     pub fn take_out(&mut self, id: u64, scale: f32) {
-        let from = |n: u64| {
-            let e = self.st.shelf.as_ref()?.1.as_ref()?.as_ref()?.0.get(n as usize)?;
-            Some(StashItem { id, at: 0, pinned: false, kind: StashKind::Files(vec![e.path.clone()]), picture: None })
+        use crate::views::widgets::{FROM_DOWNLOADS, FROM_SHELF, FROM_TOAST};
+        let file = |p: &String| Some(StashItem { id, at: 0, pinned: false, kind: StashKind::Files(vec![p.clone()]), picture: None });
+        let found = match (id, &self.st.toast) {
+            (FROM_TOAST, Some(crate::state::Toast { to: crate::state::To::File(f), .. })) => file(f),
+            (FROM_TOAST, _) => None,
+            (FROM_DOWNLOADS.., _) => self.st.downloads.get((id - FROM_DOWNLOADS) as usize).and_then(|d| file(d.file.as_ref()?)),
+            (FROM_SHELF.., _) => || -> Option<StashItem> { file(&self.st.shelf.as_ref()?.1.as_ref()?.as_ref()?.0.get((id - FROM_SHELF) as usize)?.path) }(),
+            _ => self.st.stash.get(id).cloned(),
         };
-        let Some(item) = id.checked_sub(crate::views::widgets::FROM_SHELF).map_or_else(|| self.st.stash.get(id).cloned(), from) else { return };
+        let Some(item) = found else { return };
         let load = match &item.kind {
             StashKind::Text(t) | StashKind::Code { code: t, .. } => Load::Text(t.clone()),
             StashKind::Files(f) => Load::Files(f.clone()),

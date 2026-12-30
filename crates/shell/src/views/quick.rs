@@ -572,6 +572,33 @@ fn main(ui: &mut Ui, mut a: Rect) {
     }
 }
 
+const HOTSPOT: &str = smooth_platform::hotspot::PAGE;
+const VPN: &str = smooth_platform::vpn::PAGE;
+const AIRPLANE: &str = "ms-settings:network-airplanemode";
+/// Lets go of the VPN that is connected, or connects the only one there is. Of several, Windows has the list.
+fn dial(n: &smooth_platform::net::Net) -> (char, &'static str, Option<bool>, Act) {
+    if let Some((_, on)) = &n.dialing {
+        return (g::VPN, "VPN …", Some(*on), Act::None);
+    }
+    let on = n.vpns.iter().find(|v| v.connected);
+    let act = match (on, &n.vpns[..]) {
+        (Some(v), _) => Act::Vpn(v.name.clone(), false),
+        (None, [v]) => Act::Vpn(v.name.clone(), true),
+        _ => Act::Url(VPN.into()),
+    };
+    (g::VPN, "VPN", (!n.vpns.is_empty()).then_some(on.is_some()), act)
+}
+/// The page of Windows about it, on a right click.
+fn behind(t: Tile) -> Option<&'static str> {
+    Some(match t {
+        // How warm it is and when it comes by itself.
+        Tile::NightLight => "ms-settings:nightlight",
+        Tile::Vpn => VPN,
+        Tile::Hotspot => HOTSPOT,
+        Tile::Airplane => AIRPLANE,
+        _ => return None,
+    })
+}
 /// A small button: its picture, its name, whether it is on, and what it does.
 fn shortcut(ui: &Ui, t: Tile) -> (char, &'static str, Option<bool>, Act) {
     let (st, c) = (ui.st, ui.c);
@@ -603,10 +630,10 @@ fn shortcut(ui: &Ui, t: Tile) -> (char, &'static str, Option<bool>, Act) {
         Tile::Explorer => (g::FOLDER, "Files", None, url("explorer.exe")),
         Tile::Weather => (g::SUN, tr("Weather"), None, if st.weather.is_some() { Act::Open(What::Weather) } else { Act::Open(What::Settings(Page::Feeds)) }),
         Tile::Sleep => (g::MOON, tr("Sleep"), None, Act::Session(Session::Sleep)),
-        // Windows lets nobody else switch these, so they lead to its own page.
-        Tile::Vpn => (g::VPN, "VPN", None, url("ms-settings:network-vpn")),
-        Tile::Hotspot => (g::HOTSPOT, "Hotspot", None, url("ms-settings:network-mobilehotspot")),
-        Tile::Airplane => (g::PLANE, "Airplane mode", None, url("ms-settings:network-airplanemode")),
+        // Where there is nothing to switch, these lead to the page Windows has for it.
+        Tile::Vpn => dial(&st.net),
+        Tile::Hotspot => (g::HOTSPOT, "Hotspot", st.net.hotspot, st.net.hotspot.map_or(url(HOTSPOT), |on| Act::Hotspot(!on))),
+        Tile::Airplane => (g::PLANE, "Airplane mode", st.net.airplane, st.net.airplane.map_or(url(AIRPLANE), |on| Act::Airplane(!on))),
         Tile::Displays => (g::SCREEN, "Displays", None, url("ms-settings:display")),
     }
 }
@@ -647,11 +674,8 @@ fn shortcuts(ui: &mut Ui, mut a: Rect) {
             let Some(t) = it.next() else { break 'all };
             let (gl, l, on, act) = shortcut(ui, *t);
             small(ui, r, gl, l, on, act);
-            if *t == Tile::NightLight {
-                // How warm it is and when it comes by itself.
-                if let Some(s) = ui.out.spots.last_mut() {
-                    s.alt = Act::Url("ms-settings:nightlight".into());
-                }
+            if let (Some(page), Some(s)) = (behind(*t), ui.out.spots.last_mut()) {
+                s.alt = Act::Url(page.into());
             }
         }
         a.cut_top(between);
@@ -868,12 +892,21 @@ fn mixer_height(st: &State) -> f32 {
     28.0 + session_height(st) + 12.0
 }
 
-fn sessions(ui: &mut Ui, mut a: Rect) {
-    let (st, c) = (ui.st, ui.c);
-    if st.sound.sessions.is_empty() {
+type Heard = (smooth_platform::audio::Session, String, String);
+/// All but the player whose volume is above them already.
+pub(super) fn beside_player(st: &State) -> Vec<Heard> {
+    let own = st.track.as_ref().and_then(|_| st.player_sound()).map(|s| st.family(&s.exe)).unwrap_or_default();
+    st.mixer().into_iter().filter(|m| !own.contains(&m.0.exe)).collect()
+}
+fn sessions(ui: &mut Ui, a: Rect) {
+    volumes(ui, a, ui.st.mixer())
+}
+pub(super) fn volumes(ui: &mut Ui, mut a: Rect, all: Vec<Heard>) {
+    let c = ui.c;
+    if all.is_empty() {
         ui.text(tr("Nothing is playing"), a.cut_top(40.0).inset(4.0, 0.0), 13.0, 400, c.faint);
     }
-    for (s, name, icon) in st.mixer() {
+    for (s, name, icon) in all {
         let mut r = a.cut_top(50.0).inset(4.0, 2.0);
         let i = r.cut_left(32.0).center(28.0, 28.0);
         if icon.is_empty() {

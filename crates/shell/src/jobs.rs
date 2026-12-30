@@ -29,6 +29,16 @@ pub enum Msg {
     Face(Option<String>, Option<Pixels>),
     Players(Vec<os::media::Player>),
     Levels([f32; os::audio::BANDS]),
+    /// This one did not want to hear of a click on its notification.
+    Unheard(String),
+    /// Whether Windows can read the words in a picture here.
+    Reads(bool),
+    /// What it has read in one.
+    Words(Option<String>),
+    /// The numbers of apps from the Store.
+    Numbers(smooth_platform::badges::Numbers),
+    /// What an app has opened last, or where Explorer has been. The number tells for which menu that was asked.
+    Jumps(u32, smooth_core::jumps::Group),
     /// How loud you are in a call, and the others.
     Talk([f32; 2]),
     Sound(os::audio::Sound),
@@ -640,6 +650,16 @@ pub fn choose_icon(link: &Link, id: String) {
             link.send(Msg::ChosenIcon(id, p));
         }
     });
+}
+
+/// Reading is part of Windows and stays on this computer.
+pub fn reads(link: &Link) {
+    let link = link.clone();
+    thread("reads", move || link.send(Msg::Reads(os::ocr::ready())));
+}
+pub fn words(link: &Link, path: String) {
+    let link = link.clone();
+    thread("words", move || link.send(Msg::Words(os::ocr::read(&path).ok().map(|l| smooth_core::stash::read_text(&l)))));
 }
 
 #[cfg(test)]

@@ -45,6 +45,7 @@ pub fn picture(name: &str) -> Option<&'static [u8]> {
         "tools" => include_bytes!("story/tools.jpg"),
         "arrange" => include_bytes!("story/arrange.jpg"),
         "tiles" => include_bytes!("story/tiles.jpg"),
+        "music" => include_bytes!("story/music.jpg"),
         "map" => include_bytes!("story/map.jpg"),
         _ => return None,
     })

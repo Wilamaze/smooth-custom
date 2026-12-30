@@ -24,6 +24,8 @@ pub struct Download {
     pub speed: f64,
     pub done: bool,
     pub place: String,
+    /// The file, once it is there.
+    pub file: Option<String>,
 }
 impl Download {
     pub fn part(&self) -> Option<f32> {
@@ -77,8 +79,19 @@ impl Tracker {
             k.found = s;
         }
         let going = |k: &&Known| k.done.is_some() || k.grew.is_some_and(|t| now - t < if k.found.total.is_some() { STILL_STEAM } else { STILL });
-        self.0.iter().filter(going).map(|k| Download { name: k.found.name.clone(), have: k.found.have, total: k.found.total, speed: k.speed, done: k.done.is_some(), place: k.found.place.clone() }).collect()
+        self.0.iter().filter(going).map(|k| Download { name: k.found.name.clone(), have: k.found.have, total: k.found.total, speed: k.speed, done: k.done.is_some(), place: k.found.place.clone(), file: k.done.filter(|_| k.found.total.is_none()).map(|_| k.found.result.clone()) }).collect()
     }
+}
+
+/// The one that has become done since, with a file to show for it.
+pub fn finished<'a>(was: &[Download], now: &'a [Download]) -> Option<&'a Download> {
+    now.iter().find(|d| d.file.is_some() && !was.iter().any(|w| w.file == d.file))
+}
+/// Does opening it run something? Then it is only shown in its folder.
+pub fn is_program(file: &str) -> bool {
+    const RUNS: [&str; 22] =
+        ["exe", "msi", "msix", "msixbundle", "appx", "appxbundle", "appinstaller", "bat", "cmd", "com", "scr", "pif", "ps1", "vbs", "js", "jse", "wsf", "hta", "jar", "reg", "lnk", "url"];
+    file.rsplit_once('.').is_some_and(|(_, e)| RUNS.contains(&e.to_ascii_lowercase().as_str()))
 }
 
 /// The name of the file that this one will be, if a browser is still writing it.
@@ -119,6 +132,14 @@ mod tests {
     use super::*;
     fn file(name: &str, have: u64) -> Found {
         Found { key: name.into(), name: name.into(), have, total: None, place: "d".into(), result: name.into() }
+    }
+    #[test]
+    fn what_has_come_is_told_once() {
+        let one = |file: Option<&str>| Download { name: "a".into(), have: 1, total: None, speed: 0.0, done: file.is_some(), place: String::new(), file: file.map(str::to_string) };
+        let (going, done) = ([one(None)], [one(Some("C:\\a.pdf"))]);
+        assert_eq!(finished(&going, &done), Some(&done[0]));
+        assert_eq!((finished(&done, &done), finished(&[], &going)), (None, None));
+        assert!(is_program("C:\\Setup.EXE") && is_program("x.msi") && !is_program("a.pdf") && !is_program("exe"));
     }
     #[test]
     fn only_what_grows_is_a_download() {

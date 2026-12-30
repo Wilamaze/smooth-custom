@@ -416,6 +416,10 @@ pub struct Bar {
     pub start_pins: Option<Vec<String>>,
     /// Persistent notification icon identities, in the order they were pinned.
     pub tray_pins: Vec<String>,
+    /// What an app offers itself is in its menu, such as a private window or its last files.
+    pub jumps: bool,
+    /// Icons wear the badges of their apps, and show how far a copy or a download is.
+    pub badges: bool,
     /// The button for the settings next to the clock.
     pub cog: bool,
     /// Next to it, the one to lock the PC, let it sleep or shut it down.
@@ -515,6 +519,8 @@ pub struct Home {
     pub focus_minutes: i64,
     /// Laid out in tiles: timer, to-dos, how the PC is doing, the week.
     pub tiles: bool,
+    /// The music has a panel of its own, which a click on the song opens, and is not in this one.
+    pub apart: bool,
     /// The large player has the colour of the cover.
     pub tinted: bool,
 }
@@ -646,6 +652,12 @@ pub struct Alerts {
     pub muted: Vec<String>,
     /// They come in at the corner of the screen, not in the pill.
     pub corner: bool,
+    /// Keep the banners of Windows off the screen meanwhile.
+    pub only_ours: bool,
+    /// Nothing comes up while others can see the screen.
+    pub quiet_shared: bool,
+    /// A finished download waits for a moment, to be opened or dragged away.
+    pub finished: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -750,6 +762,8 @@ impl Default for Bar {
             icons: BTreeMap::new(),
             start_pins: None,
             tray_pins: vec![],
+            jumps: true,
+            badges: false,
             cog: true,
             power: false,
             calls: true,
@@ -778,7 +792,7 @@ impl Default for Bar {
 }
 impl Default for Home {
     fn default() -> Self {
-        Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, lists: true, focus_minutes: 25, tiles: false, tinted: false }
+        Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, lists: true, focus_minutes: 25, tiles: false, apart: false, tinted: false }
     }
 }
 impl Default for WeatherCfg {
@@ -793,7 +807,7 @@ impl Default for SearchCfg {
 }
 impl Default for Alerts {
     fn default() -> Self {
-        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![], corner: false }
+        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![], corner: false, only_ours: false, quiet_shared: false, finished: false }
     }
 }
 impl Default for Games {
@@ -936,6 +950,10 @@ impl Config {
         };
         c.repair();
         c
+    }
+    /// Without ours, those of Windows are all there is.
+    pub fn hides_banners(&self) -> bool {
+        self.alerts.in_pill && self.alerts.only_ours
     }
     /// Does anything need the notifications of other programs? If not, nobody reads them.
     pub fn reads_notifications(&self) -> bool {
@@ -1087,13 +1105,14 @@ mod tests {
         assert_eq!((c.bar.spots.len(), c.bar.spots[&Island::Apps], c.bar.gap, c.bar.hide_after), (2, 1.0, 0.0, 5000));
     }
     #[test]
-    fn what_came_with_3_1_is_off_until_somebody_wants_it() {
+    fn what_came_with_3_1_and_3_2_is_off_until_somebody_wants_it() {
         let old = Config::parse("[bar]\norder = [\"pill\", \"status\", \"apps\"]\n[home]\nlists = false\n[look]\ntint = 0.5");
         for c in [&old, &Config::default()] {
             let b = &c.bar;
             assert!(!b.power && !b.search && !b.task_view && !b.own_clock && !b.alerts && !b.upright && !b.call_bars);
             assert!(!c.look.unfold && !c.home.tiles && !c.home.tinted && !c.alerts.corner);
             assert!(!b.order.contains(&Island::Clock) && !b.order.contains(&Island::Alerts));
+            assert!(!b.badges && !c.home.apart && !c.alerts.only_ours && !c.alerts.quiet_shared && !c.alerts.finished && !c.hides_banners());
             assert!(![Tile::Vpn, Tile::Hotspot, Tile::Airplane, Tile::Displays].iter().any(|t| b.tiles.contains(t)));
         }
         let mut c = old.clone();

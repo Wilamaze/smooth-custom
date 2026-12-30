@@ -125,6 +125,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Update
         }
         "clips" | "clips-pictures" | "clips-search" | "clips-empty" | "shot" | "pill-shot" => {
+            st.reads = Some(true);
             copy(st);
             if name.ends_with("pictures") {
                 st.sort = Sort::Pictures;
@@ -262,6 +263,19 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.cfg.bar.spots.insert(Island::Status, 1.0);
             What::Settings(Page::Bar)
         }
+        "badges" => {
+            use os::tray::{Pace, Progress};
+            st.cfg.bar.badges = true;
+            let ids: Vec<(String, isize)> = st.tasks.iter().filter(|t| !t.windows.is_empty()).map(|t| (t.id.to_lowercase(), t.windows[0])).collect();
+            st.numbers = [(ids[0].0.clone(), "3".to_string()), (ids[1].0.clone(), "12".into())].into();
+            st.progress = [(ids[2].1, Progress { percent: 60, pace: Pace::Going })].into();
+            return Some(vec![]);
+        }
+        "arrived" => {
+            let note = os::notify::Note { app: "Downloads".into(), title: "Holiday plan.pdf".into(), body: "Downloaded. A click opens it".into(), ..Default::default() };
+            (st.toast, st.code) = (Some(Toast { to: To::File("C:\\Holiday plan.pdf".into()), ..Toast::new(note, 15) }), None);
+            return Some(vec![]);
+        }
         "bar-parts" | "bar-call" => {
             let b = &mut st.cfg.bar;
             (b.search, b.task_view, b.own_clock, b.alerts, b.call_bars, b.power) = (true, true, true, true, true, true);
@@ -285,6 +299,14 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "tinted" => {
             (st.cfg.home.tinted, st.big_music) = (true, true);
+            What::Home
+        }
+        "song" => {
+            st.cfg.home.apart = true;
+            What::Music
+        }
+        "day" => {
+            st.cfg.home.apart = true;
             What::Home
         }
         "corner" => {
@@ -357,9 +379,23 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             busy(st);
             What::Widget(if name == "call" { Island::Call } else { Island::Downloads })
         }
+        "menu-browser" | "menu-explorer" => {
+            use smooth_core::jumps::{Group, Jump};
+            let jump = |label: &str, exe: &str, args: &str| Jump { label: label.into(), exe: exe.into(), args: args.into() };
+            st.jumps = if name == "menu-browser" {
+                vec![Group { title: String::new(), jumps: vec![jump("New private window", "x", "--private")] }, Group { title: "Recent".into(), jumps: ["Garden plan.pdf", "Letter to Ola.pdf"].map(|f| jump(f, "", f)).to_vec() }]
+            } else {
+                vec![Group { title: "Folders".into(), jumps: ["Desktop", "Downloads", "Documents", "Pictures", "Recipes"].map(|f| jump(f, f, "")).to_vec() }]
+            };
+            What::Menu(Menu::App("Notes".into()))
+        }
+        "menu-more" => What::Menu(Menu::More("Notes".into())),
         "menu" => What::Menu(Menu::App("Notes".into())),
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
-        "menu-power" => What::Menu(Menu::Power),
+        "menu-power" => {
+            st.hibernates = true;
+            What::Menu(Menu::Power)
+        }
         "menu-language" => What::Menu(Menu::Language),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
         "tip" => What::Tip("Visual Studio Code".into()),
@@ -570,6 +606,9 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
         }
         for s in &out.sprites {
             draw_sprite(p, &pal, &s.draw, s.r);
+            if let Some(b) = &s.badge {
+                b.draw(p, b.place(s.r));
+            }
         }
         for (r, c) in out.wave.into_iter().chain(out.talk.into_iter().flatten()) {
             for i in 0..5 {
@@ -760,6 +799,11 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         wireless: true,
         bars: 3,
         wifi: Some(true),
+        airplane: Some(false),
+        hotspot: Some(false),
+        vpns: vec![os::vpn::Vpn { name: "Office".into(), connected: true }],
+        dialing: None,
+        switched: 0,
         scanning: false,
         bluetooth: Some(true),
         networks: vec![wifi("Lighthouse", 90, true, true, true), wifi("Harbour Guest", 70, false, false, false), wifi("Library", 40, true, false, false)],
@@ -790,7 +834,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         body: body.into(),
         at: utc - ago,
         face: None,
-        link: None,
+        ..Default::default()
     };
     st.notes = vec![
         note(1, "Mail", "MSEdge", "Olek Kowal", "Are we still on for tomorrow? I can bring the prints.", 240),
@@ -846,7 +890,7 @@ fn busy(st: &mut State) {
     st.call = Some(Call { exe: "Notes".into(), since: ago, quiet: false, voice: None, deaf: false, muted: false, leaving: false });
     st.sound.mic_muted = true;
     st.sound.sessions.push(os::audio::Session { exe: "Notes".into(), volume: 0.55, muted: false, playing: true });
-    let one = |name: &str, have, total, speed, done| smooth_core::downloads::Download { name: name.into(), have, total, speed, done, place: "C:\\".into() };
+    let one = |name: &str, have, total, speed, done| smooth_core::downloads::Download { name: name.into(), have, total, speed, done, place: "C:\\".into(), file: done.then(|| "C:\\notes.pdf".into()) };
     st.downloads = vec![one("Hades II", 7_300_000_000, Some(17_800_000_000), 41e6, false), one("lecture-07.mp4", 245_000_000, None, 12e6, false), one("notes.pdf", 1_200_000, None, 0.0, true)];
 }
 

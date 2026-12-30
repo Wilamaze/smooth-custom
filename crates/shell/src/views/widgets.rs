@@ -97,6 +97,9 @@ fn files(ui: &mut Ui, mut a: Rect, p: &str) {
 }
 /// These are not from the stash: which one it is of what the folder shows.
 pub const FROM_SHELF: u64 = 1 << 40;
+/// What the pill tells of, and which one it is of the downloads.
+pub const FROM_TOAST: u64 = 1 << 41;
+pub const FROM_DOWNLOADS: u64 = 1 << 42;
 
 fn title(ui: &mut Ui, a: &mut Rect, s: &str, right: &str) {
     let mut h = a.cut_top(24.0);
@@ -205,10 +208,14 @@ pub fn draw(ui: &mut Ui, w: &What) {
         }
         Island::Downloads => {
             title(ui, &mut a, "Downloads", "");
-            for d in st.downloads.iter().take(5) {
+            for (n, d) in st.downloads.iter().take(5).enumerate() {
                 let r = a.cut_top(68.0).inset(0.0, 3.0);
                 ui.card(r);
-                ui.spot(r, &format!("{}, {}", d.name, so_far(d)), ui.round(), Act::Url(d.place.clone()));
+                let act = d.file.as_ref().map_or(Act::Url(d.place.clone()), |f| super::bar::file(f));
+                let s = ui.spot(r, &format!("{}, {}", d.name, so_far(d)), ui.round(), act);
+                if let Some(f) = &d.file {
+                    (s.alt, s.take) = (Act::Open(What::Menu(Menu::File(f.clone()))), Some(FROM_DOWNLOADS + n as u64));
+                }
                 let mut q = r.inset(12.0, 0.0);
                 let ring = q.cut_left(38.0);
                 progress(ui, ring, 16.0, 3.4, d);

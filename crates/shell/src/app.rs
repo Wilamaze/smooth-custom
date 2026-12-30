@@ -11,7 +11,7 @@ use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::Color;
-use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, Theme};
+use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, Theme, Tile};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::map;
@@ -44,6 +44,10 @@ pub enum Tick {
     Pill,
     /// The ring of a notification gets shorter.
     Fuse,
+    /// Does a banner that was put away have to come back?
+    Banner,
+    /// Has a program come forward that was told of a click?
+    Answer,
     Windows,
     /// Is anything covering a screen?
     Look,
@@ -249,6 +253,17 @@ pub struct App {
     listening: Option<String>,
     /// The program whose call is being followed, and how loud it was just now, the newest first.
     following: Option<String>,
+    /// Which menu the last question for an app's files belongs to.
+    menu_turn: u32,
+    /// The windows by when they were used, the last one first.
+    pub recent: Vec<isize>,
+    /// Goes on as long as this is here.
+    numbers: Option<Sender<()>>,
+    /// How many times a radio was switched here.
+    pub switched: u32,
+    banner: smooth_core::banner::Banner,
+    /// Who was told of a click, and what was in front then.
+    pub unanswered: Option<(String, isize)>,
     /// Where the pointer was when a notification came in at the corner.
     pub note_at: (i32, i32),
     talk: [[f32; 3]; 2],
@@ -378,6 +393,12 @@ impl App {
             visible: true,
             listening: None,
             following: None,
+            menu_turn: 0,
+            recent: vec![],
+            numbers: None,
+            switched: 0,
+            banner: Default::default(),
+            unanswered: None,
             note_at: (0, 0),
             talk: [[0.0; 3]; 2],
             used: (String::new(), util::now()),
@@ -624,12 +645,12 @@ impl App {
         } else {
             self.cancel(Tick::Bin);
         }
-        let look = self.st.cfg.bar.downloads && !self.game && self.visible;
+        let look = (self.st.cfg.bar.downloads || self.st.cfg.alerts.finished) && !self.game && self.visible;
         if look != std::mem::replace(&mut self.looking, look) {
             let _ = self.to.downloads.send(look);
         }
         // The second hand: a running timer, or a song that is being looked at.
-        let home = self.shown.panel.as_ref().is_some_and(|p| matches!(p.what, What::Home));
+        let home = self.shown.panel.as_ref().is_some_and(|p| matches!(p.what, What::Home | What::Music));
         let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
         let running = self.st.timer.as_ref().filter(|t| t.paused.is_none()).map(|t| t.left());
         if let Some(left) = running {
@@ -687,7 +708,7 @@ impl App {
                 if self.st.timer.as_ref().is_some_and(|t| t.paused.is_none() && t.left().is_zero()) {
                     self.timer_done();
                 }
-                self.dirty |= topic::TIMER | if self.shown.panel.as_ref().is_some_and(|p| matches!(p.what, What::Home)) { topic::MEDIA } else { 0 };
+                self.dirty |= topic::TIMER | if self.shown.panel.as_ref().is_some_and(|p| matches!(p.what, What::Home | What::Music)) { topic::MEDIA } else { 0 };
             }
             Tick::Stats => {
                 let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
@@ -720,6 +741,16 @@ impl App {
                 }
                 self.shot_expires();
                 self.dirty |= topic::PILL | topic::NOTES;
+            }
+            Tick::Banner => {
+                if self.banner.missed() {
+                    wins::let_banner();
+                }
+            }
+            Tick::Answer => {
+                if let Some((id, _)) = self.unanswered.take().filter(|u| u.1 == wins::foreground()) {
+                    self.show(&id);
+                }
             }
             Tick::Fuse => {
                 if let Some((p, t)) = self.shown.note.as_ref().zip(self.st.toast.as_ref().filter(|t| t.held.is_none())) {
@@ -1069,10 +1100,14 @@ impl App {
     }
     /// Another window came to the front.
     fn activated(&mut self) {
-        let h = wins::root_owner(wins::foreground());
+        let front = wins::foreground();
+        let h = wins::root_owner(front);
         if self.screens.iter().any(|s| s.input == h) || h == 0 {
             return;
         }
+        // A window can belong to another one and still have a place of its own in the list.
+        let own = self.st.wins.iter().any(|w| w.hwnd == front);
+        smooth_core::tasks::used(&mut self.recent, if own { front } else { h });
         if self.st.active != h {
             self.screen_time();
             self.st.active = h;
@@ -1104,7 +1139,7 @@ impl App {
                 let (new, n) = (st.track.as_ref().map(|t| &t.title) != t.as_ref().map(|t| &t.title), st.track.as_ref().map_or(0, |t| t.others.len()));
                 st.track = t;
                 self.dirty |= topic::MEDIA;
-                if self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home) {
+                if self.shown.panel.as_ref().is_some_and(|p| matches!(p.what, What::Home | What::Music)) {
                     if n != self.st.track.as_ref().map_or(0, |t| t.others.len()) {
                         self.dirty |= topic::ALL;
                     }
@@ -1124,6 +1159,12 @@ impl App {
                 let flat = v == [0.0; os::audio::BANDS];
                 for s in self.screens.iter().filter(|s| flat || s.has_wave()) {
                     s.levels(&v, Duration::from_millis(60));
+                }
+            }
+            Msg::Jumps(turn, g) => {
+                if turn == self.menu_turn && matches!(self.shown.menu.as_ref().map(|p| &p.what), Some(What::Menu(Menu::App(_)))) && !g.jumps.is_empty() {
+                    st.jumps.push(g);
+                    self.dirty |= topic::VIEW;
                 }
             }
             Msg::Talk(v) => {
@@ -1155,7 +1196,10 @@ impl App {
                     self.notched();
                 }
             }
-            Msg::Net(n) => {
+            Msg::Net(mut n) => {
+                if n.switched < self.switched {
+                    n.keep_switches(&st.net);
+                }
                 if st.net != n {
                     st.net = n;
                     self.dirty |= topic::NET;
@@ -1189,7 +1233,12 @@ impl App {
                 }
             }
             Msg::Downloads(v) => {
+                let new = smooth_core::downloads::finished(&st.downloads, &v).cloned();
                 st.downloads = v;
+                if let Some(d) = new {
+                    self.downloaded(d);
+                }
+                let st = &self.st;
                 self.dirty |= topic::DOWNLOADS;
                 if st.downloads.is_empty() && self.panel() == Some(&What::Widget(Island::Downloads)) {
                     self.close(true);
@@ -1203,6 +1252,35 @@ impl App {
                 if self.game {
                     self.after(Tick::Windows, 40);
                 }
+            }
+            Msg::Windows(wins::Change::Banner) => {
+                // If nobody can say what it was about, it comes back.
+                if self.banner.shown(Instant::now()) {
+                    wins::let_banner();
+                }
+                self.later(Tick::Banner, 2500);
+            }
+            Msg::Numbers(all) => {
+                st.numbers = all;
+                self.dirty |= topic::APPS;
+            }
+            Msg::Reads(yes) => {
+                st.reads = Some(yes);
+                self.dirty |= topic::LISTS;
+            }
+            Msg::Words(found) => match found {
+                None => self.say("Windows could not read it", "The language of the text may be missing in Windows"),
+                Some(t) if t.is_empty() => self.say("There is no text in it", ""),
+                Some(t) => {
+                    if self.copy(&t) {
+                        let line = t.lines().next().unwrap_or_default().to_string();
+                        self.say("Text copied", &line);
+                    }
+                }
+            },
+            Msg::Unheard(id) => {
+                self.unanswered = None;
+                self.show(&id);
             }
             Msg::Windows(wins::Change::Moved) => self.after(Tick::Look, 60),
             Msg::Windows(wins::Change::Bubble(h)) => {
@@ -1644,6 +1722,7 @@ impl App {
         let g = &self.st.cfg.general;
         let on = !self.run.trial;
         if on && g.replace_taskbar {
+            self.listen();
             taskbar::hide();
             self.after(Tick::Cover, 500);
             // Better before there is a tray host of ours in between, but not at any price.
@@ -1744,6 +1823,7 @@ impl App {
         }
         st.attention.retain(|h| owner.contains_key(h));
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
+        self.recent.retain(|h| wins::exists(*h));
         self.activated();
         // The last window of the app that is being looked at is gone, so there is nothing to look at.
         if matches!(self.panel(), Some(What::Windows(id)) if !self.st.owner.values().any(|o| o == id)) {
@@ -2078,13 +2158,22 @@ impl App {
                     jobs::recent(&self.link);
                 }
             }
-            What::Clips => self.open_clips(),
+            What::Clips => {
+                self.can_read();
+                self.open_clips();
+            }
+            What::Shot => self.can_read(),
             What::Home => {
                 // Whether the tabs that played before are still there.
                 let _ = self.to.media.send(media::Cmd::Look);
                 self.st.day = self.st.today();
                 self.st.now = util::local_now();
                 // For the volume of the player.
+                self.st.heard = Instant::now();
+                let _ = self.to.audio.send(audio::Cmd::Watch(true));
+            }
+            What::Music => {
+                let _ = self.to.media.send(media::Cmd::Look);
                 self.st.heard = Instant::now();
                 let _ = self.to.audio.send(audio::Cmd::Watch(true));
             }
@@ -2098,7 +2187,8 @@ impl App {
                     }
                     Quick::Main => {
                         self.st.night = os::night::on();
-                        let _ = self.to.net.send(net::Cmd::Refresh);
+                        let has = |t| self.st.cfg.bar.tiles.contains(&t);
+                        let _ = self.to.net.send(net::Cmd::Watch(has(Tile::Hotspot), has(Tile::Vpn)));
                     }
                     _ => {}
                 }
@@ -2246,8 +2336,46 @@ impl App {
             self.dirty |= topic::VIEW;
         }
     }
+    /// Find out what an app has to offer for its menu. Its files and folders come a moment later.
+    fn offers(&mut self, id: String) {
+        use smooth_core::jumps::{has_private, has_recent, private, Group, Jump};
+        use smooth_core::tasks::{extra, EXPLORER};
+        self.menu_turn = self.menu_turn.wrapping_add(1);
+        self.st.jumps = vec![];
+        if !self.st.cfg.bar.jumps || extra(&id).is_some() || id.starts_with("steam:") {
+            return;
+        }
+        let own: Vec<&wins::Win> = self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd).is_some_and(|o| *o == id)).collect();
+        // An app that is pinned by its path has its list under the name its windows go by.
+        let mut names = vec![id.clone()];
+        for w in &own {
+            if !w.aumid.is_empty() && !names.iter().any(|n| n.eq_ignore_ascii_case(&w.aumid)) {
+                names.push(w.aumid.clone());
+            }
+        }
+        let mut all = names.iter().map(|n| smooth_platform::jumps::read(n)).find(|g| !g.is_empty()).unwrap_or_default();
+        let app = self.st.app(&id).map(|a| a.target.clone());
+        let exe = own.iter().map(|w| w.exe.clone()).chain(app).chain([id.clone()]).find_map(|e| private(&e).map(|p| (e, p)));
+        if let Some((exe, args)) = exe.filter(|e| e.0.contains(":\\") && !has_private(&all)) {
+            all.push(Group { title: String::new(), jumps: vec![Jump { label: "New private window".into(), exe, args: args.into() }] });
+        }
+        let recent = !has_recent(&all);
+        self.st.jumps = all;
+        let (link, turn) = (self.link.clone(), self.menu_turn);
+        if id.eq_ignore_ascii_case(EXPLORER) {
+            util::thread("folders", move || link.send(crate::jobs::Msg::Jumps(turn, Group { title: "Folders".into(), jumps: smooth_platform::jumps::folders(8) })));
+        } else if recent {
+            util::thread("documents", move || {
+                let files = names.iter().map(|n| smooth_platform::jumps::recent(n)).find(|v| !v.is_empty()).unwrap_or_default();
+                link.send(crate::jobs::Msg::Jumps(turn, Group { title: tr("Recent").into(), jumps: smooth_core::jumps::documents(files) }))
+            });
+        }
+    }
     pub fn open_menu(&mut self, what: What, monitor: isize, x: f32, y: f32) {
         self.clear_tray_menu();
+        if let What::Menu(Menu::App(id)) = &what {
+            self.offers(id.clone());
+        }
         self.shown.tip = None;
         self.cancel(Tick::Tip);
         self.focus = None;
@@ -2279,6 +2407,13 @@ impl App {
             notify::Event::All(v, new) => {
                 self.st.notes_denied = false;
                 self.st.notes = v;
+                if !new.is_empty() {
+                    self.banner.told(Instant::now());
+                }
+                // Even from an app that is muted. The banner may be a moment behind.
+                if self.st.notes.iter().any(|n| n.asks && new.contains(&n.id)) && !wins::let_banner() {
+                    self.banner.asked(Instant::now());
+                }
                 // Pictures of people go when their messages do.
                 let notes = &self.st.notes;
                 self.st.icons.borrow_mut().retain(|k, _| k.strip_prefix(FACE).is_none_or(|p| notes.iter().any(|n| n.face.as_ref().is_some_and(|f| f.path == p))));
@@ -2288,10 +2423,38 @@ impl App {
                 }
             }
         }
+        self.banners();
         self.dirty |= topic::NOTES;
     }
+    /// Badges are only looked for while somebody wants to see them.
+    pub fn listen(&mut self) {
+        let on = self.st.cfg.bar.badges && !self.run.trial && !self.run.hands_off;
+        tray::listen(on);
+        if on != self.numbers.is_some() {
+            self.numbers = on.then(|| smooth_platform::badges::start(self.link.post(Msg::Numbers)));
+        }
+        if !on {
+            self.st.badges.clear();
+            self.st.progress.clear();
+            self.st.numbers.clear();
+        }
+    }
+    /// Ask Windows once whether it can read.
+    fn can_read(&mut self) {
+        if self.st.reads.is_none() {
+            jobs::reads(&self.link);
+        }
+    }
+    /// What we show needs no banner of Windows. While we may not read it, there is only the banner.
+    pub fn banners(&self) {
+        let off = self.st.cfg.hides_banners() && !self.st.notes_denied && !self.run.trial && !self.run.hands_off;
+        if wins::NO_BANNERS.swap(off, Relaxed) && !off {
+            wins::let_banner();
+        }
+    }
+    /// Asked when there is something to tell, so nobody has to watch whether others see the screen.
     pub fn quiet(&self) -> bool {
-        self.st.quiet()
+        self.st.quiet() || self.st.cfg.alerts.quiet_shared && smooth_platform::privacy::shared()
     }
     /// Let the pill say something.
     pub fn toast(&mut self, n: notify::Note) {
@@ -2323,7 +2486,7 @@ impl App {
     }
     /// A message of our own.
     pub fn say(&mut self, title: &str, body: &str) {
-        let n = notify::Note { id: 0, app: smooth_core::APP.into(), aumid: String::new(), title: title.into(), body: body.into(), at: util::now(), face: None, link: None };
+        let n = notify::Note { id: 0, app: smooth_core::APP.into(), aumid: String::new(), title: title.into(), body: body.into(), at: util::now(), face: None, ..Default::default() };
         self.st.toast = Some(Toast::new(n, self.st.cfg.alerts.seconds as u64));
         crate::uia::announce(self, &format!("{title} {body}"));
         self.dirty |= topic::NOTES;
@@ -2404,12 +2567,20 @@ impl App {
                 self.st.tray = v;
                 self.dirty |= topic::TRAY;
             }
+            tray::Event::Badges(all) => {
+                self.st.badges = all.into_iter().map(|(w, p)| (w, Bitmap::new(p.w, p.h, p.bgra.clone()))).collect();
+                self.dirty |= topic::APPS;
+            }
+            tray::Event::Progress(all) => {
+                self.st.progress = all;
+                self.dirty |= topic::APPS;
+            }
             tray::Event::Balloon { hwnd, title, body } => {
                 let exe = self.st.tray.iter().find(|i| i.hwnd == hwnd).and_then(|i| util::process_path(tray::owner_pid(i))).unwrap_or_default();
                 let id = self.st.apps.iter().find(|a| a.target.eq_ignore_ascii_case(&exe)).map_or(exe, |a| a.id.clone());
                 if !self.st.cfg.alerts.muted.contains(&id) {
                     let app = self.st.app_name(&id);
-                    self.toast(notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, link: None });
+                    self.toast(notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, ..Default::default() });
                 }
             }
         }
@@ -2492,6 +2663,17 @@ impl App {
         }
     }
     /// A word about a version; a click on it shows more.
+    /// A download is there. It waits for a moment, to be opened or dragged away.
+    fn downloaded(&mut self, d: smooth_core::downloads::Download) {
+        let Some(file) = d.file.filter(|_| self.st.cfg.alerts.finished && !self.quiet()) else { return };
+        self.say(&d.name, if smooth_core::downloads::is_program(&file) { "Downloaded. A click shows it in its folder" } else { "Downloaded. A click opens it" });
+        if let Some(t) = &mut self.st.toast {
+            t.note.app = "Downloads".into();
+            t.to = To::File(file);
+            t.until += Duration::from_secs(9);
+            t.all += Duration::from_secs(9);
+        }
+    }
     fn say_update(&mut self, title: &str, body: &str) {
         self.say(title, body);
         if let Some(t) = &mut self.st.toast {
@@ -2561,6 +2743,8 @@ impl App {
         }
         self.unsaved.config = true;
         self.after(Tick::Save, 400);
+        self.banners();
+        self.listen();
         if was.look != now.look || was.general.language != now.general.language {
             if was.look.font != now.look.font {
                 self.gfx.shared.set_family(&now.look.font);
@@ -2679,6 +2863,7 @@ impl App {
     }
     fn leave(&mut self) {
         self.hang_up();
+        wins::let_banner();
         self.screen_time();
         self.save();
         audio::stop_listening();

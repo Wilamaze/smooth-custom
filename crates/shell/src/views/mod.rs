@@ -59,7 +59,7 @@ pub fn title(st: &State, w: &What) -> String {
     use smooth_core::i18n::tr;
     match w {
         What::Home => tr("Home").into(),
-        What::Player => tr("Music").into(),
+        What::Player | What::Music => tr("Music").into(),
         What::Start => tr("Start").into(),
         What::Code => tr("Login code").into(),
         What::Clips => tr("Clipboard").into(),
@@ -106,6 +106,7 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Downloads) | What::Widget(I::Downloads) => DOWNLOADS,
         What::Widget(_) => VIEW,
         What::Player => MEDIA | ICONS | VIEW,
+        What::Music => MEDIA | SOUND | ICONS | VIEW,
         What::Home => SOUND | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE | LIMITS,
         What::Start => SEARCH | ICONS | APPS | EDIT | VIEW,
         What::Code => PILL | VIEW,
@@ -169,6 +170,7 @@ pub fn key(st: &State, w: &What) -> Key {
         ),
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Player => ("player".into(), String::new()),
+        What::Music => ("music".into(), String::new()),
         What::Home => ("home".into(), if st.cfg.home.tiles { "tiles".into() } else { format!("{:?}{}", st.tab, st.cfg.home.lists) }),
         What::Clips => ("clips".into(), format!("{:?}", st.sort)),
         // The results are chrome, not a list, and the panel changes size: a page change.
@@ -189,6 +191,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Island(i) => bar::size(st, sh, ctx, *i),
         What::Home => home::size(st, ctx),
         What::Player => home::player_size(st),
+        What::Music => home::music_size(st, ctx),
         What::Start => start::size(st, ctx),
         What::Code => bar::CODE_SIZE,
         What::Clips => clips::size(ctx),
@@ -246,6 +249,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Island(i) => bar::draw(ui, *i),
         What::Home => home::draw(ui),
         What::Player => home::player(ui),
+        What::Music => home::music_panel(ui),
         What::Start => start::draw(ui),
         What::Code => bar::code(ui),
         What::Clips => clips::draw(ui),
@@ -294,6 +298,10 @@ pub fn body(ui: &mut Ui, w: &What) {
     match w {
         What::Home => home::body(ui),
         What::Calc | What::Notes | What::Spaces => tools::body(ui, w),
+        What::Music => {
+            let (all, a) = (quick::beside_player(ui.st), ui.p.area());
+            quick::volumes(ui, a, all)
+        }
         What::Start => start::body(ui),
         What::Clips => clips::body(ui),
         What::Quick(q) => quick::body(ui, *q),

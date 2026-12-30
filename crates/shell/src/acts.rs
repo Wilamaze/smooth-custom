@@ -40,9 +40,12 @@ impl App {
             self.say(tr("Show desktop"), tr("That did not work"));
         }
     }
-    pub fn act(&mut self, a: Act, at: At) {
-        // A menu is gone once something was chosen from it.
+    pub fn act(&mut self, a: Act, mut at: At) {
+        // A menu is gone once something was chosen from it. The next one takes its place.
         if at.slot == Slot::Menu {
+            if let (Act::Open(What::Menu(_)), Some(p)) = (&a, &self.shown.menu) {
+                (at.x, at.y) = (p.from.x, p.from.y);
+            }
             self.close_menu();
         }
         // From one page of a panel to the next it stays where it is.
@@ -257,6 +260,10 @@ impl App {
             Act::Paste(id) => self.paste(id),
             Act::StashCopy(id) => self.copy_item(id),
             Act::Sort(s) => self.sort_clips(s),
+            Act::Words(p) => {
+                self.close(true);
+                jobs::words(&self.link, p);
+            }
             Act::Edit(p) => self.draw_on(p),
             Act::StashPin(id) => {
                 if let Some(i) = self.st.stash.items.iter_mut().find(|i| i.id == id) {
@@ -297,7 +304,8 @@ impl App {
                 let note = self.st.notes.iter().find(|n| n.id == id).or(self.st.toast.as_ref().map(|t| &t.note)).cloned();
                 self.dismiss(id);
                 match note {
-                    Some(notify::Note { link: Some(l), .. }) => self.act(Act::Url(l), at),
+                    Some(notify::Note { click: Some(notify::Click::Open(l)), .. }) => self.act(Act::Url(l), at),
+                    Some(n) if n.click.is_some() && !n.aumid.is_empty() && !self.run.hands_off => self.tell(n),
                     Some(n) if !n.aumid.is_empty() => self.show(&self.st.sender(&n)),
                     _ => {}
                 }
@@ -328,8 +336,9 @@ impl App {
             }
             // From the small player next to the pill there is nothing to grow into, so the home panel opens with it.
             Act::BigMusic if self.panel() == Some(&What::Player) => {
-                self.st.big_music = true;
-                self.open(What::Home, Some(at.monitor), None);
+                let to = crate::views::home::song_opens(&self.st);
+                self.st.big_music = to == What::Home;
+                self.open(to, Some(at.monitor), None);
             }
             Act::BigMusic => {
                 self.st.big_music ^= true;
@@ -359,6 +368,7 @@ impl App {
                 match s {
                     Session::Lock => util::session::lock(),
                     Session::Sleep => util::session::sleep(),
+                    Session::Hibernate => util::session::hibernate(),
                     Session::SignOut => util::session::sign_out(),
                     Session::Restart => util::session::restart(),
                     Session::ShutDown => util::session::shut_down(),
@@ -367,16 +377,34 @@ impl App {
 
             Act::Wifi(on) => {
                 self.st.net.wifi = Some(on);
-                let _ = self.to.net.send(net::Cmd::WifiPower(on));
+                self.switch(net::Cmd::WifiPower(on));
                 if on {
                     self.after(Tick::Rescan, 0);
                 }
                 self.dirty |= topic::NET;
             }
+            Act::Airplane(on) => {
+                self.st.net.airplane = Some(on);
+                if on {
+                    for x in [&mut self.st.net.wifi, &mut self.st.net.bluetooth] {
+                        *x = x.map(|_| false);
+                    }
+                }
+                self.switch(net::Cmd::Airplane(on));
+                self.dirty |= topic::NET;
+            }
+            Act::Hotspot(on) => {
+                self.st.net.hotspot = Some(on);
+                self.switch(net::Cmd::Hotspot(on));
+                self.dirty |= topic::NET;
+            }
+            Act::Vpn(name, on) => {
+                let _ = self.to.net.send(net::Cmd::Vpn(name, on));
+            }
             Act::RefreshWifi => self.after(Tick::Rescan, 0),
             Act::Bluetooth(on) => {
                 self.st.net.bluetooth = Some(on);
-                let _ = self.to.net.send(net::Cmd::BluetoothPower(on));
+                self.switch(net::Cmd::BluetoothPower(on));
                 self.dirty |= topic::NET;
             }
             Act::Connect(ssid, ask) => {
@@ -561,6 +589,19 @@ impl App {
                     s.quiet ^= true;
                     self.spaces_changed();
                 }
+            }
+            Act::Jump(exe, args) => {
+                self.expect();
+                self.close(false);
+                if !self.run.hands_off {
+                    util::thread("launch", move || {
+                        util::run(&exe, &args, false);
+                    });
+                }
+            }
+            Act::Document(id, file) => {
+                self.close(false);
+                self.hand_over(&id, vec![file])
             }
             Act::Tile => self.tile(),
             Act::TaskView => {
@@ -850,8 +891,14 @@ impl App {
             }
         }
     }
+    pub fn switch(&mut self, c: net::Cmd) {
+        self.switched += 1;
+        if !self.run.hands_off {
+            let _ = self.to.net.send(c);
+        }
+    }
     /// A click on something an app said: bring it forward. Unlike a click on its icon, this never puts it away.
-    fn show(&mut self, id: &str) {
+    pub fn show(&mut self, id: &str) {
         // On whatever screen it is.
         let all: Vec<isize> = self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd).is_some_and(|o| o == id)).map(|w| w.hwnd).collect();
         let Some(w) = smooth_core::tasks::to_show(&all, self.st.active) else {
@@ -860,6 +907,23 @@ impl App {
         self.close(false);
         self.poke(id, Poke::Hop(STEP));
         wins::activate(w);
+    }
+    /// A click on a notification leads where its program wants it to, such as to the chat it is about.
+    fn tell(&mut self, n: notify::Note) {
+        let (id, front) = (self.st.sender(&n), wins::foreground());
+        self.expect();
+        self.close(false);
+        // A window that stays where it is has to be brought. A program that is only starting would open two.
+        if self.st.wins.iter().any(|w| self.st.owner.get(&w.hwnd).is_some_and(|o| *o == id)) {
+            self.unanswered = Some((id.clone(), front));
+            self.later(Tick::Answer, 1000);
+        }
+        let link = self.link.clone();
+        util::thread("click", move || {
+            if !n.click.as_ref().is_some_and(|c| notify::clicked(&n.aumid, c)) {
+                link.send(crate::jobs::Msg::Unheard(id));
+            }
+        });
     }
     /// Files were let go over something on the bar.
     pub fn hand_over(&mut self, id: &str, files: Vec<String>) {

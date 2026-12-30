@@ -229,7 +229,7 @@ mod tests {
         let v = islands(&st, &sh, &mut ctx, None);
         assert!(!has(&v, Island::Call) && !has(&v, Island::Downloads));
         st.call = Some(crate::state::Call { exe: "discord.exe".into(), since: std::time::Instant::now(), quiet: false, voice: None, deaf: false, muted: false, leaving: false });
-        st.downloads = vec![smooth_core::downloads::Download { name: "a".into(), have: 1, total: Some(2), speed: 1.0, done: false, place: String::new() }];
+        st.downloads = vec![smooth_core::downloads::Download { name: "a".into(), have: 1, total: Some(2), speed: 1.0, done: false, place: String::new(), file: None }];
         let v = islands(&st, &sh, &mut ctx, None);
         assert!(has(&v, Island::Call) && has(&v, Island::Downloads));
         for w in v.windows(2) {
@@ -262,7 +262,7 @@ mod tests {
         let v = islands(&st, &sh, &mut ctx, None);
         let (quick, clock) = (at(&v, Island::Status).unwrap(), at(&v, Island::Clock).unwrap());
         assert!(quick.w < before.w && clock.x >= quick.right() && at(&v, Island::Alerts).is_none());
-        st.notes = vec![smooth_platform::notify::Note { id: 1, app: "Mail".into(), aumid: String::new(), title: String::new(), body: String::new(), at: 0, face: None, link: None }];
+        st.notes = vec![smooth_platform::notify::Note { id: 1, app: "Mail".into(), aumid: String::new(), title: String::new(), body: String::new(), at: 0, face: None, ..Default::default() }];
         let v = islands(&st, &sh, &mut ctx, None);
         assert!(at(&v, Island::Alerts).unwrap().x >= at(&v, Island::Clock).unwrap().right());
         // Two more buttons take their room from the apps.

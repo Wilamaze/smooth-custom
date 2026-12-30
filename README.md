@@ -34,6 +34,8 @@ blocks it, leave it blocked and open an issue here.
 - The parts of the bar can stand together, at the sides or anywhere, with folders, the Recycle Bin and dividers next to the apps.
 - Files can be dropped on what is on the bar: an app opens them, a folder gets a copy, the Recycle Bin takes them.
 - The home panel can be laid out in tiles, notifications can come in at the corner or have a part of the bar, and panels can fill in a wave.
+- A right-click on an app shows what it offers: a private window, folders, the files it opened last. The music can have a panel of its own.
+- Icons can wear badges and show progress, the banners of Windows can stay away, and the text in a screenshot can be copied.
 - The settings have a search, can be moved and resized, and stay open until you close them.
 - The lists in the home panel can be minimized.
 - The weather has a map of the area with rain, temperature and wind, and units for all of them.
@@ -48,6 +50,12 @@ blocks it, leave it blocked and open an issue here.
   switched off.
 - It shows the picture of your Windows account in Start. That picture stays on the PC.
 - It reads notifications to show them. It keeps a clipboard history on the PC, which can be switched off in the settings.
+- When you right-click an app it reads the list that the app or Windows keeps for that menu, and which files it opened last. Nothing of
+  that is written down.
+- For badges, once you switch them on, it looks at what programs tell the taskbar and passes it on to Windows. Apps from the Store keep
+  their number in the same list as the notifications.
+- To stay quiet while the screen is shared it asks Windows, when something arrives, whether a program takes pictures of the screen.
+- The text in a picture is read by Windows itself, on the PC, and only when you ask for it.
 - During a call in Discord its buttons press Discord's own Mute and Deafen, the way a screen reader does. It reads whether
   those are on and whether the call goes on, and nothing else there. When it cannot find them it mutes the microphone in
   Windows instead, and undoes that when the call ends. It knows about a call because Windows says which program uses the

@@ -45,6 +45,10 @@ fn agenda_height(st: &State) -> f32 {
     }
 }
 
+/// Does it belong to this panel?
+fn with_music(st: &State) -> bool {
+    st.cfg.home.media && !st.cfg.home.apart
+}
 /// How high the music is, and whether everything on it is below the cover.
 fn music(st: &State, ctx: Ctx) -> (f32, bool) {
     if !st.big_music {
@@ -63,7 +67,7 @@ fn others(st: &State) -> usize {
     st.track.as_ref().map_or(0, |t| t.others.len().min(4))
 }
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
-    let y = rest(st, ctx) + if st.cfg.home.media && st.track.is_some() { music(st, ctx).0 + 10.0 } else { 0.0 };
+    let y = rest(st, ctx) + if with_music(st) && st.track.is_some() { music(st, ctx).0 + 10.0 } else { 0.0 };
     (W, y.min(ctx.h - 24.0))
 }
 fn small_music(st: &State) -> f32 {
@@ -71,14 +75,14 @@ fn small_music(st: &State) -> f32 {
 }
 /// How much of the screen the tiles can have.
 fn for_tiles(st: &State, ctx: Ctx) -> f32 {
-    let music = if st.cfg.home.media && st.track.is_some() { 10.0 + if st.big_music { 244.0 } else { small_music(st) } } else { 0.0 };
-    let others = if st.cfg.home.media && others(st) > 0 { others(st) as f32 * OTHER + 8.0 } else { 0.0 };
+    let music = if with_music(st) && st.track.is_some() { 10.0 + if st.big_music { 244.0 } else { small_music(st) } } else { 0.0 };
+    let others = if with_music(st) && others(st) > 0 { others(st) as f32 * OTHER + 8.0 } else { 0.0 };
     ctx.h - 24.0 - (PAD + 62.0) - music - others - PAD
 }
 /// The height of all but the music.
 fn rest(st: &State, ctx: Ctx) -> f32 {
     if st.cfg.home.tiles {
-        let others = if st.cfg.home.media && others(st) > 0 { others(st) as f32 * OTHER + 8.0 } else { 0.0 };
+        let others = if with_music(st) && others(st) > 0 { others(st) as f32 * OTHER + 8.0 } else { 0.0 };
         return PAD + 62.0 + others + super::tiles::height(st, for_tiles(st, ctx)) + PAD - 8.0;
     }
     without_list(st) + list(st, ctx).0
@@ -86,7 +90,7 @@ fn rest(st: &State, ctx: Ctx) -> f32 {
 fn without_list(st: &State) -> f32 {
     let h = &st.cfg.home;
     let mut y = PAD + 50.0 + 12.0;
-    if h.media && others(st) > 0 {
+    if with_music(st) && others(st) > 0 {
         y += others(st) as f32 * OTHER + 8.0;
     }
     if h.timer {
@@ -111,7 +115,7 @@ fn list(st: &State, ctx: Ctx) -> (f32, usize) {
         return (NOTHING + 10.0, 0);
     }
     // On a low screen there are fewer, so that the day below them is still there.
-    let music = if st.cfg.home.media && st.track.is_some() { small_music(st) + 10.0 } else { 0.0 };
+    let music = if with_music(st) && st.track.is_some() { small_music(st) + 10.0 } else { 0.0 };
     let room = ctx.h - 24.0 - without_list(st) - music - FOOT - 10.0;
     let fit = ((room / row_height(on)).floor().max(2.0) as usize).min(SHOWN);
     let n = n.min(fit);
@@ -135,7 +139,7 @@ pub fn draw(ui: &mut Ui) {
     }
     title(ui, head);
 
-    if h.media && st.track.is_some() {
+    if with_music(st) && st.track.is_some() {
         let (high, below) = music(st, ui.ctx);
         let r = a.cut_top(high);
         if st.big_music {
@@ -357,13 +361,55 @@ pub fn player(ui: &mut Ui) {
     let st = ui.st;
     let all = ui.p.area();
     // Below all the buttons: a click anywhere else shows the rest.
-    ui.spot(all, "Show everything", 0.0, Act::Open(What::Home)).glow = None;
+    let more = Act::Open(song_opens(st));
+    ui.spot(all, "Show everything", 0.0, more.clone()).glow = None;
     let mut a = all.inset(PAD, PAD);
-    media(ui, a.cut_top(small_music(st)), Some(Act::Open(What::Home)));
+    media(ui, a.cut_top(small_music(st)), Some(more));
     a.cut_top(8.0);
     for i in 0..others(st) {
         other(ui, a.cut_top(OTHER).inset(0.0, 1.5), i);
     }
+}
+
+/// What a click on the song leads to.
+pub fn song_opens(st: &State) -> What {
+    if st.cfg.home.apart { What::Music } else { What::Home }
+}
+/// All that can be heard: the song with a large cover, what else plays, and how loud each app is.
+const APP: f32 = 50.0;
+fn sound_height(st: &State) -> f32 {
+    28.0 + super::quick::beside_player(st).len().clamp(1, 4) as f32 * APP
+}
+fn song_height(st: &State, ctx: Ctx) -> (f32, bool) {
+    if st.track.is_none() {
+        return (NOTHING, false);
+    }
+    let left = ctx.h - 24.0 - 2.0 * PAD - 10.0 - others(st) as f32 * OTHER - 8.0 - sound_height(st);
+    if left >= UNDER + 150.0 { (left.min(UNDER + 264.0).floor(), true) } else { (244.0, false) }
+}
+pub fn music_size(st: &State, ctx: Ctx) -> (f32, f32) {
+    let others = if others(st) > 0 { others(st) as f32 * OTHER + 8.0 } else { 0.0 };
+    (W, (2.0 * PAD + song_height(st, ctx).0 + 10.0 + others + sound_height(st)).min(ctx.h - 24.0))
+}
+pub fn music_panel(ui: &mut Ui) {
+    let (st, c) = (ui.st, ui.c);
+    let mut a = ui.p.area().inset(PAD, PAD);
+    let (high, below) = song_height(st, ui.ctx);
+    let r = a.cut_top(high);
+    if st.track.is_some() {
+        large(ui, r, below);
+    } else {
+        ui.empty(r, g::SPEAKER, tr("Nothing is playing"), "What you play shows up here");
+    }
+    a.cut_top(10.0);
+    for i in 0..others(st) {
+        other(ui, a.cut_top(OTHER).inset(0.0, 1.5), i);
+    }
+    if others(st) > 0 {
+        a.cut_top(8.0);
+    }
+    ui.text(tr("Volume"), a.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
+    ui.out.body = Some((a, super::quick::beside_player(st).len().max(1) as f32 * APP));
 }
 
 /// `open`: what a click on the song does.
@@ -414,7 +460,7 @@ fn media(ui: &mut Ui, r: Rect, open: Option<Act>) {
     let mut top = a.cut_top(40.0);
     // The icons end where the line and the time below them do.
     let b = top.cut_right(22.0);
-    if st.cfg.home.media {
+    if st.cfg.home.media || st.cfg.home.apart {
         ui.icon_button(rect(b.x, b.y, 28.0, 28.0), g::GROW, "Larger", Act::BigMusic);
     }
     if t.sources > 1 {
@@ -494,7 +540,7 @@ fn strip(ui: &mut Ui, r: Rect, tint: Color, open: Option<Act>) {
         ui.spot(cover, tr("Open"), 9.0, act).detail = t.title.clone();
     }
     a.cut_left(12.0);
-    if st.cfg.home.media {
+    if st.cfg.home.media || st.cfg.home.apart {
         ui.icon_button(a.cut_right(28.0).center(28.0, 28.0), g::GROW, "Larger", Act::BigMusic);
     }
     let keys = a.cut_right(132.0);
@@ -561,7 +607,9 @@ fn large(ui: &mut Ui, r: Rect, below: bool) {
     }
     // Out of the way of the words: in the corner, beside the cover when that leaves room for it.
     let corner = rect(r.right() - 40.0, r.y + 10.0, 30.0, 30.0);
-    ui.icon_button(corner, g::SHRINK, "Smaller", Act::BigMusic);
+    if !st.cfg.home.apart {
+        ui.icon_button(corner, g::SHRINK, "Smaller", Act::BigMusic);
+    }
     if t.sources > 1 {
         let b = if below { rect(r.x + 10.0, r.y + 10.0, 30.0, 30.0) } else { corner.offset(-32.0, 0.0) };
         ui.icon_button(b, g::CAST, tr("Another player"), Act::Media(Cmd::Other));
@@ -866,7 +914,7 @@ mod tests {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
         st.tab = Tab::Notes;
-        let note = |i| smooth_platform::notify::Note { id: i, app: String::new(), aumid: String::new(), title: String::new(), body: String::new(), at: 0, face: None, link: None };
+        let note = |i| smooth_platform::notify::Note { id: i, app: String::new(), aumid: String::new(), title: String::new(), body: String::new(), at: 0, face: None, ..Default::default() };
         for d in Design::ALL {
             st.cfg.look.everywhere(*d);
             for h in [1440.0, 1080.0, 864.0, 768.0] {

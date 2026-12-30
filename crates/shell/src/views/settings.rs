@@ -722,6 +722,8 @@ fn rows(l: &mut List, p: Page) {
             }
             l.toggle(tr("Show names while pointing"), "", bar.labels, |c| c.bar.labels ^= true);
             l.toggle("Show windows while pointing", "Small pictures of what an app has open", bar.previews, |c| c.bar.previews ^= true);
+            l.toggle("Badges and progress", "Icons show how much is unread, and how far a copy or a download is", bar.badges, |c| c.bar.badges ^= true);
+            l.toggle("What an app offers in its menu", "A right-click shows a private window, folders or its last files, if there are any", bar.jumps, |c| c.bar.jumps ^= true);
             l.toggle(tr("Middle-click to close an app"), tr("Closes all its windows instead of opening a new one"), bar.middle_click_closes, |c| c.bar.middle_click_closes ^= true);
             l.toggle("Drop files on apps", "To open them there. On a folder they are copied", bar.drop_files, |c| c.bar.drop_files ^= true);
             l.toggle("Drag an app off the bar to remove it", "Far enough away, it goes in a puff", bar.drag_off, |c| c.bar.drag_off ^= true);
@@ -799,6 +801,7 @@ fn rows(l: &mut List, p: Page) {
             l.note(tr("Type a sum to calculate it, “timer 10” to start a timer, “yt”, “gh”, “wiki” or “maps” and a few words to search there."));
             l.section(tr("Home panel"));
             l.pick("Layout", if cfg.home.tiles { "Timer, to-dos, how the PC is doing and your week, side by side" } else { "One below the other" }, picks!(cfg.home.tiles, home.tiles; "List" => false, "Tiles" => true));
+            l.pick("A click on the song opens", if cfg.home.apart { "Music with a large cover and every volume; the home panel is only for your day" } else { "The home panel, with the music in it" }, picks!(cfg.home.apart, home.apart; "Home" => false, "Music" => true));
             l.toggle(tr("Music"), "", cfg.home.media, |c| c.home.media ^= true);
             if cfg.home.media {
                 l.toggle("Large player in the colour of the cover", "All of it, not only the line", cfg.home.tinted, |c| c.home.tinted ^= true);
@@ -818,10 +821,13 @@ fn rows(l: &mut List, p: Page) {
             l.toggle("Show new ones", "For a moment, when they arrive", cfg.alerts.in_pill, |c| c.alerts.in_pill ^= true);
             if cfg.alerts.in_pill {
                 l.pick("Where", if cfg.alerts.corner { "They slide in, with a ring that shows how long they stay" } else { "The pill on the bar turns into them" }, picks!(cfg.alerts.corner, alerts.corner; "In the pill" => false, "In the corner" => true));
+                l.toggle("Hide the banners of Windows", "So that nothing shows twice. Calls, alarms and reminders keep theirs", cfg.alerts.only_ours, |c| c.alerts.only_ours ^= true);
             }
+            l.toggle("Quiet while your screen is shared", "Or recorded, or on a projector. They still wait in the list", cfg.alerts.quiet_shared, |c| c.alerts.quiet_shared ^= true);
             l.pick(tr("For how long"), "", picks!(cfg.alerts.seconds, alerts.seconds; tr("4 s") => 4, tr("6 s") => 6, tr("10 s") => 10, tr("20 s") => 20));
             l.toggle(tr("Offer login codes"), tr("A code from a message is one click from the clipboard"), cfg.alerts.codes, |c| c.alerts.codes ^= true);
             l.toggle(tr("Screenshots"), tr("They wait in the pill for a moment, to be dragged where you need them"), cfg.alerts.shots, |c| c.alerts.shots ^= true);
+            l.toggle("Finished downloads", "They wait for a moment as well. A click opens them, or drag them where you need them", cfg.alerts.finished, |c| c.alerts.finished ^= true);
             l.section("T3 Code");
             l.pick(
                 tr("Agents"),

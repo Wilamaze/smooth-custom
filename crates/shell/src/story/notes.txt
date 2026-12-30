@@ -5,6 +5,14 @@
 - Quick settings has Wi-Fi, sound, brightness and small buttons you choose yourself.
 - Everything can look the way you like. Begin with Settings, Appearance.
 
+# 3.2.0 | Fuller menus, and music on its own
+> music
+- Right-click an app on the bar: a private window, your folders and the files it opened last. The rest is behind More.
+- Settings, Start and home: a click on the song can open a panel just for the music, and the home panel keeps to your day.
+- Settings, Apps and widgets: badges on the icons, and how far a copy or a download is.
+- Settings, Notifications: hide the banners of Windows, stay quiet while your screen is shared, and catch finished downloads in the pill.
+- Copy text out of a screenshot, switch airplane mode, hotspot and VPN, land in the right Discord chat, and far less writing to your disk.
+
 # 3.1.1 | Power button and Recycle Bin
 - Settings, Apps and widgets: a power button next to the clock, to lock the PC, let it sleep, sign out, restart or shut down.
 - The Recycle Bin on the bar always takes files that are dropped on it, without another setting.

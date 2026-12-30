@@ -185,7 +185,7 @@ pub fn draw(ui: &mut Ui) {
             Some(i) => Drawn::Folder(inside(st, i).into_iter().take(4).filter_map(icon).collect(), ui.small_round(44.0).min(13.0)),
             None => icon(id).map_or_else(|| Drawn::Letter(st.app_name(id)), |b| Drawn::Icon(b, 0.9)),
         };
-        ui.out.sprites.push(Sprite { key: LIFT.into(), r: rect(x - 22.0, y - 22.0, 44.0, 44.0), draw, magnify: false });
+        ui.out.sprites.push(Sprite { key: LIFT.into(), r: rect(x - 22.0, y - 22.0, 44.0, 44.0), draw, badge: None, magnify: false });
     }
 }
 pub const LIFT: &str = "lift";
@@ -210,7 +210,7 @@ fn rail(ui: &mut Ui, r: Rect, all: &[(char, f32)]) {
         if on && ui.st.sliding {
             // Beside the finger, large enough to read while it moves.
             let b = rect(r.x - 66.0, (q.cy() - 26.0).clamp(r.y, (r.bottom() - 52.0).max(r.y)), 52.0, 52.0);
-            ui.out.sprites.push(Sprite { key: "bubble".into(), r: b, draw: Drawn::Bubble(*l), magnify: false });
+            ui.out.sprites.push(Sprite { key: "bubble".into(), r: b, draw: Drawn::Bubble(*l), badge: None, magnify: false });
         }
         if on {
             ui.out.ring = Some((mark, ui.lit_round(mark.h / 2.0)));

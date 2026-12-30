@@ -1537,12 +1537,16 @@ impl App {
             Key::Switch(back) => {
                 if self.st.switch.is_empty() {
                     self.windows();
-                    self.switch_all = self.st.wins.iter().map(|w| w.hwnd).collect();
+                    let stacked: Vec<isize> = self.st.wins.iter().map(|w| w.hwnd).collect();
+                    self.switch_all = smooth_core::tasks::by_use(&stacked, &self.recent);
                     self.st.switch = self.switch_all.clone();
-                    self.st.selected = 0;
+                    let minimized = self.switch_all.first().is_some_and(|h| wins::minimized(*h));
+                    self.st.selected = smooth_core::tasks::begin(&self.switch_all, &self.recent, minimized, back);
                     self.st.drafts.remove(&Field::Filter);
                     // A quick press switches at once, without showing anything.
                     self.after(Tick::Switcher, 90);
+                    self.dirty |= topic::VIEW;
+                    return;
                 }
                 self.choose(if back { -1 } else { 1 });
             }

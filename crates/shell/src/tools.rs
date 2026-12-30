@@ -440,7 +440,7 @@ impl App {
 
     /// Whether what is open keeps that list up to date anyway.
     fn hears(&self) -> bool {
-        matches!(self.panel(), Some(What::Quick(Quick::Sound) | What::Home | What::Widget(Island::Call)))
+        matches!(self.panel(), Some(What::Quick(Quick::Sound) | What::Home | What::Music | What::Widget(Island::Call)))
     }
     /// Keep the list of who makes a sound up to date for a while.
     pub fn hear(&mut self) {

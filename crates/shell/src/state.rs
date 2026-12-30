@@ -1,4 +1,5 @@
 //! Everything the interface can show, and everything it can ask for.
+use crate::ui::Badge;
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
@@ -56,6 +57,8 @@ pub enum What {
     Carried(isize),
     Menu(Menu),
     Tip(String),
+    /// The song and everything else that can be heard.
+    Music,
     /// What somebody has sent, at the corner of the screen.
     Note,
     Settings(Page),
@@ -75,6 +78,8 @@ pub enum Quick {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Menu {
     App(String),
+    /// What is needed less often.
+    More(String),
     StartApp(String),
     /// The folders an app can go to.
     AddTo(String),
@@ -188,6 +193,7 @@ pub enum Slide {
 pub enum Session {
     Lock,
     Sleep,
+    Hibernate,
     SignOut,
     Restart,
     ShutDown,
@@ -262,6 +268,8 @@ pub enum Act {
     Sort(Sort),
     /// Draw on a picture.
     Edit(String),
+    /// Copy the text in a picture.
+    Words(String),
     TodoDone(usize),
     TodoDelete(usize),
     NoteOpen(u32),
@@ -284,6 +292,10 @@ pub enum Act {
     Session(Session),
     Wifi(bool),
     RefreshWifi,
+    Airplane(bool),
+    Hotspot(bool),
+    /// Connect the one called so, or let it go.
+    Vpn(String, bool),
     Bluetooth(bool),
     Connect(String, bool),
     Disconnect,
@@ -319,6 +331,10 @@ pub enum Act {
     SpaceOpen(usize),
     SpaceDelete(usize),
     SpaceQuiet(usize),
+    /// Start something with these words behind it.
+    Jump(String, String),
+    /// Open a file with an app.
+    Document(String, String),
     Tile,
     /// All windows and desktops, as Windows shows them.
     TaskView,
@@ -464,6 +480,8 @@ pub enum To {
     Update,
     /// Bring back what was open.
     Spaces,
+    /// A file that has just come.
+    File(String),
 }
 
 /// What a colour can be chosen for.
@@ -708,6 +726,18 @@ pub struct State {
     pub own: Vec<OwnEvent>,
     pub todos: Vec<Todo>,
     pub stash: Stash,
+    /// The pictures programs put on their taskbar buttons, by window.
+    pub badges: HashMap<isize, Rc<Bitmap>>,
+    /// How far they are with something, by window.
+    pub progress: HashMap<isize, os::tray::Progress>,
+    /// What apps from the Store have to say, by their id in small letters.
+    pub numbers: os::badges::Numbers,
+    /// Can Windows read the words in a picture? Unknown until somebody looks at one.
+    pub reads: Option<bool>,
+    /// Can this computer write itself to the disk and switch off?
+    pub hibernates: bool,
+    /// What the app offers whose menu is open.
+    pub jumps: Vec<smooth_core::jumps::Group>,
     pub screen: ScreenTime,
     pub accounts: Vec<Plan>,
     pub found: crate::jobs::Found,
@@ -782,7 +812,7 @@ impl What {
         match self {
             What::Island(_) | What::Tip(_) | What::Note => Part::Bar,
             What::Quick(_) => Part::Quick,
-            What::Home | What::Player | What::Code | What::Shot | What::Update => Part::Home,
+            What::Home | What::Player | What::Music | What::Code | What::Shot | What::Update => Part::Home,
             What::Start => Part::Start,
             What::Weather | What::Map => Part::Weather,
             What::Switcher => Part::Switcher,
@@ -918,6 +948,12 @@ impl State {
             events: vec![],
             own: vec![],
             todos: vec![],
+            jumps: vec![],
+            badges: Default::default(),
+            progress: Default::default(),
+            numbers: Default::default(),
+            reads: None,
+            hibernates: os::util::session::can_hibernate(),
             stash: Default::default(),
             screen: Default::default(),
             accounts: vec![],
@@ -1196,6 +1232,20 @@ impl State {
         } else {
             waiting
         }
+    }
+    /// What an app wears on its icon: the picture of its first window that has one, or else its number.
+    pub fn badge(&self, t: &Task) -> Option<Badge> {
+        if !self.cfg.bar.badges {
+            return None;
+        }
+        let number = |id: &str| self.numbers.get(&id.to_lowercase()).cloned();
+        let of_window = || self.wins.iter().filter(|w| t.windows.contains(&w.hwnd)).find_map(|w| number(&w.aumid));
+        let picture = t.windows.iter().find_map(|w| self.badges.get(w)).cloned();
+        picture.map(Badge::Picture).or_else(|| number(&t.id).or_else(of_window).map(Badge::Number))
+    }
+    /// How far an app is with something; of several windows the one that will take longest.
+    pub fn progress(&self, t: &Task) -> Option<os::tray::Progress> {
+        t.windows.iter().filter_map(|w| self.progress.get(w)).filter(|_| self.cfg.bar.badges).min_by_key(|p| p.percent).copied()
     }
     /// Does a program want the user?
     pub fn alert(&self, t: &Task) -> bool {

@@ -34,7 +34,7 @@ fn children(path: &str) -> Vec<String> {
     }
 }
 /// Returns Windows startup time as a file time.
-fn boot() -> u64 {
+pub fn boot() -> u64 {
     let now = unsafe { GetSystemTimeAsFileTime() };
     ((now.dwHighDateTime as u64) << 32 | now.dwLowDateTime as u64).saturating_sub(unsafe { GetTickCount64() } * 10_000)
 }
@@ -53,6 +53,12 @@ fn using(what: &str) -> Vec<String> {
     let desktop = format!("{base}\\NonPackaged");
     out.extend(children(&desktop).into_iter().filter(|c| active(&format!("{desktop}\\{c}"))).map(|c| c.replace('#', "\\")));
     out
+}
+
+/// Can others see the screen? Windows knows when a presentation goes on, when a second screen shows the same, and which
+/// programs take the picture of the screen through it. Those that take it from the graphics card go unnoticed.
+pub fn shared() -> bool {
+    crate::wins::presenting() || crate::power::duplicated() || !using("graphicsCaptureProgrammatic").is_empty()
 }
 
 /// Reports now and on every change - sleeps in between.

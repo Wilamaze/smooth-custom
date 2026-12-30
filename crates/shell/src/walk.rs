@@ -174,7 +174,7 @@ fn walks_through_everything() {
 
     w.at("a call and downloads");
     w.a.st.call = Some(Call { exe: "discord.exe".into(), since: Instant::now(), quiet: false, voice: Some(smooth_platform::discord::Voice { connected: true, ..Default::default() }), deaf: false, muted: false, leaving: false });
-    w.a.st.downloads = vec![Download { name: "a.zip".into(), have: 5_000_000, total: Some(9_000_000), speed: 1e6, done: false, place: String::new() }];
+    w.a.st.downloads = vec![Download { name: "a.zip".into(), have: 5_000_000, total: Some(9_000_000), speed: 1e6, done: false, place: String::new(), file: None }];
     w.a.dirty |= topic::ALL;
     w.wait(500);
     w.find(Slot::Bar(Island::Call), |a| matches!(a, Act::CallLeave));
@@ -330,7 +330,7 @@ fn walks_through_everything() {
     });
 
     w.at("lists of four");
-    w.a.st.notes = (0..9).map(|i| smooth_platform::notify::Note { id: i, app: "App".into(), aumid: String::new(), title: format!("Title {i}"), body: "Words".into(), at: 0, face: None, link: None }).collect();
+    w.a.st.notes = (0..9).map(|i| smooth_platform::notify::Note { id: i, app: "App".into(), aumid: String::new(), title: format!("Title {i}"), body: "Words".into(), at: 0, face: None, ..Default::default() }).collect();
     w.a.st.tab = Tab::Notes;
     w.a.open(What::Home, None, None);
     w.wait(40);
@@ -755,7 +755,7 @@ fn walks_through_everything() {
     w.close();
 
     w.at("parts that somebody has switched on");
-    let note = |id, title: &str| smooth_platform::notify::Note { id, app: "Mail".into(), aumid: "mail".into(), title: title.into(), body: "Are we still on for tomorrow? I can bring the prints, and somebody has to have the key.".into(), at: 0, face: None, link: None };
+    let note = |id, title: &str| smooth_platform::notify::Note { id, app: "Mail".into(), aumid: "mail".into(), title: title.into(), body: "Are we still on for tomorrow? I can bring the prints, and somebody has to have the key.".into(), at: 0, face: None, ..Default::default() };
     let old = w.a.st.cfg.clone();
     let bar = |w: &Walk, i| w.a.screens[0].island(i);
     ok!(w, bar(&w, Island::Clock).is_none() && bar(&w, Island::Alerts).is_none(), "there without being asked for");
@@ -829,6 +829,53 @@ fn walks_through_everything() {
     w.a.toast(note(10, "And once more"));
     w.wait(5200);
     ok!(w, w.a.shown.note.is_none() && w.a.st.toast.is_none(), "it does not leave by itself");
+
+    w.at("the music on its own");
+    w.a.set(|c| c.home.apart = true);
+    for what in [What::Music, What::Home] {
+        w.a.open(what.clone(), None, None);
+        w.wait(700);
+        same!(w, w.a.panel(), Some(&what));
+        w.fits(Slot::Bar(w.a.screens[0].grown.unwrap_or(Island::Pill)));
+        w.close();
+    }
+
+    w.at("what an app offers");
+    let task = w.a.st.tasks.iter().find(|t| smooth_core::tasks::extra(&t.id).is_none()).cloned();
+    if let Some(t) = task {
+        use smooth_core::jumps::{Group, Jump};
+        w.a.open(What::Menu(Menu::App(t.id.clone())), None, None);
+        w.a.st.jumps = vec![Group { title: String::new(), jumps: vec![Jump { label: "New private window".into(), exe: "x".into(), args: "--private".into() }] }];
+        w.a.dirty |= topic::ALL;
+        w.wait(600);
+        w.fits(Slot::Menu);
+        w.press(Slot::Menu, |a| matches!(a, Act::Open(What::Menu(Menu::More(_)))));
+        w.wait(500);
+        same!(w, w.what(Slot::Menu), Some(What::Menu(Menu::More(t.id.clone()))));
+        w.fits(Slot::Menu);
+        w.close();
+        w.wait(300);
+
+        w.at("badges");
+        w.a.set(|c| c.bar.badges = true);
+        w.a.st.numbers = [(t.id.to_lowercase(), "7".to_string())].into();
+        w.a.dirty |= topic::ALL;
+        w.wait(400);
+        let worn = |w: &Walk| w.a.screens[0].surface(APPS).map_or(0, |s| s.page.out.sprites.iter().filter(|s| s.badge.is_some()).count());
+        same!(w, worn(&w), 1);
+        w.a.set(|c| c.bar.badges = false);
+        w.wait(400);
+        same!(w, worn(&w), 0);
+    }
+
+    w.at("a download that has come");
+    w.a.set(|c| (c.alerts.finished, c.alerts.corner) = (true, false));
+    let one = |done| smooth_core::downloads::Download { name: "plan.pdf".into(), have: 9, total: None, speed: 0.0, done, place: "C:\\".into(), file: done.then(|| "C:\\plan.pdf".into()) };
+    w.a.message(crate::jobs::Msg::Downloads(vec![one(false)]));
+    w.a.message(crate::jobs::Msg::Downloads(vec![one(true)]));
+    w.wait(600);
+    ok!(w, w.a.st.toast.as_ref().is_some_and(|t| matches!(t.to, To::File(_)) && t.left() > 0.5), "nobody says so");
+    (w.a.st.toast, w.a.st.downloads) = (None, vec![]);
     w.a.set(move |c| *c = old.clone());
     w.wait(400);
     ok!(w, bar(&w, Island::Clock).is_none(), "not as before");
