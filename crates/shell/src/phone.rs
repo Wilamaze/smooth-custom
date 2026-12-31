@@ -64,8 +64,9 @@ pub struct Phone {
     /// Whoever fits what was typed, and which of them is chosen.
     pub hits: Vec<Match>,
     pub pick: usize,
-    /// All contacts are being read.
-    pub reading: bool,
+    /// The name that Phone Link is being asked for, and the last one it was asked for.
+    pub looking: Option<String>,
+    pub looked: Option<String>,
     pub call: Option<OnCall>,
     /// Why the last call did not come about.
     pub failed: Option<String>,
@@ -100,6 +101,11 @@ impl State {
         }
         self.net.devices.iter().filter(like).max_by_key(|d| (d.connected, d.battery.is_some()))
     }
+    /// A name in the box that Phone Link could be asked for.
+    pub fn phone_unknown(&self) -> Option<String> {
+        let q = self.draft(Field::PhoneFind).trim();
+        (q.chars().count() >= 2 && q.chars().any(char::is_alphabetic)).then(|| q.to_string())
+    }
     pub fn phone_notes(&self) -> impl Iterator<Item = &Note> {
         self.notes.iter().filter(|n| phone::is(&n.aumid))
     }
@@ -112,8 +118,6 @@ fn place() -> std::path::PathBuf {
 fn load() -> Kept {
     std::fs::read(place()).ok().and_then(|b| os::util::unseal(&b)).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
-/// All of it is read again after so long.
-const WEEK: i64 = 7 * 86400;
 /// Which app on the phone it is from, as far as anybody says.
 pub fn from(n: &Note) -> &str {
     n.source.as_deref().filter(|s| !s.is_empty()).unwrap_or(if n.title.is_empty() { "iPhone" } else { &n.title })
@@ -131,9 +135,7 @@ impl App {
         if !on {
             self.phone_stop();
             self.st.phone = Phone::default();
-            for t in [Tick::Phone, Tick::PhoneReady, Tick::PhoneFind] {
-                self.cancel(t);
-            }
+            self.cancel(Tick::Phone);
             return;
         }
         if self.phone.is_some() || self.run.hands_off || self.run.trial {
@@ -141,16 +143,19 @@ impl App {
         }
         let kept = load();
         self.st.phone.book = kept.0;
-        self.st.phone.threads = (!kept.1.is_empty()).then(|| Ok(kept.1.into_iter().map(|(who, preview)| Thread { who, unread: false, preview }).collect()));
+        self.st.phone.threads = (!kept.1.is_empty()).then(|| Ok(kept.1.into_iter().map(|(who, _)| Thread { who, unread: false, preview: String::new() }).collect()));
         self.st.phone.stale = true;
         self.st.phone.may_call = os::phone::may_call();
         os::phone::hush(self.st.cfg.phone.quiet);
         let tx = os::phone::start(self.link.post(|e| Msg::Phone(News::Engine(e))));
-        let _ = tx.send(Cmd::Look);
+        // Phone Link belongs to somebody else. Only who asks for it has it started, by the setting or by opening the panel.
+        if self.st.cfg.phone.start {
+            let _ = tx.send(Cmd::Wake);
+        }
         self.phone = Some(tx);
+        // Older versions kept the beginning of messages here.
+        self.after(Tick::PhoneKeep, 5000);
         self.after(Tick::Phone, 0);
-        // Not while everything else is starting.
-        self.after(Tick::PhoneReady, 12_000);
         let link = self.link.clone();
         os::util::thread("photos", move || link.send(Msg::Phone(News::Photos(photos()))));
     }
@@ -168,24 +173,10 @@ impl App {
             return;
         }
         let p = &self.st.phone;
-        let threads: Vec<(String, String)> = p.threads.iter().flatten().flatten().map(|t| (t.who.clone(), t.preview.chars().take(80).collect())).collect();
+        // Who there is a chat with, but nothing of what was said.
+        let threads: Vec<(String, String)> = p.threads.iter().flatten().flatten().map(|t| (t.who.clone(), String::new())).collect();
         if let Some(b) = serde_json::to_vec(&(&p.book, &threads)).ok().and_then(|b| os::util::seal(&b)) {
             let _ = std::fs::write(place(), b);
-        }
-    }
-    /// The PC has calmed down after the start: get everything ready, so that nobody has to wait for it later.
-    pub fn phone_ready(&mut self) {
-        let c = &self.st.cfg.phone;
-        if c.chats || c.dial {
-            self.phone_ask(Cmd::Ready);
-            self.phone_ask(Cmd::Health);
-            if c.chats {
-                self.phone_ask(Cmd::Threads);
-            }
-            if os::util::now() - self.st.phone.book.read > WEEK {
-                self.st.phone.reading = true;
-                self.phone_ask(Cmd::Contacts);
-            }
         }
     }
     /// What was typed is different now.
@@ -196,16 +187,15 @@ impl App {
         p.hits.truncate(30);
         p.pick = 0;
         p.failed = None;
-        // What is not known here may be known there.
-        if q.chars().count() >= 2 && p.hits.len() < 3 {
-            self.later(Tick::PhoneFind, 220);
-        }
+        p.looked = None;
         self.dirty |= topic::PHONE | topic::SIZE;
     }
+    /// Look for what was typed in Phone Link, because somebody has pressed that.
     pub fn phone_find(&mut self) {
-        let q = self.st.draft(Field::PhoneFind).trim().to_string();
-        if !q.is_empty() {
+        if let Some(q) = self.st.phone_unknown().filter(|_| self.st.phone.looking.is_none()) {
+            self.st.phone.looking = Some(q.clone());
             self.phone_ask(Cmd::Find(q));
+            self.dirty |= topic::PHONE | topic::SIZE;
         }
     }
     /// The person and the number that Enter means.
@@ -276,6 +266,9 @@ impl App {
                 for (n, k, l) in &v {
                     new |= p.book.learn(n, k, l, "");
                 }
+                p.looking = None;
+                p.looked = Some(q.clone());
+                self.dirty |= topic::SIZE;
                 if new && self.st.draft(Field::PhoneFind).trim().starts_with(&q) {
                     let pick = self.st.phone.pick;
                     let at = self.st.phone.hits.get(pick).map(|h| h.at);
@@ -287,23 +280,6 @@ impl App {
                     p.pick = p.hits.iter().position(|h| Some(h.at) == at).unwrap_or(0);
                     self.dirty |= topic::SIZE;
                     self.after(Tick::PhoneKeep, 3000);
-                }
-            }
-            News::Engine(Event::Book(b, done)) => {
-                if done && b.read > 0 && b.people.len() >= 3 {
-                    p.book.renew(b, os::util::now());
-                } else {
-                    for x in &b.people {
-                        for l in &x.lines {
-                            p.book.learn(&x.name, &l.number, &l.label, &x.company);
-                        }
-                    }
-                }
-                p.reading = !done;
-                if done {
-                    // Places in the list have changed.
-                    self.phone_typed();
-                    self.after(Tick::PhoneKeep, 1000);
                 }
             }
             News::Engine(Event::Call(l)) => self.phone_live(l),
@@ -575,15 +551,20 @@ impl App {
                 self.st.phone.book.star(&name);
                 self.after(Tick::PhoneKeep, 2000);
             }
-            Act::PhoneContacts => {
-                self.st.phone.reading = true;
-                self.phone_ask(Cmd::Contacts);
+            Act::PhoneAsk => self.phone_find(),
+            Act::PhoneForget => {
+                self.st.phone.book = Book::default();
+                self.phone_typed();
+                self.phone_keep();
+                self.dirty |= topic::VIEW;
             }
             // Enter in the box for names.
             Act::PhoneGo => {
                 if let Some((name, number)) = self.phone_choice() {
                     let a = if self.st.phone.writing { Act::PhoneSay(name, number) } else { Act::PhoneCall(name, number) };
                     self.act(a, at);
+                } else {
+                    self.phone_find();
                 }
             }
             Act::PhoneCall(name, number) => {
@@ -688,5 +669,5 @@ pub fn trouble(st: &State) -> Option<Problem> {
     if p.tab == PhoneTab::Calls && st.cfg.phone.dial && !p.may_call {
         return Some(Problem::Privacy);
     }
-    p.health.problem.or_else(|| (p.book.read > 0 && p.book.people.is_empty() && !p.reading).then_some(Problem::Contacts))
+    p.health.problem
 }

@@ -7,7 +7,6 @@ mod sight;
 
 pub use calls::{Health, Live, Stage, CANCEL};
 pub use sight::may_call;
-use calls::Reading;
 use crate::discord::pattern;
 use crate::util::process_path;
 use crate::Post;
@@ -36,21 +35,19 @@ const OTHERS: [&str; 6] = ["NewMessageButton", "ContactSuggestionsBox", "Message
 
 #[derive(Clone, Debug)]
 pub enum Cmd {
-    /// Is it there? It is started if not.
+    /// Whether it is there, and still where it was put. It is not started for that.
     Look,
+    /// Start it in the background, because somebody wants that.
+    Wake,
     Threads,
     Open(String),
     Send(String, String),
     /// Somebody, their number, and what to tell them.
     SendNew(String, String, String),
-    /// Get its window ready, so that nobody has to wait for it later.
-    Ready,
     Health,
     /// Look for the phone again.
     Refresh,
-    /// Read all contacts, bit by bit.
-    Contacts,
-    /// Ask Phone Link for these letters.
+    /// Ask Phone Link for this name. Only ever what somebody has typed, and wants to have looked for.
     Find(String),
     Call(String),
     /// Press something of the call that is there.
@@ -90,7 +87,6 @@ pub enum Event {
     /// What was found for these letters, and how many milliseconds that took.
     Found(String, Vec<(String, String, String)>, u32),
     /// All contacts; `false` as long as there may be more.
-    Book(Book, bool),
     /// How it is with the call.
     Call(Live),
     /// Nothing was dialed, for that reason.
@@ -176,8 +172,6 @@ struct Engine {
     asked: String,
     /// The window with the buttons of the call.
     call: Option<HWND>,
-    /// How often it did not react in a row.
-    stuck: u32,
 }
 /// Waits until there is something, but not forever.
 fn until<T>(ms: u64, mut f: impl FnMut() -> Option<T>) -> Option<T> {
@@ -199,28 +193,14 @@ fn failed(e: Error) -> String {
 
 impl Engine {
     fn new(to: Target) -> Engine {
-        Engine { to, ui: None, hold: None, parked: None, asked: String::new(), call: None, stuck: 0 }
+        Engine { to, ui: None, hold: None, parked: None, asked: String::new(), call: None }
     }
-    /// In its place, and awake? One that hangs is started again, but never during a call.
+    /// Still in its place? One that hangs is left alone: what becomes of it is for others to decide.
     fn tend(&mut self) {
         let Some((h, _)) = self.parked else { return };
-        unsafe {
-            if !IsWindow(Some(h)).as_bool() {
-                return;
-            }
-            self.stuck = if IsHungAppWindow(h).as_bool() { self.stuck + 1 } else { 0 };
-            if self.stuck < 3 || self.to.always || sight::CALL.load(SeqCst) {
-                return self.park(h);
-            }
-            self.stuck = 0;
-            if let Ok(p) = OpenProcess(PROCESS_TERMINATE, false, pid(&self.to.program)) {
-                let _ = TerminateProcess(p, 0);
-                let _ = CloseHandle(p);
-            }
+        if unsafe { IsWindow(Some(h)).as_bool() && !IsHungAppWindow(h).as_bool() } {
+            self.park(h);
         }
-        (self.parked, self.ui, self.hold) = (None, None, None);
-        until(3000, || (!running(&self.to.program)).then_some(()));
-        self.wake();
     }
     /// In the background, as Windows itself starts it for a notification. No window comes with that.
     fn wake(&mut self) -> bool {
@@ -538,11 +518,6 @@ impl Engine {
         }
         let h = self.health();
         out.push(format!("Connected: {:?}, trouble: {:?}, calls allowed by Windows: {}", h.connected, h.problem, may_call()));
-        let t = Instant::now();
-        match self.lookup("a") {
-            Ok(v) => out.push(format!("Contacts for one letter: {} after {} ms", v.len(), ms(t))),
-            Err(e) => out.push(format!("Contacts for one letter: no, {e} ({} ms)", ms(t))),
-        }
         out.push("Calls page:".into());
         match self.calls_page() {
             Ok(v) => out.extend(v),
@@ -581,32 +556,23 @@ fn run(to: Target, post: Post<Event>) -> Sender<Cmd> {
     }
     crate::util::thread("phone", move || {
         let mut e = Engine::new(to);
-        let (mut told, mut next) = (None, Instant::now());
-        let mut reading: Option<Reading> = None;
+        let mut told = None;
         let mut eye: Option<Eye> = None;
-        // If it does not want to run, it is asked less and less often.
-        let mut pause = 60;
         loop {
-            // Whatever somebody waits for goes first. In between there is a call to look at, or contacts to read.
-            let wait = if eye.is_some() { 700 } else if reading.is_some() { 15 } else { 60_000 };
+            // Whatever somebody waits for goes first. In between there can be a call to look at.
+            let wait = if eye.is_some() { 700 } else { 60_000 };
             let cmd = match rx.recv_timeout(Duration::from_millis(wait)) {
                 Ok(c) => Some(c),
-                Err(RecvTimeoutError::Timeout) if eye.is_some() || reading.is_some() => None,
+                Err(RecvTimeoutError::Timeout) if eye.is_some() => None,
                 Err(RecvTimeoutError::Timeout) => Some(Cmd::Look),
                 Err(_) => break,
             };
             match cmd {
                 None => {}
                 Some(Cmd::Stop) => break,
-                Some(Cmd::Look) => {
-                    if !running(&e.to.program) && Instant::now() >= next {
-                        pause = if e.wake() { 60 } else { (pause * 2).min(1800) };
-                        next = Instant::now() + Duration::from_secs(pause);
-                    }
-                    e.tend();
-                }
-                Some(Cmd::Ready) => {
-                    let _ = e.window();
+                Some(Cmd::Look) => e.tend(),
+                Some(Cmd::Wake) => {
+                    e.wake();
                 }
                 Some(Cmd::Health) => post(Event::Health(e.health())),
                 Some(Cmd::Refresh) => {
@@ -614,12 +580,12 @@ fn run(to: Target, post: Post<Event>) -> Sender<Cmd> {
                     std::thread::sleep(Duration::from_millis(1500));
                     post(Event::Health(e.health()));
                 }
-                Some(Cmd::Contacts) => reading = reading.or_else(|| Some(Reading::new())),
                 Some(Cmd::Find(q)) => {
                     let t = Instant::now();
-                    if let Ok(v) = e.lookup(&q) {
-                        post(Event::Found(q, v, t.elapsed().as_millis() as u32));
-                    }
+                    let found = e.lookup(&q);
+                    // Nothing of it stays in the box.
+                    e.tidy();
+                    post(Event::Found(q, found.unwrap_or_default(), t.elapsed().as_millis() as u32));
                 }
                 Some(Cmd::Call(number)) => match e.dial(&number) {
                     Ok(()) => {
@@ -694,13 +660,6 @@ fn run(to: Target, post: Post<Event>) -> Sender<Cmd> {
                     }
                     None => {}
                 }
-            } else if let Some(mut r) = reading.take() {
-                let before = r.book.people.len();
-                let done = e.step(&mut r);
-                if done || r.book.people.len() / 25 != before / 25 {
-                    post(Event::Book(r.book.clone(), done));
-                }
-                reading = (!done).then_some(r);
             }
             let parked = e.parked.filter(|p| unsafe { IsWindow(Some(p.0)) }.as_bool());
             if parked.is_none() {
@@ -858,19 +817,17 @@ mod tests {
         phone.send(Cmd::SendNew("Zoe Park".into(), "3015550199".into(), "Hello Zoe".into())).unwrap();
         let Event::Sent(who, how) = hear("a new chat", &|e| matches!(e, Event::Sent(..))) else { return };
         assert_eq!((who.as_str(), how), ("Zoe Park", Outcome::Sent));
-        phone.send(Cmd::Contacts).unwrap();
-        let mut all = Book::default();
-        for _ in 0..200 {
-            match rx.recv_timeout(Duration::from_secs(90)).expect("no contacts") {
-                Event::Book(b, true) => {
-                    all = b;
-                    break;
-                }
-                Event::Book(..) | Event::State(_) => {}
-                e => panic!("{e:?}"),
-            }
-        }
-        assert_eq!((all.people.len(), all.person("Ann Miller").map(|p| p.lines.len())), (2, Some(2)), "{all:?}");
+        // Left alone it does nothing at all: what stands in for Phone Link looks the same some time later.
+        let look = || {
+            let mut e = Engine::new(to.clone());
+            let (a, root) = e.root().unwrap();
+            (title(h), one(&a, &root, calls::WHOM).and_then(|l| calls::kinds(&a, &l, UIA_EditControlTypeId).into_iter().next()).and_then(|b| written(&b)))
+        };
+        let before = look();
+        std::thread::sleep(Duration::from_secs(6));
+        phone.send(Cmd::Look).unwrap();
+        std::thread::sleep(Duration::from_secs(1));
+        assert_eq!(look(), before, "it did something by itself");
         // A call: dialed once, seen, muted, a key pressed, and ended.
         if may_call() {
             CANCEL.store(false, SeqCst);

@@ -50,7 +50,9 @@ fn along(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f3
     while apps {
         let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + gap).sum();
         let (least, room) = (10.0 + bar::SLOT * (1 + bar::beside_start(&st.cfg.bar)) as f32, width - MARGIN * 2.0 - others);
-        ctx.apps = fit_apps(n, bar::SLOT, least, room);
+        // Dividers need less room than apps. If everybody fits, nobody has to go behind the button for more.
+        let all: f32 = st.tasks_on(ctx.monitor).iter().map(|t| bar::slot(&t.id)).sum();
+        ctx.apps = if least + all <= room { n } else { fit_apps(n, bar::SLOT, least, room) };
         if ctx.apps >= n.min(4) && room >= least {
             break;
         }
@@ -361,6 +363,25 @@ mod tests {
         assert!(has(&v, Island::Call) && has(&v, Island::Downloads));
         for w in v.windows(2) {
             assert!(w[0].1.right() <= w[1].1.x, "{v:?}");
+        }
+    }
+    #[test]
+    fn a_divider_is_no_app() {
+        let sh = shared();
+        for w in [700.0, 820.0, 940.0, 1100.0, 1280.0, 1920.0] {
+            for grouped in [false, true] {
+                let (mut ctx, mut st) = screen(w, 1080.0);
+                st.cfg.bar.grouped = grouped;
+                st.tasks = (0..22).map(|i| smooth_core::tasks::Task { id: if i % 4 == 3 { format!("smooth:line:{i}") } else if i % 9 == 1 { format!("smooth:space:{i}") } else { i.to_string() }, windows: vec![], pinned: true }).collect();
+                islands(&st, &sh, &mut ctx, None);
+                let [on, rest, _] = st.split(ctx);
+                let line = |t: &smooth_core::tasks::Task| t.id.starts_with("smooth:");
+                assert!(!rest.iter().any(line), "{w}: {rest:?}");
+                assert!(rest.is_empty() || !on.last().is_some_and(line), "{w}: {on:?}");
+                // Every app is somewhere.
+                let apps = st.tasks_on(ctx.monitor).iter().filter(|t| !line(t)).count();
+                assert_eq!(st.split(ctx).iter().flatten().filter(|t| !line(t)).count(), apps, "{w}");
+            }
         }
     }
     #[test]

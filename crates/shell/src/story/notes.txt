@@ -8,6 +8,18 @@
 - Quick settings | Click the Wi-Fi and volume icons for network, sound, brightness, and more. | Quick settings
 - Appearance | Choose a style and a color, or create your own. | Settings › Appearance
 
+# 5.1.2 | You decide | December 31, 2026
+= Gumdrop no longer does anything in Phone Link by itself. It looks for people, starts the app, and sends something only when you ask for it.
+@ Improved
+- Contacts | Gumdrop does not read your contact list anymore. Type a name and select Look for, and only that name is searched. | iPhone panel
+- Phone Link starts when you need it | It starts when you open the iPhone panel. If you want calls and messages to arrive right after signing in, turn on starting it with Gumdrop. | Settings › iPhone › Start Phone Link with Gumdrop
+- Saved contacts | You can delete everyone Gumdrop has saved, along with favorites and recent calls. | Settings › iPhone › Saved contacts
+@ Fixed
+- Message previews | The chat list was saved with the beginning of the last message, although Privacy said that messages are never saved. Now only the names are saved, and old previews are deleted. | Settings › Privacy
+- Dividers | When there are more apps than fit, dividers no longer show up as apps in the list of the others. They also take less room, so more apps fit. | Settings › Apps & Widgets › Add to your apps
+@ Removed
+- Automatic restart | Gumdrop no longer closes and restarts Phone Link when it stops responding. | Settings › iPhone › Use iPhone
+
 # 5.1.1 | Fixes for 5.1 | December 31, 2026
 = Fixes the pointer settings, the search field, and the way back to the bar, and makes small text sharper.
 @ Improved

@@ -41,7 +41,7 @@ pub fn status(st: &State) -> (String, bool) {
         (Some(true), _) => fine(),
         (Some(false), Some(d)) if d.connected => ("Reconnecting\u{2026}".into(), false),
         (Some(false), _) => ("Disconnected".into(), false),
-        _ if !st.phone.state.running => ("Starting\u{2026}".into(), false),
+        _ if !st.phone.state.running => ("Phone Link is not running".into(), false),
         (_, None) => ("iPhone not found".into(), false),
         (_, Some(d)) if !d.connected => ("Disconnected".into(), false),
         _ => fine(),
@@ -398,7 +398,7 @@ fn finder(ui: &mut Ui, a: &mut Rect) -> bool {
 fn found_height(st: &State) -> f32 {
     let p = &st.phone;
     let more = p.hits.get(p.pick).and_then(|m| p.book.people.get(m.at)).is_some_and(|x| x.lines.len() > 1);
-    p.hits.len() as f32 * LINE + if more { MORE } else { 0.0 }
+    p.hits.len() as f32 * LINE + if more { MORE } else { 0.0 } + if st.phone_unknown().is_some() { LINE } else { 0.0 }
 }
 fn people(ui: &mut Ui, mut a: Rect) {
     let st = ui.st;
@@ -416,8 +416,7 @@ fn people(ui: &mut Ui, mut a: Rect) {
     }
     let stars = p.book.stars(smooth_platform::util::now()).len().min(8);
     if stars == 0 && p.book.calls.is_empty() {
-        let sub = if p.reading { "Your contacts are being loaded. You can search already." } else { "Type a name or a number and press Enter to call." };
-        return ui.empty(a, g::CALL, "Call from your PC", sub);
+        return ui.empty(a, g::CALL, "Call from your PC", "Type a name or a number and press Enter.");
     }
     let tall = if stars > 0 { HEAD + (stars as f32 / 4.0).ceil() * STAR_H } else { 0.0 } + if p.book.calls.is_empty() { 0.0 } else { HEAD + p.book.calls.len() as f32 * LINE };
     ui.out.body = Some((a, tall));
@@ -434,9 +433,33 @@ fn found(ui: &mut Ui, mut a: Rect) {
             let r = a.cut_top(LINE).inset(0.0, 3.0);
             person(ui, r, &Row { name: "", title: &pretty(&n), sub: "Not in your contacts", number: &n, warn: false, on: true });
         }
-        None if p.reading => ui.empty(a, g::PERSON, "Still loading your contacts", "This happens once and takes a few minutes."),
-        None => ui.empty(a, g::PERSON, "No one found", "Check the spelling, or enter a full number."),
+        None if st.phone_unknown().is_some() => {
+            ask(ui, a.cut_top(LINE).inset(0.0, 3.0));
+            if p.looked.is_some() && p.looking.is_none() {
+                ui.empty(a, g::PERSON, "No one found", "Check the spelling, or enter a full number.");
+            }
+        }
+        None => ui.empty(a, g::PERSON, "No one found", "Type at least two letters, or a full number."),
     }
+}
+/// Phone Link is only asked for a name when somebody presses this.
+fn ask(ui: &mut Ui, r: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let Some(q) = st.phone_unknown() else { return };
+    ui.card(r);
+    let mut a = r.inset(ui.side(r.h, 10.0), 0.0);
+    let sign = a.cut_left(36.0).center(36.0, 36.0);
+    ui.p.fill(sign, 18.0, c.track);
+    ui.p.icon(g::SEARCH, sign, 14.0, c.text);
+    a.cut_left(11.0);
+    let (title, sub) = if st.phone.looking.is_some() {
+        (format!("Looking for \u{201c}{q}\u{201d}\u{2026}"), "This takes a moment.")
+    } else {
+        (format!("Look for \u{201c}{q}\u{201d}"), "Searches your iPhone contacts in Phone Link")
+    };
+    ui.text(&title, rect(a.x, r.cy() - 19.0, a.w, 20.0), 13.5, 600, c.text);
+    ui.text(sub, rect(a.x, r.cy() + 1.0, a.w, 18.0), 12.0, 400, c.dim);
+    ui.spot(r, &title, ui.round(), if st.phone.looking.is_some() { Act::None } else { Act::PhoneAsk });
 }
 /// To whom a new message goes.
 fn whom(ui: &mut Ui, mut a: Rect) {
@@ -521,6 +544,9 @@ fn person_list(ui: &mut Ui) {
                 let items: Vec<(String, bool, Act)> = x.lines.iter().take(4).map(|l| (name(l), now.as_ref() == Some(&l.number), Act::PhoneLine(x.name.clone(), l.number.clone()))).collect();
                 ui.segments(a.cut_top(MORE).inset(0.0, 2.0), &items);
             }
+        }
+        if st.phone_unknown().is_some() {
+            ask(ui, a.cut_top(LINE).inset(0.0, 3.0));
         }
         return;
     }

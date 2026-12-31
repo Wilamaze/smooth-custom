@@ -84,10 +84,12 @@ Updates are only checked when you click the button. Every version is explained u
 - With a Gmail account, which you add yourself, it keeps an encrypted connection to `imap.gmail.com` and sends your replies through
   `smtp.gmail.com`. The app password is in the Credential Manager of Windows. Messages stay in memory, pictures in them are never loaded,
   and links open in your browser only when you click them.
-- With the iPhone switched on, it starts Phone Link in the background, keeps its window out of sight, and shows its notifications. A reply
-  goes to Phone Link the way Windows itself passes it on. For calls, contacts, and messages it reads the window of Phone Link and presses
-  its buttons as a screen reader does. It sends no key presses and changes nothing in Phone Link itself. Contacts, recent calls, and the list
-  of chats are kept in a file that Windows encrypts for your account. Messages are not written down.
+- With the iPhone switched on, it shows the notifications of Phone Link. When you open the iPhone panel it starts Phone Link in the
+  background, if it does not run yet, and keeps its window out of sight. It starts Phone Link by itself only if you switch that on. A reply
+  goes to Phone Link the way Windows itself passes it on. For calls, contacts, and messages it reads the window of Phone Link. It types or
+  presses something there only when you ask for that: to look for a name, to call, or to send. It sends no key presses, never ends Phone
+  Link, and changes nothing in it. People you looked up, recent calls, and the names in your chats are kept in a file that Windows encrypts
+  for your account. Messages are not written down.
 - While it runs, it turns off the banners and sounds of Phone Link in the notification settings of Windows, and turns them on again when it
   closes. This can be switched off.
 - With the menu for the desktop switched on, it notices right-clicks with the mouse. All other clicks are passed on as they are, and
