@@ -4,6 +4,7 @@ use crate::util::{data_dir, reg_u32, thread};
 use smooth_core::pointer::{draw, moving, Kind, Paint, Picture, Sway, TURNS};
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use windows::core::*;
@@ -27,6 +28,7 @@ enum Cmd {
     Again,
     Rest(bool),
 }
+static WORN: AtomicBool = AtomicBool::new(false);
 static LINE: Mutex<Option<Sender<Cmd>>> = Mutex::new(None);
 
 fn tell(c: Cmd) {
@@ -54,7 +56,8 @@ pub fn rest(on: bool) {
 /// Those of Windows are back, whoever took them away. Does nothing if nobody has.
 pub fn restore() {
     let mark = file("busy");
-    if mark.exists() {
+    // Also where the mark could not be written.
+    if WORN.swap(false, Relaxed) || mark.exists() {
         unsafe {
             let _ = SystemParametersInfoW(SPI_SETCURSORS, 0, None, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
         }
@@ -132,6 +135,8 @@ fn dress(set: Set) -> Worn {
     let size = (base * set.size * unsafe { GetDpiForSystem() }.max(96) as f32 / 96.0).round().clamp(24.0, 256.0) as u32;
     let p = &set.paint;
     let turn = |k: fn(u8) -> Kind| moving(&(0..TURNS).map(|i| draw(k(i), size, p, 0.0, 1.0)).collect::<Vec<_>>(), 2);
+    let _ = std::fs::create_dir_all(data_dir());
+    WORN.store(true, Relaxed);
     // First the files: if anything goes wrong from here on, the guard knows.
     for (name, b, which) in [("busy", turn(Kind::Busy), OCR_WAIT), ("working", turn(Kind::Working), OCR_APPSTARTING)] {
         let to = file(name);

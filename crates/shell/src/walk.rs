@@ -1476,12 +1476,20 @@ fn tells_how_fast_it_is() {
     out += &time(&mut w, 60, Box::new(move |w, i| w.move_to((grip.0 + (i as f32 * 0.2).sin() * 60.0, grip.1 - i as f32))));
     w.button(false, grip);
     w.wait(300);
+    out += &format!("(from {s:?} to {:?}) ", w.rect(Slot::Sheet));
     out += "a slider ";
     w.a.grab = crate::input::Grab::Slide(Slide::Round, Rect::default(), false);
     out += &time(&mut w, 30, Box::new(|w, i| w.a.slide_to(&Slide::Round, 0.4 + 0.01 * i as f32)));
     out += "opacity ";
     out += &time(&mut w, 30, Box::new(|w, i| w.a.slide_to(&Slide::Tint, 0.4 + 0.01 * i as f32)));
     w.a.let_go();
+    out += "bursts ";
+    out += &time(&mut w, 40, Box::new(|w, i| w.a.burst(smooth_core::config::Burst::ALL[1 + i % 7], (500, 400))));
+    out += "trail ";
+    out += &time(&mut w, 60, Box::new(|w, i| {
+        let c = [smooth_core::color::Color::WHITE];
+        let _ = w.a.screens[0].fx.trail(smooth_compose::fx::Trail::ALL[1 + i % 4], (300.0 + i as f32 * 8.0, 400.0), &c);
+    }));
     out += "styled ";
     out += &time(&mut w, 1, Box::new(|w, _| w.a.restyle()));
     out += "painted again ";

@@ -85,6 +85,12 @@ pub fn run(args: &[String]) -> Result<()> {
                 st.cfg.bar.spots.insert(i, t);
             }
         }
+        if has("back") {
+            st.grown = Some(What::Home);
+        }
+        if has("quiet") {
+            st.notes.clear();
+        }
         if has("whole") {
             st.cfg.bar.whole = true;
         }
