@@ -579,7 +579,7 @@ mod tests {
         unsafe { println!("{} {} {} {:?} {:?}", own.GetGamma(), own.GetEnhancedContrast(), own.GetGrayscaleEnhancedContrast(), own.GetRenderingMode(), own.GetClearTypeLevel()) };
         let with = |mode, fit, contrast| unsafe { d3.CreateCustomRenderingParams(own.GetGamma(), own.GetEnhancedContrast(), contrast, 0.0, own.GetPixelGeometry(), mode, fit) }.unwrap();
         let mut all = vec![];
-        for (n, (gdi, more)) in [(false, 0), (false, 40), (false, 80), (true, 0), (true, 40), (true, 80)].into_iter().enumerate() {
+        for (n, (gdi, more)) in [(false, 0), (false, 60), (false, 100), (true, 0), (true, 60), (true, 100)].into_iter().enumerate() {
             let _ = (n, &with);
             all.extend(gfx.offscreen(N, 200, 1.0, |p| unsafe {
                 p.dc.SetTextRenderingParams(None);
@@ -587,7 +587,9 @@ mod tests {
                 let b = p.brush(Color::WHITE.alpha(0.93)).unwrap();
                 for (i, (s, size, weight)) in [("Used in the greeting.", 12.0, 400), ("Language and interface size", 13.5, 400), ("Right-click the desktop to open the menu", 12.0, 400), ("Automatic", 13.0, 600), ("First day of the week 0123456789", 13.5, 400), ("Notifications", 13.5, 600)].into_iter().enumerate() {
                     let sh = &gfx.shared;
-                    let f = sh.format(size, if weight == 400 { weight + more } else { weight }, Align::Left, false, false).unwrap();
+                    let f6: IDWriteFactory6 = sh.dwrite.cast().unwrap();
+                    let axes = [DWRITE_FONT_AXIS_VALUE { axisTag: DWRITE_FONT_AXIS_TAG_WEIGHT, value: if weight == 400 { weight + more } else { weight } as f32 }, DWRITE_FONT_AXIS_VALUE { axisTag: DWRITE_FONT_AXIS_TAG_OPTICAL_SIZE, value: size }];
+                    let f = f6.CreateTextFormat(windows::core::w!("Segoe UI Variable"), None, &axes, size, windows::core::w!("en-us")).unwrap();
                     let u: Vec<u16> = s.encode_utf16().collect();
                     let l = if gdi { sh.dwrite.CreateGdiCompatibleTextLayout(&u, &f, 500.0, 24.0, 1.0, None, true) } else { sh.dwrite.CreateTextLayout(&u, &f, 500.0, 24.0) }.unwrap();
                     let mut m = DWRITE_TEXT_METRICS::default();
