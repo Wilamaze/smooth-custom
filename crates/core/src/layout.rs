@@ -169,6 +169,32 @@ pub fn grow_apart<K: Copy + PartialEq>(row: &[Placed<K>], who: K, w: f32, hold: 
     }
     out
 }
+/// Where something that gets `w` wide should begin, so that as few as possible of the others have to leave, and those that
+/// stay are pushed as little as possible. With room all around it grows to both sides.
+pub fn best_place<K: Copy + PartialEq>(row: &[Placed<K>], who: K, w: f32, width: f32, gap: f32, margin: f32) -> f32 {
+    let Some(old) = row.iter().find(|p| p.kind == who) else { return margin };
+    let last = (width - margin - w).max(margin);
+    let middle = (old.x + (old.w - w) / 2.0).clamp(margin, last);
+    let hold = |x: f32| if (old.w - w).abs() < 0.5 { 0.5 } else { ((x - old.x) / (old.w - w)).clamp(0.0, 1.0) };
+    let cost = |x: f32| {
+        let new = grow_apart(row, who, w, hold(x), width, gap, margin);
+        let pushed: f32 = new.iter().filter(|p| p.kind != who).filter_map(|p| Some((p.x - row.iter().find(|q| q.kind == p.kind)?.x).abs())).sum();
+        // Somebody who has to go is worse than any push, and a wide one more so than a small one.
+        let lost: f32 = row.iter().filter(|q| !new.iter().any(|p| p.kind == q.kind)).map(|q| 4000.0 + 10.0 * q.w).sum();
+        lost + pushed + (x - middle).abs() * 0.02
+    };
+    // It always keeps the place that it grows out of: from all to the left to all to the right.
+    let (from, to) = ((old.x + old.w - w).max(margin).min(last), old.x.min(last).max(margin));
+    let mut best = (cost(middle), middle);
+    for i in 0..=48 {
+        let x = from + (to - from) * i as f32 / 48.0;
+        let c = cost(x);
+        if c < best.0 - 0.01 {
+            best = (c, x);
+        }
+    }
+    best.1
+}
 /// Where between the edges something is, 0–1, and the other way around.
 pub fn share_of(x: f32, w: f32, width: f32, margin: f32) -> f32 {
     ((x - margin) / (width - 2.0 * margin - w).max(1.0)).clamp(0.0, 1.0)
@@ -280,6 +306,27 @@ pub fn input_bounds(boxes: &[(i32, i32, i32, i32, i32)], w: i32, h: i32) -> (i32
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_panel_grows_to_where_there_is_room() {
+        let p = |kind, x, w| Placed { kind, x, w };
+        // The apps at the left, the pill next to them, nothing up to the clock far away.
+        let row = [p(0, 8.0, 400.0), p(1, 416.0, 200.0), p(2, 2400.0, 70.0)];
+        let x = best_place(&row, 1, 456.0, 2560.0, 8.0, 8.0);
+        assert!((416.0..=417.0).contains(&x), "{x}");
+        let new = grow_apart(&row, 1, 456.0, (x - 416.0) / (200.0 - 456.0), 2560.0, 8.0, 8.0);
+        assert!(new.len() == 3 && new[0] == row[0] && new[2] == row[2], "{new:?}");
+        // With room on both sides it opens to both.
+        let row = [p(0, 8.0, 100.0), p(1, 1200.0, 200.0), p(2, 2400.0, 70.0)];
+        assert!((best_place(&row, 1, 456.0, 2560.0, 8.0, 8.0) - 1072.0).abs() < 1.0);
+        // In a tight row somebody leaves, and rather the small one.
+        let row = [p(0, 8.0, 300.0), p(1, 316.0, 100.0), p(2, 424.0, 60.0)];
+        let x = best_place(&row, 1, 400.0, 760.0, 8.0, 8.0);
+        assert!(x >= 316.0 - 1.0, "{x}");
+        // At the edge it stays on the screen.
+        let row = [p(0, 8.0, 40.0), p(1, 700.0, 52.0)];
+        let x = best_place(&row, 1, 400.0, 760.0, 8.0, 8.0);
+        assert!((351.0..=353.0).contains(&x), "{x}");
+    }
     #[test]
     fn a_place_is_the_same_seen_from_every_edge() {
         let screen = (1920.0, 1080.0);

@@ -16,7 +16,7 @@ use std::rc::Rc;
 const PAD: f32 = 18.0;
 const W: f32 = 524.0;
 /// Everything but the map itself.
-const REST: f32 = 2.0 * PAD + 30.0 + 34.0 + 10.0 + 12.0 + 28.0 + 20.0 + 10.0 + 34.0;
+const REST: f32 = 2.0 * PAD + super::weather::HEAD + 10.0 + 34.0 + 10.0 + 12.0 + 28.0 + 20.0 + 10.0 + 34.0;
 /// Corners of the map.
 pub const ROUND: f32 = 16.0;
 
@@ -47,11 +47,10 @@ pub fn draw(ui: &mut Ui) {
     let f = st.map.forecast();
     let hour = f.map_or(0.0, |f| st.map.hour.min(f.last()));
 
-    let mut head = a.cut_top(24.0);
-    a.cut_top(6.0);
-    let when = f.map_or(String::new(), |f| if hour < 0.5 { "Now".into() } else { moment(st, f.start + (hour.round() * 3600.0) as i64) });
-    ui.right(&when, head.cut_right(130.0), 13.0, 600, c.text);
-    ui.text(&town.name, head, 15.0, 600, c.text);
+    let when = f.map_or("Now".into(), |f| if hour < 0.5 { "Now".into() } else { moment(st, f.start + (hour.round() * 3600.0) as i64) });
+    let head = a.cut_top(super::weather::HEAD);
+    a.cut_top(10.0);
+    super::weather::head(ui, head, &when, hour.round() as usize);
     let pick = |l: Layer| Act::Set(Rc::new(move |c| c.weather.layer = l));
     let kinds = [(tr("Rain"), Layer::Rain), ("Temperature", Layer::Temperature), (tr("Wind"), Layer::Wind)];
     ui.segments(a.cut_top(34.0), &kinds.map(|(n, l)| (n.into(), l == layer, pick(l))));

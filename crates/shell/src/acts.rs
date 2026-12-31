@@ -327,6 +327,10 @@ impl App {
                 self.st.notes.clear();
                 self.st.toast = None;
                 self.dirty |= topic::NOTES;
+                // There is nothing left to look at.
+                if self.panel() == Some(&What::Widget(smooth_core::config::Island::Alerts)) {
+                    self.close(true);
+                }
             }
             Act::CopyCode => {
                 if let Some(c) = self.st.code.clone() {
@@ -341,11 +345,6 @@ impl App {
                 self.st.day = d;
                 self.dirty |= topic::VIEW;
             }
-            Act::Month => {
-                self.st.month ^= true;
-                self.dirty |= topic::VIEW;
-            }
-            // From the small player next to the pill there is nothing to grow into, so the home panel opens with it.
             Act::BigMusic if self.panel() == Some(&What::Player) => {
                 let to = crate::views::home::song_opens(&self.st);
                 self.st.big_music = to == What::Home;
@@ -622,6 +621,18 @@ impl App {
                 }
             }
             Act::MapZoom(by) => self.zoom_map(by),
+            Act::SkyOf(n) => {
+                self.act(Act::Open(What::Weather), at);
+                self.act(Act::SkyDay(n), at);
+            }
+            Act::PlanOf(d) => {
+                self.act(Act::Open(What::Calendar), at);
+                self.act(Act::Day(d), at);
+            }
+            Act::SkyDay(n) => {
+                self.st.sky_day = n;
+                self.dirty |= topic::WEATHER;
+            }
             Act::MapPlay => {
                 let m = &mut self.st.map;
                 if let Some(last) = m.forecast().map(|f| f.last()) {
@@ -726,6 +737,22 @@ impl App {
                     self.set(|c| c.look.glass = smooth_core::config::Glass::Live);
                 }
             }
+            Act::PointerMore => {
+                self.st.pointer_more ^= true;
+                self.dirty |= topic::VIEW;
+            }
+            Act::Moment(m) => {
+                self.st.moment = m;
+                self.dirty |= topic::VIEW;
+            }
+            Act::Effect(b) => {
+                let m = self.st.moment;
+                self.set(|c| *c.look.effects.at(m) = b);
+                // A click shows itself.
+                if m != smooth_core::config::Moment::Click {
+                    self.burst(b, smooth_platform::util::cursor());
+                }
+            }
             Act::Finer => {
                 self.st.finer ^= true;
                 self.dirty |= topic::VIEW;
@@ -816,9 +843,7 @@ impl App {
                 if let Some(i) = self.st.piece {
                     self.set(|c| {
                         c.bar.take_apart();
-                        for x in c.bar.bubbles().into_iter().find(|b| b.contains(&i)).unwrap_or_default() {
-                            c.bar.sides.insert(x, s);
-                        }
+                        c.bar.place_bubble(i, s.at());
                     });
                     self.dirty |= topic::VIEW;
                 }
@@ -1043,7 +1068,7 @@ impl App {
         self.st.timer = Some(Timer { total: secs, ends: Instant::now() + Duration::from_secs(secs.max(1) as u64), paused: None, focus });
         self.cancel(Tick::Second);
         self.dirty |= topic::TIMER;
-        if self.panel() == Some(&What::Start) {
+        if matches!(self.panel(), Some(What::Start | What::Search)) {
             self.close(true);
         }
     }

@@ -52,6 +52,11 @@ impl GlassStyle {
     pub fn new(gfx: &Rc<Gfx>, backdrop: Backdrop, scale: f32, strength: f32) -> Result<GlassStyle> {
         Ok(GlassStyle { backdrop, gfx: gfx.clone(), strength, shadow_reach: (34.0 * scale).round(), shadows: Default::default() })
     }
+    /// The same, with another backdrop. The shadows are painted by hand, so they are kept wherever they are still right.
+    pub fn with(&self, backdrop: Backdrop, strength: f32) -> GlassStyle {
+        let shadows = if strength == self.strength { self.shadows.clone() } else { Default::default() };
+        GlassStyle { backdrop, strength, shadows, ..self.clone() }
+    }
     /// The shadow of something with such corners, in whole pixels.
     fn shadow(&self, corner: u32) -> Result<CompositionNineGridBrush> {
         if let Some(b) = self.shadows.borrow().get(&corner) {
@@ -318,6 +323,17 @@ impl Glass {
             self.backdrop.StartAnimation(h!("Offset"), &expr(h!("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?)?;
             self.backdrop.StartAnimation(h!("Size"), &expr(h!("Vector2(g.w, g.h)"))?)?;
         }
+        self.tone(p)?;
+        self.made.replace(Some(s.clone()));
+        self.shaded.set(None);
+        self.shade(self.target())?;
+        let r = s.shadow_reach;
+        self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {r}, g.py - g.h * g.ay - {r} + {}, 0)", (r * 0.18).round())))?)?;
+        self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)
+    }
+    /// Only its colour. That is quick enough to follow a slider.
+    pub fn tone(&self, p: &Palette) -> Result<()> {
+        let c = &self.gfx.compositor;
         let tint = c.CreateLinearGradientBrush()?;
         tint.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
         tint.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
@@ -330,14 +346,7 @@ impl Glass {
         rim.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
         rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.rim))?)?;
         rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.rim.alpha(p.rim.a * 0.3)))?)?;
-        self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?.SetStrokeBrush(&rim)?;
-
-        self.made.replace(Some(s.clone()));
-        self.shaded.set(None);
-        self.shade(self.target())?;
-        let r = s.shadow_reach;
-        self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {r}, g.py - g.h * g.ay - {r} + {}, 0)", (r * 0.18).round())))?)?;
-        self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)
+        self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?.SetStrokeBrush(&rim)
     }
 
     pub fn resize_overlay(&self, w: f32, h: f32) -> Result<()> {

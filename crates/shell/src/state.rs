@@ -30,6 +30,10 @@ pub enum What {
     Island(Island),
     Home,
     Start,
+    /// Only a field, and what is found, in the middle of the screen.
+    Search,
+    /// The month and what is planned, by the clock.
+    Calendar,
     Code,
     /// What was copied, to choose from.
     Clips,
@@ -210,6 +214,7 @@ pub enum Slide {
     Cards,
     Round,
     IconSize,
+    PointerSize,
     /// How large icons get under the pointer.
     /// The time on the weather map.
     Hour,
@@ -310,7 +315,6 @@ pub enum Act {
     NotesClear,
     CopyCode,
     Day(Date),
-    Month,
     /// Show the lists in the home panel, or only their names.
     /// The music large, or small again.
     BigMusic,
@@ -372,6 +376,11 @@ pub enum Act {
     /// Closer or further away.
     MapZoom(isize),
     MapPlay,
+    /// Another day of the forecast.
+    SkyDay(usize),
+    /// The same in the panel for the weather, and a day of the calendar in that of the clock.
+    SkyOf(usize),
+    PlanOf(smooth_core::date::Date),
     /// Bring the program of the call forward.
     CallOpen,
     CallMic,
@@ -416,6 +425,10 @@ pub enum Act {
     /// Change something about the look that goes with the colours.
     Dress(fn(&mut Colors)),
     Finer,
+    PointerMore,
+    Moment(smooth_core::config::Moment),
+    /// Choose an effect and show it.
+    Effect(smooth_core::config::Burst),
     /// The settings as a file, from one, and as they were at first.
     Export,
     Import,
@@ -723,6 +736,9 @@ pub struct State {
     pub mix: Option<Mix>,
     /// The settings show the finer points of the look, too.
     pub finer: bool,
+    /// All about the pointer is unfolded, and which moment the effects are chosen for.
+    pub pointer_more: bool,
+    pub moment: smooth_core::config::Moment,
     pub all_notes: bool,
     /// Asked once whether everything should be as it was at first.
     pub sure: bool,
@@ -732,8 +748,15 @@ pub struct State {
     /// Where the desktop was clicked, and how it looked then.
     pub desk: Option<smooth_platform::desk::Click>,
     pub piece: Option<smooth_core::config::Island>,
+    /// One that is being dragged in the picture of the screen, where the pointer is on that page, and where it would go.
+    pub piece_at: Option<(smooth_core::config::Island, (f32, f32))>,
+    pub piece_to: std::cell::Cell<Option<smooth_core::config::Place>>,
     /// The same, while the page for it is open.
     pub marked: Option<smooth_core::config::Island>,
+    /// The day of the forecast that is shown.
+    pub sky_day: usize,
+    /// The panel that a bubble has grown into. It shows the way back.
+    pub grown: Option<What>,
     pub mail: crate::post::Mail,
     pub phone: crate::phone::Phone,
     pub awake: bool,
@@ -880,7 +903,6 @@ pub struct State {
     // The interface itself.
     pub tab: Tab,
     pub day: Date,
-    pub month: bool,
     pub drafts: BTreeMap<Field, TextBox>,
     /// How large the user has made the settings.
     pub sheet_size: Option<(f32, f32)>,
@@ -921,8 +943,8 @@ impl What {
         match self {
             What::Island(_) | What::Tip(_) | What::Note => Part::Bar,
             What::Quick(_) => Part::Quick,
-            What::Home | What::Player | What::Music | What::Code | What::Shot | What::Update => Part::Home,
-            What::Start => Part::Start,
+            What::Home | What::Calendar | What::Player | What::Music | What::Code | What::Shot | What::Update => Part::Home,
+            What::Start | What::Search => Part::Start,
             What::Weather | What::Map => Part::Weather,
             What::Switcher => Part::Switcher,
             What::Clips | What::Calc | What::Notes | What::Spaces => Part::Tools,
@@ -986,12 +1008,18 @@ impl State {
             ink: Ink::Back,
             mix: None,
             finer: false,
+            pointer_more: false,
+            moment: Default::default(),
             all_notes: false,
             sure: false,
             led_to: None,
             desk: None,
             piece: None,
+            piece_at: None,
+            piece_to: Default::default(),
             marked: None,
+            sky_day: 0,
+            grown: None,
             mail: Default::default(),
             phone: Default::default(),
             awake: false,
@@ -1096,7 +1124,6 @@ impl State {
             timer: None,
             tab: Tab::Stash,
             day: Date::of(now),
-            month: false,
             drafts: Default::default(),
             sheet_size: None,
             folder: None,

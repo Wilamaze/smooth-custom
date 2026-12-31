@@ -79,6 +79,26 @@ pub fn run(args: &[String]) -> Result<()> {
             Some("clock") => Some(Island::Clock),
             _ => None,
         };
+        if has("free") {
+            st.cfg.bar.arrange = smooth_core::config::Arrange::Free;
+            for (i, t) in [(Island::Pill, 0.1), (Island::Apps, 0.42), (Island::Status, 0.9)] {
+                st.cfg.bar.spots.insert(i, t);
+            }
+        }
+        if has("whole") {
+            st.cfg.bar.whole = true;
+        }
+        // A part of the bar on its way over the picture in the settings.
+        if let Some((x, y)) = val("drag").and_then(|v| v.split_once(',')) {
+            st.piece = Some(Island::Power);
+            st.piece_at = Some((Island::Power, (x.parse().unwrap_or(0.0), y.parse().unwrap_or(0.0))));
+            (st.cfg.bar.power, st.cfg.bar.cog) = (true, true);
+        }
+        if has("studio") {
+            st.pointer_more = true;
+            st.cfg.look.pointer = smooth_core::config::Pointer::Custom;
+            st.cfg.look.effects.click = smooth_core::config::Burst::Confetti;
+        }
         if let Some(q) = val("round").and_then(|q| q.parse().ok()) {
             st.cfg.look.colors.round = q;
         }
@@ -114,7 +134,6 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "bar" => return Some(vec![]),
         "home" => What::Home,
         "month" => {
-            st.month = true;
             st.tab = Tab::Todo;
             What::Home
         }
@@ -137,6 +156,14 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.results = crate::search::results(st, "no");
             What::Start
         }
+        "spotlight" | "spotlight-empty" => {
+            let q = if name.ends_with("empty") { "" } else { "no" };
+            st.drafts.insert(Field::Search, TextBox::new(q));
+            st.field = Some(Field::Search);
+            st.results = if q.is_empty() { vec![] } else { crate::search::results(st, q) };
+            What::Search
+        }
+        "calendar" => What::Calendar,
         "code" => What::Code,
         "update" | "updating" | "updated" | "stuck" => {
             st.update = new_version(name != "updated");
@@ -240,7 +267,22 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "sound" => What::Quick(Quick::Sound),
         "power" => What::Quick(Quick::Power),
-        "weather" => What::Weather,
+        "weather" | "weather-rain" | "weather-sun" | "weather-night" | "weather-snow" | "weather-storm" | "weather-fog" | "weather-cloud" => {
+            use smooth_core::feeds::Sky;
+            if let Some(w) = st.weather.as_mut() {
+                match name {
+                    "weather-rain" => st.sky_day = 1,
+                    "weather-sun" => st.sky_day = 2,
+                    "weather-night" => (w.sky, w.day) = (Sky::Clear, false),
+                    "weather-snow" => w.sky = Sky::Snow,
+                    "weather-storm" => w.sky = Sky::Storm,
+                    "weather-fog" => w.sky = Sky::Fog,
+                    "weather-cloud" => w.sky = Sky::Cloudy,
+                    _ => {}
+                }
+            }
+            What::Weather
+        }
         "look" => What::Settings(Page::Look),
         "share" | "share-done" | "share-wrong" => {
             st.look_copied = name == "share-done";
@@ -760,6 +802,12 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
         let mut ui = Ui::of(p, st, ctx, w);
         views::draw(&mut ui, w);
         out = ui.out;
+        if let Some(c) = &out.sky {
+            smooth_compose::sky::draw(p, c);
+            // What is painted on it lies above, as on the screen.
+            let mut ui = Ui::of(p, st, ctx, w);
+            views::draw(&mut ui, w);
+        }
         if let Some((r, q)) = out.ring {
             p.stroke(r, q, 2.0, pal.accent);
         }
@@ -1141,6 +1189,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         day: true,
         hours: (0..24).map(|i| (((16 + i) % 24) as u8, 17.0 - i as f32 * 0.4, if i % 5 == 3 { Sky::Rain } else { Sky::Partly }, i as f32 * 7.0 % 60.0)).collect(),
         days: (0..7).map(|i| (day.add(i), 6.0 + i as f32, 15.0 + (i % 3) as f32 * 2.0, [Sky::Partly, Sky::Rain, Sky::Clear][i as usize % 3])).collect(),
+        more: (0..7).map(|i| smooth_core::feeds::Day { rain: (i * 23 % 80) as f32, wind: 9.0 + i as f32 * 3.0, sun: Some((435, 965)), hours: (0..24).map(|h| (h as u8, 6.0 + i as f32 + 9.0 * (1.0 - ((h as f32 - 15.0) / 12.0).abs().min(1.0)), if h % 5 == 3 { Sky::Rain } else { Sky::Partly }, (h * 7 % 60) as f32)).collect() }).collect(),
     });
     let win = |label: &str, used, left, length| Window { label: label.into(), used, resets_at: utc + left, length };
     let plan = |id: &str, name: &str, maker: &str, windows, ago| Plan { id: id.into(), name: name.into(), maker: maker.into(), windows, seen: utc - ago, spare: 0 };

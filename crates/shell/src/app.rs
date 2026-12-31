@@ -11,7 +11,7 @@ use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::Color;
-use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, Theme, Tile};
+use smooth_core::config::{Burst, Trail, Agents, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, Theme, Tile};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::map;
@@ -38,6 +38,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tick {
     Minute,
+    /// A button of the mouse has been down for a while.
+    Held,
     /// How it is with the iPhone.
     Phone,
     /// Get Phone Link ready, ask it for what was typed, and write down what is known.
@@ -245,6 +247,11 @@ pub struct App {
     pub switch_cursor: Option<(i32, i32)>,
     /// The pointers that Windows shows for us, and whether they hold still.
     worn: Option<smooth_platform::cursors::Set>,
+    /// Whether the mouse is listened to, and to its moves as well.
+    mousing: Option<bool>,
+    clicked: Option<((i32, i32), Instant)>,
+    pressed_at: Option<(i32, i32)>,
+    wheeled: Option<Instant>,
     pointer_rests: bool,
     /// Parts of a wheel step not used yet.
     pub turned: i32,
@@ -402,6 +409,10 @@ impl App {
             last: (0, 0),
             switch_cursor: None,
             worn: None,
+            mousing: None,
+            clicked: None,
+            pressed_at: None,
+            wheeled: None,
             pointer_rests: false,
             key_used: false,
             turned: 0,
@@ -593,6 +604,11 @@ impl App {
         if std::mem::replace(&mut self.st.marked, marked) != marked {
             dirty = topic::ALL;
         }
+        let grown = self.shown.panel.as_ref().filter(|p| crate::overlay::grows_from(&self.st, p).is_some()).map(|p| p.what.clone());
+        if self.st.grown != grown {
+            self.st.grown = grown;
+            dirty |= topic::VIEW;
+        }
         // Once for every picture, however often the pointer has pulled at the map in between.
         let m = &mut self.st.map;
         if let Some(v) = m.view.filter(|v| m.drawn != Some(*v)) {
@@ -610,7 +626,7 @@ impl App {
             for s in &mut self.screens {
                 s.recover_thumbs();
             }
-            self.restyle();
+            self.make_new(true);
             for s in &mut self.screens {
                 let _ = s.refresh(&self.st, self.motion, &self.shown, topic::ALL);
             }
@@ -951,11 +967,20 @@ impl App {
             Tick::Clean => crate::update::clean(),
             Tick::Save => self.save(),
             Tick::Restyle => self.restyle(),
+            // Not while the bubble is still in the air.
+            Tick::Reserve if self.shown.held.is_some() => self.after(Tick::Reserve, 350),
             Tick::Reserve => self.reserve(),
+            Tick::Held => {
+                if let Some(at) = self.pressed_at.take() {
+                    self.burst(self.st.cfg.look.effects.hold, at);
+                }
+            }
             Tick::Display => self.rebuild(),
             Tick::Trim => {
                 if self.shown.panel.is_none() && self.shown.parked.is_none() {
-                    self.screens.retain(|s| !s.guest);
+                    // Where there are effects the other screens stay, too.
+                    let stay = self.effects();
+                    self.screens.retain(|s| !s.guest || stay);
                     self.thin_out();
                     self.gfx.trim();
                     util::give_back();
@@ -1184,6 +1209,7 @@ impl App {
         match m {
             Msg::Key(k) => self.key(k),
             Msg::Desk(c) => self.on_desk(c),
+            Msg::Mouse(e) => self.moused(e),
             Msg::Players(players) => {
                 st.players = players;
                 self.dirty |= topic::PLAYERS;
@@ -1640,14 +1666,21 @@ impl App {
     fn wallpaper_glass(&self) -> bool {
         self.st.cfg.look.glass == Glass::Wallpaper || (self.st.cfg.look.glass == Glass::Live && !util::win11())
     }
+    /// Whether somebody has hold of a slider or the colour wheel right now.
+    pub fn pulling(&self) -> bool {
+        matches!(self.grab, crate::input::Grab::Slide(..) | crate::input::Grab::Wheel(..))
+    }
     pub fn restyle(&mut self) {
+        self.make_new(false);
+    }
+    fn make_new(&mut self, fresh: bool) {
         let solid = self.solid();
         let use_wall = self.wallpaper_glass();
         for s in &mut self.screens {
             let wall = self.walls.get(&s.m.id).filter(|_| use_wall);
-            let _ = s.restyle(&self.st, self.motion, solid, wall);
+            let _ = s.restyle(&self.st, self.motion, solid, wall, fresh);
         }
-        self.dirty = topic::ALL;
+        self.dirty |= topic::ALL;
     }
     pub fn wallpaper(&self) {
         let v = if self.wallpaper_glass() { self.screens.iter().map(|s| (s.m.id, s.m.x, s.m.y, s.m.w, s.m.h)).collect() } else { vec![] };
@@ -1671,7 +1704,7 @@ impl App {
         let Ok(mut s) = Overlay::new(&self.gfx, &self.st, m) else { return false };
         (s.guest, s.side) = (true, Side::Panel);
         let wall = self.walls.get(&m.id).filter(|_| self.wallpaper_glass());
-        let _ = s.restyle(&self.st, self.motion, self.solid(), wall);
+        let _ = s.restyle(&self.st, self.motion, self.solid(), wall, true);
         self.screens.push(s);
         self.wallpaper();
         true
@@ -1764,6 +1797,11 @@ impl App {
         if self.run.trial || self.run.hands_off {
             return;
         }
+        self.listen_to_mouse();
+        // Windows takes its time with new pointers.
+        if self.pulling() {
+            return;
+        }
         let set = crate::views::look::pointer(&self.st);
         if set != self.worn {
             self.worn = set;
@@ -1773,6 +1811,80 @@ impl App {
         if set.is_some() && rest != self.pointer_rests {
             self.pointer_rests = rest;
             smooth_platform::cursors::rest(rest);
+        }
+    }
+    /// Whether anything happens around the pointer at the moment.
+    fn effects(&self) -> bool {
+        self.st.cfg.look.effects.any() && !self.motion.reduced && !self.game && self.visible && !self.run.trial
+    }
+    /// Listen to the mouse only for as long as there is something to show.
+    fn listen_to_mouse(&mut self) {
+        let on = self.effects();
+        let moves = self.st.cfg.look.effects.trail != Trail::None;
+        if self.mousing != on.then_some(moves) {
+            self.mousing = on.then_some(moves);
+            if on {
+                smooth_platform::mouse::start(self.link.post(Msg::Mouse), moves);
+            } else {
+                smooth_platform::mouse::stop();
+            }
+        }
+        if on {
+            for m in util::monitors() {
+                self.invite(&m);
+            }
+        }
+    }
+    fn moused(&mut self, e: smooth_platform::mouse::Event) {
+        use smooth_platform::mouse::Did;
+        if self.mousing.is_none() {
+            return;
+        }
+        let fx = self.st.cfg.look.effects;
+        match e.did {
+            Did::Move => {
+                if self.pressed_at.is_some_and(|p| (p.0 - e.at.0).abs().max((p.1 - e.at.1).abs()) > 6) {
+                    self.cancel(Tick::Held);
+                }
+                let colors = self.tones();
+                self.around(e.at, |s, p| s.fx.trail(smooth_compose::fx::Trail::ALL[fx.trail as usize], p, &colors));
+            }
+            Did::Down { right } => {
+                let near = |p: (i32, i32)| (p.0 - e.at.0).abs().max((p.1 - e.at.1).abs()) <= 6;
+                let twice = !right && self.clicked.is_some_and(|(p, t)| near(p) && t.elapsed() < util::double_click());
+                self.clicked = (!right && !twice).then(|| (e.at, Instant::now()));
+                let kind = if right { fx.right } else if twice && fx.double != Burst::None { fx.double } else { fx.click };
+                self.burst(kind, e.at);
+                if fx.hold != Burst::None {
+                    self.pressed_at = Some(e.at);
+                    self.later(Tick::Held, 480);
+                }
+            }
+            Did::Up => {
+                self.pressed_at = None;
+                self.cancel(Tick::Held);
+            }
+            Did::Wheel => {
+                if self.wheeled.is_none_or(|t| t.elapsed() > Duration::from_millis(130)) {
+                    self.wheeled = Some(Instant::now());
+                    self.burst(fx.scroll, e.at);
+                }
+            }
+        }
+    }
+    fn tones(&self) -> Vec<Color> {
+        crate::views::look::tones(&self.st)
+    }
+    pub fn burst(&mut self, kind: Burst, at: (i32, i32)) {
+        let colors = self.tones();
+        self.around(at, |s, p| s.fx.burst(smooth_compose::fx::Burst::ALL[kind as usize], p, &colors));
+    }
+    /// On the screen that the pointer is on, in its own pixels.
+    fn around(&mut self, at: (i32, i32), f: impl FnOnce(&mut Overlay, (f32, f32)) -> smooth_platform::Result<()>) {
+        let inside = |s: &&mut Overlay| (s.m.x..s.m.x + s.m.w as i32).contains(&at.0) && (s.m.y..s.m.y + s.m.h as i32).contains(&at.1);
+        if let Some(s) = self.screens.iter_mut().find(inside) {
+            s.show_fx();
+            let _ = f(s, ((at.0 - s.m.x) as f32, (at.1 - s.m.y) as f32));
         }
     }
     /// Something other than the keys has changed the volume, and Windows is about to say so.
@@ -1856,7 +1968,7 @@ impl App {
         self.later(Tick::Apps, ms);
     }
     fn refresh_search(&mut self) {
-        if self.panel() != Some(&What::Start) {
+        if !matches!(self.panel(), Some(What::Start | What::Search)) {
             return;
         }
         let q = self.st.draft(Field::Search).to_string();
@@ -2007,10 +2119,6 @@ impl App {
     }
     /// Show as much of the bar on each screen as is wanted there.
     pub fn aside(&mut self) {
-        // Its part of the bar goes with the last of them, and the panel that came out of it too.
-        if self.st.notes.is_empty() && self.screens.iter().any(|s| s.grown == Some(Island::Alerts)) {
-            self.close(false);
-        }
         // It stays on the screen where it came. Not over a video, nor in a game.
         let at = self.shown.note.as_ref().map(|p| p.monitor).filter(|m| self.screen(*m).is_some_and(|s| !s.guest)).unwrap_or_else(|| self.here());
         let free = !self.game && !self.covered.contains(&at);
@@ -2174,7 +2282,7 @@ impl App {
         let from = from.or_else(|| self.shown.panel.as_ref().filter(|p| p.monitor == monitor && same(&p.what) && same(&what)).map(|p| p.from));
         let from = from.or_else(|| {
             let s = self.screen(monitor)?;
-            if !self.st.cfg.bar.floats_at(owner) || crate::overlay::panel_owner(&what).is_none() {
+            if !self.st.cfg.bar.floats() || crate::overlay::panel_owner(&what).is_none() {
                 return s.island(island).or_else(|| s.island(Island::Pill));
             }
             // Keyboard shortcuts and deeper Quick settings pages use the same button as a click.
@@ -2183,7 +2291,7 @@ impl App {
             let button = bar.page.out.spots.iter().find(|b| matches!(&b.act, Act::Toggle(w) if w == target));
             Some(button.map_or(bar.rect, |b| b.r.offset(bar.rect.x, bar.rect.y)))
         });
-        if self.game && matches!(what, What::Start | What::Switcher) {
+        if self.game && matches!(what, What::Start | What::Search | What::Switcher) {
             if let Some(screen) = self.screen(monitor) {
                 screen.vanish(false);
             }
@@ -2258,7 +2366,12 @@ impl App {
         let watch = matches!(w, What::Quick(Quick::Sound));
         let _ = self.to.audio.send(audio::Cmd::Watch(watch));
         match w {
-            What::Start => {
+            What::Weather => self.st.sky_day = 0,
+            What::Calendar => {
+                self.st.day = self.st.today();
+                self.st.now = util::local_now();
+            }
+            What::Start | What::Search => {
                 self.st.drafts.insert(Field::Search, TextBox::default());
                 (self.st.results, self.st.selected) = (vec![], 0);
                 self.open_folder(None);
@@ -2899,7 +3012,13 @@ impl App {
             if was.look.glass != now.look.glass {
                 self.wallpaper();
             }
-            self.after(Tick::Restyle, 25);
+            if self.pulling() {
+                // The colours follow at once. What is painted by hand waits until the slider is let go.
+                self.screens.iter().for_each(|s| drop(s.tone(&self.st)));
+                self.dirty |= if was.look.colors == now.look.colors && was.look.accent == now.look.accent { topic::VIEW } else { topic::ALL };
+            } else {
+                self.after(Tick::Restyle, 25);
+            }
         }
         if was.general.size != now.general.size || was.bar.edge != now.bar.edge || was.bar.all_screens != now.bar.all_screens {
             let open = self.shown.panel.clone();
@@ -3029,6 +3148,7 @@ impl App {
         self.save();
         audio::stop_listening();
         if self.worn.take().is_some() {
+            smooth_platform::mouse::stop();
             smooth_platform::cursors::wear(None);
             std::thread::sleep(Duration::from_millis(15));
             smooth_platform::cursors::restore();

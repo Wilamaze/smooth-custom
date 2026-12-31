@@ -6,6 +6,7 @@ use crate::views;
 use smooth_compose::glass::{fade, go, scale, zoom};
 use smooth_compose::parts::{glide, soft_edges, Caret, Frame, Lens, Marquee, Sweep, Wave};
 use smooth_compose::play;
+use smooth_compose::sky::{Play, Scene};
 use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::Edge;
@@ -297,6 +298,7 @@ pub struct Page {
     /// Until then it is still coming in.
     veil: Option<Instant>,
     marquee: Option<(Rect, String, Marquee)>,
+    sky: Option<Scene>,
     sprites: HashMap<String, Live>,
     /// On their way out: from where to take them, and when.
     gone: Vec<(ContainerVisual, Visual, Instant)>,
@@ -335,6 +337,7 @@ impl Page {
             talk: [None, None],
             veil: None,
             marquee: None,
+            sky: None,
             sprites: HashMap::new(),
             gone: vec![],
             turned: false,
@@ -478,6 +481,27 @@ impl Page {
                     if let Some(w) = have.take() {
                         let _ = kids.Remove(&w.2.visual);
                     }
+                }
+            }
+        }
+        let play = Play { follow: cx.motion.follow(), bounce: cx.motion.bounce(), still: cx.motion.reduced };
+        match (&self.out.sky, &mut self.sky) {
+            (Some(c), Some(s)) if s.fits(cx.gfx, c, k) => {
+                for (host, v, time) in s.show(cx.gfx, c, play)? {
+                    self.gone.push((host, v, Instant::now() + time));
+                }
+            }
+            (Some(c), have) => {
+                if let Some(s) = have.take() {
+                    kids.Remove(&s.visual)?;
+                }
+                let s = Scene::new(cx.gfx, c, k, play)?;
+                kids.InsertAtBottom(&s.visual)?;
+                *have = Some(s);
+            }
+            (None, have) => {
+                if let Some(s) = have.take() {
+                    kids.Remove(&s.visual)?;
                 }
             }
         }

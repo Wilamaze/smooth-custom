@@ -252,6 +252,8 @@ pub struct Out {
     pub ring: Option<(Rect, f32)>,
     pub sprites: Vec<Sprite>,
     pub wave: Option<(Rect, Color)>,
+    /// The weather, moving. It lies below everything else.
+    pub sky: Option<smooth_compose::sky::Card>,
     /// The same for a call: how loud you are, and everybody else.
     pub talk: [Option<(Rect, Color)>; 2],
     pub thumbs: Vec<(isize, Rect)>,
@@ -277,6 +279,14 @@ impl Out {
         self.talk.iter_mut().flatten().for_each(|w| go(&mut w.0));
         self.thumbs.iter_mut().for_each(|t| go(&mut t.1));
         self.marquee.as_mut().map_or((), |m| go(&mut m.0));
+        if let Some(s) = &mut self.sky {
+            go(&mut s.r);
+            go(&mut s.icon);
+            s.words.iter_mut().for_each(|w| go(&mut w.at));
+            if let Some(t) = &mut s.tab {
+                go(&mut t.0);
+            }
+        }
         self.edits.iter_mut().for_each(|e| go(&mut e.1));
     }
 }

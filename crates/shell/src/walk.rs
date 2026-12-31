@@ -141,8 +141,8 @@ fn walks_through_everything() {
     same!(w, w.what(APPS), Some(What::Island(Island::Apps)));
 
     w.at("the clock opens Home where it is");
-    w.press(STATUS, |a| matches!(a, Act::Toggle(What::Home)));
-    same!(w, (w.what(STATUS), w.a.screens[0].grown), (Some(What::Home), Some(Island::Status)));
+    w.press(STATUS, |a| matches!(a, Act::Toggle(What::Calendar)));
+    same!(w, (w.what(STATUS), w.a.screens[0].grown), (Some(What::Calendar), Some(Island::Status)));
     w.fits(STATUS);
     w.close();
 
@@ -197,7 +197,7 @@ fn walks_through_everything() {
 
     let all = {
         let mut v: Vec<What> = [Quick::Main, Quick::Sound, Quick::Power, Quick::Wifi, Quick::Bluetooth, Quick::Tray].map(What::Quick).to_vec();
-        v.extend([What::Home, What::Start, What::Clips, What::Calc, What::Notes, What::Spaces, What::Weather]);
+        v.extend([What::Home, What::Calendar, What::Search, What::Start, What::Clips, What::Calc, What::Notes, What::Spaces, What::Weather]);
         v.extend([Island::Memory, Island::Cpu, Island::Disk, Island::Ai].map(What::Widget));
         v.extend(Page::ALL.map(What::Settings));
         v
@@ -764,7 +764,7 @@ fn walks_through_everything() {
     let note = |id, title: &str| smooth_platform::notify::Note { id, app: "Mail".into(), aumid: "mail".into(), title: title.into(), body: "Are we still on for tomorrow? I can bring the prints, and somebody has to have the key.".into(), at: 0, face: None, ..Default::default() };
     let old = w.a.st.cfg.clone();
     let bar = |w: &Walk, i| w.a.screens[0].island(i);
-    ok!(w, bar(&w, Island::Clock).is_none() && bar(&w, Island::Alerts).is_none(), "there without being asked for");
+    ok!(w, bar(&w, Island::Clock).is_none() && bar(&w, Island::Alerts).is_some(), "the bell is always there, the clock only when asked for");
     w.a.set(|c| {
         c.look.unfold = true;
         (c.bar.search, c.bar.task_view, c.bar.own_clock, c.bar.alerts, c.bar.upright) = (true, true, true, true, true);
@@ -776,10 +776,10 @@ fn walks_through_everything() {
     w.wait(700);
     let (quick, clock) = (bar(&w, Island::Status), bar(&w, Island::Clock));
     ok!(w, quick.zip(clock).is_some_and(|(q, c)| c.x >= q.right()), "{quick:?} {clock:?}");
-    let places = w.a.screens[0].surface(APPS).map_or(0, |s| s.page.out.spots.iter().filter(|s| matches!(s.act, Act::TaskView) || start(&s.act)).count());
+    let places = w.a.screens[0].surface(APPS).map_or(0, |s| s.page.out.spots.iter().filter(|s| matches!(s.act, Act::TaskView | Act::Toggle(What::Search)) || start(&s.act)).count());
     same!(w, places, 3, "Start, the search and Task View");
-    w.press(Slot::Bar(Island::Clock), |a| matches!(a, Act::Toggle(What::Home)));
-    same!(w, (w.a.panel(), w.a.screens[0].grown), (Some(&What::Home), Some(Island::Clock)));
+    w.press(Slot::Bar(Island::Clock), |a| matches!(a, Act::Toggle(What::Calendar)));
+    same!(w, (w.a.panel(), w.a.screens[0].grown), (Some(&What::Calendar), Some(Island::Clock)));
     w.fits(Slot::Bar(Island::Clock));
     w.wait(700);
     w.close();
@@ -797,7 +797,7 @@ fn walks_through_everything() {
     same!(w, w.a.screens[0].grown, Some(Island::Alerts));
     w.press(Slot::Bar(Island::Alerts), |a| matches!(a, Act::NotesClear));
     w.wait(500);
-    ok!(w, w.a.panel().is_none() && bar(&w, Island::Alerts).is_none(), "it stays with nothing in it");
+    ok!(w, w.a.panel().is_none() && bar(&w, Island::Alerts).is_some(), "a panel with nothing in it, or no bell");
 
     w.at("the power button");
     w.a.set(|c| c.bar.power = true);
@@ -1235,16 +1235,27 @@ fn walks_through_everything() {
             }
             w.close();
         }
-        // Dragged across the screen: let go at the top, it is at the top.
+        // Dragged across the screen: close to the top it turns to that, still in the air. Only where that is wanted.
         let from = w.find(Slot::Bar(Island::Clock), |a| !matches!(a, Act::None));
-        w.move_to(from);
-        w.button(true, from);
-        for i in 1..=10 {
-            let t = i as f32 / 10.0;
-            w.move_to((from.0 + (c.w * 0.25 - from.0) * t, from.1 + (20.0 - from.1) * t));
-            w.wait(30);
-        }
-        ok!(w, matches!(w.a.shown.tip.as_ref().map(|t| &t.what), Some(What::Tip(s)) if s.contains("top")), "nothing says where it goes");
+        let pull = |w: &mut Walk| {
+            w.move_to(from);
+            w.button(true, from);
+            for i in 1..=10 {
+                let t = i as f32 / 10.0;
+                w.move_to((from.0 + (c.w * 0.25 - from.0) * t, from.1 + (20.0 - from.1) * t));
+                w.wait(30);
+            }
+        };
+        w.a.set(|c| c.bar.movable = false);
+        pull(&mut w);
+        ok!(w, w.a.shown.held.is_none(), "it was dragged all the same");
+        w.button(false, (c.w * 0.25, 20.0));
+        w.a.set(|c| c.bar.movable = true);
+        w.close();
+        pull(&mut w);
+        ok!(w, w.a.shown.held.is_some() && w.a.st.cfg.bar.edge_of(Island::Clock) == Edge::Top, "{:?}", w.a.shown.held);
+        let r = w.rect(Slot::Bar(Island::Clock));
+        ok!(w, (r.cx() - c.w * 0.25).abs() < r.w && r.y < 60.0, "it is not under the pointer: {r:?}");
         w.button(false, (c.w * 0.25, 20.0));
         w.wait(900);
         same!(w, w.a.st.cfg.bar.edge_of(Island::Clock), Edge::Top);
@@ -1261,12 +1272,78 @@ fn walks_through_everything() {
         }
         w.a.act(Act::Toggle(What::Home), w.a.keyboard());
         w.wait(500);
-        same!(w, w.what(Slot::Pop), Some(What::Home));
-        w.fits(Slot::Pop);
+        // Out of the bar here, too, and with a way back to it.
+        same!(w, (w.what(Slot::Bar(Island::Pill)), w.a.st.grown.clone()), (Some(What::Home), Some(What::Home)));
+        w.fits(Slot::Bar(Island::Pill));
+        w.press(Slot::Bar(Island::Pill), |a| matches!(a, Act::Close));
+        w.wait(500);
+        same!(w, (w.a.panel(), w.a.st.grown.clone()), (None, None));
         w.close();
         w.a.set(move |c| c.bar = usual);
         w.wait(900);
         same!(w, w.rect(Slot::Bar(Island::Pill)), was, "not as it was");
+    }
+
+    w.at("a part dragged in the picture of the screen");
+    {
+        let usual = w.a.st.cfg.bar.clone();
+        w.a.act(Act::Open(What::Settings(Page::Bar)), w.a.keyboard());
+        w.wait(700);
+        let part = |w: &Walk, i: Island| w.find(Slot::Sheet, |a| matches!(a, Act::Piece(x) if *x == i));
+        let pull = |w: &mut Walk, from: (f32, f32), to: (f32, f32)| {
+            w.move_to(from);
+            w.button(true, from);
+            for i in 1..=8 {
+                let t = i as f32 / 8.0;
+                w.move_to((from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t));
+                w.wait(20);
+            }
+            ok!(w, w.a.st.piece_at.is_some() && w.a.st.piece_to.get().is_some(), "it does not hang on the pointer");
+            w.button(false, to);
+            w.wait(700);
+        };
+        let (from, to) = (part(&w, Island::Clock), part(&w, Island::Apps));
+        pull(&mut w, from, (to.0 + 5.0, to.1));
+        ok!(w, w.a.st.cfg.bar.bubbles().iter().any(|b| b.ends_with(&[Island::Apps, Island::Clock])), "{:?}", w.a.st.cfg.bar.bubbles());
+        ok!(w, w.a.st.piece_at.is_none() && w.a.st.piece == Some(Island::Clock), "it is still in the air");
+        let (a, b) = (w.rect(APPS), w.rect(Slot::Bar(Island::Clock)));
+        ok!(w, (b.x - a.right()).abs() < 2.0, "{a:?} {b:?} are not on the same glass");
+        // And out of it, to one of the five places.
+        w.a.set(|c| c.bar.arrange = Arrange::Sides);
+        w.wait(400);
+        let from = part(&w, Island::Clock);
+        pull(&mut w, from, (from.0, from.1 - 40.0));
+        ok!(w, !w.a.st.cfg.bar.shares(Island::Clock), "{:?}", w.a.st.cfg.bar.bubbles());
+        w.a.set(move |c| c.bar = usual);
+        w.a.act(Act::Close, w.a.keyboard());
+        w.close();
+    }
+
+    w.at("effects around the pointer");
+    {
+        use smooth_core::config::{Burst, Tones, Trail};
+        let at = |x: i32| (w.a.screens[0].m.x + 300 + x, w.a.screens[0].m.y + 300);
+        let all = [at(0), at(40), at(200)];
+        w.a.set(|c| c.look.effects.tones = Tones::Colorful);
+        for b in Burst::ALL {
+            w.a.burst(*b, all[0]);
+            w.wait(40);
+        }
+        for t in Trail::ALL {
+            for i in 0..12 {
+                let c = crate::views::look::tones(&w.a.st);
+                let r = w.a.screens[0].fx.trail(smooth_compose::fx::Trail::ALL[*t as usize], (300.0 + i as f32 * 25.0, 300.0 + (i % 3) as f32 * 9.0), &c);
+                ok!(w, r.is_ok(), "{t:?} {r:?}");
+                w.wait(8);
+            }
+        }
+        w.wait(1600);
+        ok!(w, w.a.screens[0].fx.tick(Instant::now()).is_none(), "something is left of them");
+        // As the mouse tells it.
+        w.a.set(|c| (c.look.effects.click, c.look.effects.hold) = (Burst::Ripple, Burst::Hearts));
+        w.wait(300);
+        w.a.set(|c| c.look.effects = Default::default());
+        w.wait(200);
     }
 
     w.at("the menu of the desktop");
@@ -1392,7 +1469,7 @@ fn tells_how_fast_it_is() {
         format!("{:.2}/{:.2} ms; ", v.iter().sum::<f64>() / n as f64, v[n * 9 / 10])
     };
     let s = w.rect(Slot::Sheet);
-    let grip = (s.x + 24.0, s.y + s.h - 6.0);
+    let grip = (s.x + 110.0, s.y + s.h - 40.0);
     w.move_to(grip);
     w.button(true, grip);
     out += "settings: dragged ";
@@ -1400,10 +1477,13 @@ fn tells_how_fast_it_is() {
     w.button(false, grip);
     w.wait(300);
     out += "a slider ";
-    out += &time(&mut w, 30, Box::new(|w, i| {
-        w.a.slide_to(&Slide::Round, 0.4 + 0.01 * i as f32);
-        w.wait(26);
-    }));
+    w.a.grab = crate::input::Grab::Slide(Slide::Round, Rect::default(), false);
+    out += &time(&mut w, 30, Box::new(|w, i| w.a.slide_to(&Slide::Round, 0.4 + 0.01 * i as f32)));
+    out += "opacity ";
+    out += &time(&mut w, 30, Box::new(|w, i| w.a.slide_to(&Slide::Tint, 0.4 + 0.01 * i as f32)));
+    w.a.let_go();
+    out += "styled ";
+    out += &time(&mut w, 1, Box::new(|w, _| w.a.restyle()));
     out += "painted again ";
     out += &time(&mut w, 20, Box::new(|w, _| w.a.dirty |= topic::ALL));
     w.close();

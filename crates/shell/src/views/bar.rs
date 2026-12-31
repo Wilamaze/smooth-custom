@@ -479,11 +479,14 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                         f.step(3.0);
                         f.sized(&smooth_core::i18n::percent(b.percent), "88%", if f.down { 11.0 } else { 12.5 }, 400, c.dim);
                     }
+                    // Two switches: there is more behind this than sound and network.
+                    f.gap(9.0);
+                    f.add(17.0, |ui, r| controls(ui, r, c.text));
                 });
             }
             if clock {
             let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
-            chunk(f, tr("Home"), now, Act::Toggle(What::Home), &mut |f| {
+            chunk(f, tr("Calendar"), now, Act::Toggle(What::Calendar), &mut |f| {
                 if f.down {
                     let date = if st.cfg.general.date { format!("{} {}", weekday_short(day.weekday()), day.d) } else { String::new() };
                     return lines(f, &st.clock(minutes(st.now)), &date);
@@ -675,7 +678,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
         s.alt = Act::Open(What::Menu(Menu::Power));
         s.pic = Some(START.into());
     });
-    for (on, key, glyph, name, act) in [(st.cfg.bar.search, "search:", g::SEARCH, tr("Search"), Act::Toggle(What::Start)), (st.cfg.bar.task_view, "tasks:", g::TASKS, "Task View", Act::TaskView)] {
+    for (on, key, glyph, name, act) in [(st.cfg.bar.search, "search:", g::SEARCH, tr("Search"), Act::Toggle(What::Search)), (st.cfg.bar.task_view, "tasks:", g::TASKS, "Task View", Act::TaskView)] {
         if on {
             f.add(SLOT, |ui, r| {
                 let a = r.center(36.0, 32.0);
@@ -849,7 +852,11 @@ fn downloads(f: &mut Flow, st: &State) {
 fn alerts(f: &mut Flow, st: &State) {
     let c = f.c;
     let n = st.unread();
+    // The bell is always there, so nothing on the bar moves aside when the first one comes.
     if n == 0 {
+        f.gap(if f.down { 10.0 } else { 13.0 });
+        f.icon(if st.quiet() { g::MOON } else { g::BELL }, 15.0, c.dim);
+        f.gap(if f.down { 9.0 } else { 13.0 });
         return;
     }
     let mut who: Vec<&smooth_platform::notify::Note> = vec![];
@@ -870,6 +877,19 @@ fn alerts(f: &mut Flow, st: &State) {
     f.gap(if f.down { 0.0 } else { 3.0 });
     f.text(&n.to_string(), 13.0, 600, c.text);
     f.gap(if f.down { 9.0 } else { 14.0 });
+}
+/// Two switches, one on and one off.
+fn controls(ui: &Ui, r: Rect, col: Color) {
+    let a = r.center(15.0, 14.0);
+    for (y, on) in [(a.y, true), (a.y + 8.0, false)] {
+        let q = rect(a.x, y, a.w, 6.0);
+        if on {
+            ui.p.fill(q, 3.0, col.alpha(col.a * 0.42));
+        } else {
+            ui.p.stroke(q.inset(0.6, 0.6), 2.4, 1.2, col.alpha(col.a * 0.62));
+        }
+        ui.p.circle(if on { q.right() - 3.0 } else { q.x + 3.0 }, q.cy(), 3.0, col);
+    }
 }
 /// How much mail nobody has read yet.
 fn post(f: &mut Flow, st: &State) {

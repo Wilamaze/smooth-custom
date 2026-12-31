@@ -237,7 +237,7 @@ mod tests {
     #[test]
     #[ignore]
     fn windows_takes_them_and_gets_its_own_back() {
-        let paint = Paint { fill: Color::WHITE, edge: Color::BLACK, mark: Color::WHITE };
+        let paint = Paint { fill: Color::WHITE, edge: Color::BLACK, mark: Color::WHITE, form: Default::default() };
         let look = |c: HCURSOR| unsafe {
             let mut i = ICONINFO::default();
             GetIconInfo(HICON(c.0), &mut i).unwrap();

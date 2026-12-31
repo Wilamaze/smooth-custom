@@ -16,6 +16,10 @@ jobs:
           persist-credentials: false
       - run: rustup update stable --no-self-update && rustup default stable
       - run: cargo test --locked --no-run -p smooth-shell
+      - name: pointers
+        timeout-minutes: 6
+        continue-on-error: true
+        run: cargo test --locked -p smooth-platform -- --ignored --nocapture --test-threads=1 windows_t
       - name: speed
         timeout-minutes: 6
         continue-on-error: true
