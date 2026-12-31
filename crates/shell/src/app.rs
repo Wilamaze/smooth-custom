@@ -74,6 +74,10 @@ pub enum Tick {
     Towns,
     /// Is the night light as it was told to be?
     Night,
+    /// The PC has woken up: connect to the mail server again.
+    Post,
+    /// The row somebody was brought to has been seen.
+    Sought,
     /// Long enough was said that something is on the clipboard.
     Copied,
     /// What is in the Recycle Bin on the bar?
@@ -202,6 +206,10 @@ pub struct App {
     pub lens_at: Option<(usize, f32)>,
     /// Where the picture of the account came from.
     face: Option<String>,
+    /// Whoever talks to the mail server, and a password that has not been accepted yet.
+    pub post: Option<crate::post::Engine>,
+    pub post_number: u32,
+    pub post_key: Option<String>,
     /// The screen the settings were pulled to, and how far they were scrolled.
     pub brought: Option<(isize, f32)>,
     /// To the buttons of Discord, during a call.
@@ -365,6 +373,9 @@ impl App {
             lens_at: None,
             face: None,
             brought: None,
+            post: None,
+            post_number: 0,
+            post_key: None,
             unsaved: Unsaved::default(),
             lister: wins::Lister::default(),
             walls: HashMap::new(),
@@ -448,6 +459,7 @@ impl App {
             a.at(t, now);
         }
         a.tools_start();
+        a.mail_start();
         a.arrived();
         if !a.st.cfg.general.welcomed && !run.hands_off {
             a.open(What::Welcome(0), None, None);
@@ -815,6 +827,15 @@ impl App {
                 }
             }
             Tick::Bin => jobs::bin(&self.link),
+            Tick::Post => {
+                if let Some(e) = &self.post {
+                    e.wake();
+                }
+            }
+            Tick::Sought => {
+                self.st.led_to = None;
+                self.dirty |= topic::VIEW;
+            }
             Tick::Copied => {
                 self.st.look_copied = false;
                 self.dirty |= topic::VIEW;
@@ -981,6 +1002,7 @@ impl App {
                     self.later(t, 8000);
                 }
                 let _ = self.to.net.send(net::Cmd::Refresh);
+                self.after(Tick::Post, 5000);
                 self.power();
                 self.refresh_power();
             }
@@ -1529,7 +1551,12 @@ impl App {
             }
             Msg::Refused(id) => self.say(&format!("{} does not take files here", self.st.app_name(&id)), "Open them from inside the app"),
             Msg::ChosenPicture(p) => self.set(move |c| c.look.picture = p),
-            Msg::Settings(Some(c)) => self.adopt(*c),
+            Msg::Mail(n, x) => self.mail_news(n, x),
+            Msg::Settings(Some(mut c)) => {
+                // The password is not in the file, so the account stays what it is here.
+                c.mail.address.clone_from(&self.st.cfg.mail.address);
+                self.adopt(*c)
+            }
             Msg::NoTab(app) => self.to_player(&app),
             Msg::Settings(None) => self.say("This file does not contain Smooth settings.", ""),
         }
@@ -1812,7 +1839,12 @@ impl App {
             smooth_core::tasks::pins_first(&mut st.order, &pins);
             self.pins_were.clone_from(&pins);
         }
-        let tasks = smooth_core::tasks::arrange(&mut st.order, &pins, &pairs, &st.cfg.bar.hidden_apps);
+        let arrange = |order: &mut Vec<String>| smooth_core::tasks::arrange(order, &pins, &pairs, &st.cfg.bar.hidden_apps);
+        let mut tasks = arrange(&mut st.order);
+        if st.cfg.bar.grouped {
+            smooth_core::tasks::sort_groups(&mut st.order, &pins);
+            tasks = arrange(&mut st.order);
+        }
         for id in owner.values() {
             if id.contains(":\\") && !st.apps.iter().any(|a| a.id == *id) && !st.names.contains_key(id) {
                 st.names.insert(id.clone(), util::file_stem(id));
@@ -2337,6 +2369,7 @@ impl App {
         }
     }
     pub fn forget_password(&mut self) {
+        self.st.drafts.remove(&Field::MailPassword);
         self.st.wifi_ask = None;
         self.st.drafts.remove(&Field::WifiPassword);
     }
@@ -2815,6 +2848,9 @@ impl App {
         }
         if was.ai != now.ai {
             self.after(Tick::Limits, 0);
+        }
+        if was.mail.address != now.mail.address || was.mail.primary != now.mail.primary {
+            self.mail_changed();
         }
         if was.feeds.github != now.feeds.github {
             self.st.github.clear();

@@ -119,6 +119,13 @@ impl TextBox {
         let clean: String = clean.chars().take(MOST.saturating_sub(self.len() - (b - a))).collect();
         self.replace(a, b, &clean);
     }
+    /// The same with its line breaks, for a field with more than one line.
+    pub fn insert_lines(&mut self, s: &str) {
+        const MOST: usize = 20_000;
+        let (a, b) = self.selection();
+        let clean: String = s.replace("\r\n", "\n").chars().filter(|c| *c == '\n' || !c.is_control()).take(MOST.saturating_sub(self.len() - (b - a))).collect();
+        self.replace(a, b, &clean);
+    }
     fn to(&self, m: Move) -> usize {
         let c: Vec<char> = self.text.chars().collect();
         let mut i = self.caret;
@@ -183,9 +190,70 @@ impl TextBox {
     }
 }
 
+/// Where the lines of a text begin and end when it is this wide, counted in letters. A line break belongs to no line, and
+/// the space at the end of one that goes on does.
+pub fn wrap(text: &str, width: f32, measure: impl Fn(&str) -> f32) -> Vec<(usize, usize)> {
+    let mut out = vec![];
+    let mut at = 0;
+    for l in text.split('\n') {
+        let (mut from, mut now) = (at, 0.0);
+        for w in l.split_inclusive(' ') {
+            let k = w.chars().count();
+            let word = measure(w.trim_end());
+            if now > 0.0 && now + word > width {
+                out.push((from, at));
+                (from, now) = (at, 0.0);
+            }
+            if word > width {
+                // Longer than a line, such as an address: wherever it has to be.
+                let mut b = [0; 4];
+                for c in w.chars() {
+                    let x = measure(c.encode_utf8(&mut b));
+                    if now > 0.0 && now + x > width {
+                        out.push((from, at));
+                        (from, now) = (at, 0.0);
+                    }
+                    now += x;
+                    at += 1;
+                }
+                continue;
+            }
+            // Spaces are measured with the word, for alone they have no width.
+            now += measure(&format!("{}.", w)) - measure(".");
+            at += k;
+        }
+        out.push((from, at));
+        at += 1;
+    }
+    out
+}
+/// The line a place is in. At the seam of two it is the later one.
+pub fn line_of(lines: &[(usize, usize)], at: usize) -> usize {
+    lines.iter().rposition(|l| l.0 <= at).unwrap_or(0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn long_text_goes_on_in_the_next_line() {
+        let w = |t: &str, k: f32| wrap(t, k, |s| s.chars().count() as f32);
+        assert_eq!(w("", 5.0), [(0, 0)]);
+        assert_eq!(w("ab cd ef", 5.0), [(0, 6), (6, 8)]);
+        assert_eq!(w("ab\n\ncd", 5.0), [(0, 2), (3, 3), (4, 6)]);
+        assert_eq!(w("a abcdefg", 3.0), [(0, 2), (2, 5), (5, 8), (8, 9)]);
+        for t in ["ab cd  ef gh\nżółw i coś", "   ", "abcdefghij kl"] {
+            let l = w(t, 4.0);
+            // Every letter is in one line, and none in two.
+            let all: usize = l.iter().map(|l| l.1 - l.0).sum();
+            assert_eq!(all + t.matches('\n').count(), t.chars().count(), "{t}");
+        }
+        let l = [(0, 6), (6, 8), (9, 9)];
+        assert_eq!([0, 5, 6, 8, 9].map(|i| line_of(&l, i)), [0, 0, 1, 1, 2]);
+        let mut t = TextBox::default();
+        t.insert_lines("a\r\nb\u{7}");
+        assert_eq!(t.text, "a\nb");
+    }
     #[test]
     fn typing_and_deleting_polish() {
         let mut t = TextBox::default();

@@ -67,6 +67,9 @@ pub mod g {
     pub const APPS: char = '\u{E71D}';
     pub const INFO: char = '\u{E946}';
     pub const LINK: char = '\u{E71B}';
+    pub const MAIL: char = '\u{E715}';
+    pub const REPLY: char = '\u{E8CA}';
+    pub const ARCHIVE: char = '\u{E7B8}';
     pub const SHIELD: char = '\u{EA18}';
     pub const PICTURE: char = '\u{E8B9}';
     pub const TEXT: char = '\u{E8D2}';
@@ -257,6 +260,30 @@ pub struct Ui<'a, 'p> {
     pub k: f32,
     /// With lines around everything.
     pub lines: bool,
+}
+
+/// How the text of a field with more than one line lies.
+pub struct Paper {
+    pub lines: Vec<(usize, usize)>,
+    /// The line with the caret, and the first one that can be seen.
+    pub line: usize,
+    pub first: usize,
+    /// How many can be, and how high each is.
+    pub fit: usize,
+    pub h: f32,
+    caret: usize,
+}
+fn line_height(size: f32) -> f32 {
+    (size * 1.45).round()
+}
+impl Paper {
+    pub fn new(sh: &smooth_compose::painter::Shared, text: &str, caret: usize, a: Rect, size: f32) -> Paper {
+        let lines = smooth_core::edit::wrap(text, a.w, |s| sh.measure(s, size, 400, None).0);
+        let line = smooth_core::edit::line_of(&lines, caret);
+        let h = line_height(size);
+        let fit = ((a.h / h).floor() as usize).max(1);
+        Paper { line, first: (line + 1).saturating_sub(fit), fit, h, lines, caret }
+    }
 }
 
 /// What depends on the screen the view is on.
@@ -634,7 +661,7 @@ impl<'a, 'p> Ui<'a, 'p> {
         let empty = Default::default();
         let t = self.st.drafts.get(&f).unwrap_or(&empty);
         let on = self.st.field == Some(f);
-        let secret = f == Field::WifiPassword;
+        let secret = f.secret();
         let mask = |s: String| if secret { "•".repeat(s.chars().count()) } else { s };
         let shown = mask(if on { t.display_text() } else { t.text.clone() });
         if shown.is_empty() {
@@ -669,6 +696,46 @@ impl<'a, 'p> Ui<'a, 'p> {
         self.p.unclip();
         if on {
             self.out.caret = Some(rect(a.x + caret - shift, a.cy() - size * 0.7, 1.6, size * 1.4));
+        }
+    }
+    /// A field with more than one line. It scrolls by itself so that the caret can be seen.
+    pub fn paper(&mut self, r: Rect, f: Field, placeholder: &str, size: f32) {
+        let on = self.st.field == Some(f);
+        let q = self.small_round(40.0);
+        self.plate(r, q, if on { self.c.raised } else { self.c.well });
+        let s = self.spot(r, placeholder, q, Act::Field(f));
+        s.role = Role::Field;
+        s.glow = None;
+        let a = r.inset(13.0, 10.0);
+        let empty = Default::default();
+        let t = self.st.drafts.get(&f).unwrap_or(&empty);
+        let shown = if on { t.display_text() } else { t.text.clone() };
+        if shown.is_empty() {
+            self.text(placeholder, rect(a.x, a.y, a.w, line_height(size)), size, 400, self.c.faint);
+        }
+        let sh = self.p.shared();
+        let letters: Vec<char> = shown.chars().collect();
+        let part = |from: usize, to: usize| letters[from.min(letters.len())..to.min(letters.len())].iter().collect::<String>();
+        let p = Paper::new(&sh, &shown, if on { t.display_caret() } else { t.caret }, a, size);
+        self.out.edits.push((f, a, size));
+        let x = |from: usize, to: usize| if to > from { sh.measure(&(part(from, to) + "."), size, 400, None).0 - sh.measure(".", size, 400, None).0 } else { 0.0 };
+        let marked = Some(t.selection()).filter(|m| on && m.0 != m.1 && t.preedit_range().is_none());
+        let wet = if on { t.preedit_range() } else { None };
+        self.p.clip(a.inset(-1.0, -1.0));
+        for (i, l) in p.lines.iter().enumerate().skip(p.first).take(p.fit + 1) {
+            let y = a.y + (i - p.first) as f32 * p.h;
+            if let Some((m, n)) = marked.map(|m| (m.0.max(l.0), m.1.min(l.1))).filter(|m| m.0 < m.1) {
+                self.p.fill(rect(a.x + x(l.0, m), y, x(m, n).max(3.0), p.h), 3.0, self.c.accent.alpha(0.35));
+            }
+            self.text(&part(l.0, l.1), rect(a.x, y, a.w + 40.0, p.h), size, 400, self.c.text);
+            if let Some((m, n)) = wet.map(|m| (m.0.max(l.0), m.1.min(l.1))).filter(|m| m.0 < m.1) {
+                self.p.fill(rect(a.x + x(l.0, m), y + p.h - 2.0, x(m, n), 1.5), 0.75, self.c.accent.alpha(0.85));
+            }
+        }
+        self.p.unclip();
+        if on {
+            let at = p.lines[p.line];
+            self.out.caret = Some(rect(a.x + x(at.0, p.caret.min(at.1)).min(a.w), a.y + (p.line - p.first) as f32 * p.h + 1.0, 1.6, p.h - 2.0));
         }
     }
     /// Draw an app or file picture, or its first letter until it arrives.

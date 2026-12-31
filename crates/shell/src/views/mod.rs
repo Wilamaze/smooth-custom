@@ -4,6 +4,7 @@ pub mod clips;
 pub mod colors;
 pub mod home;
 pub mod look;
+pub mod mail;
 pub mod map;
 pub mod menu;
 pub mod quick;
@@ -51,6 +52,7 @@ pub mod topic {
     pub const SIZE: u32 = 1 << 25;
     pub const CALL: u32 = 1 << 26;
     pub const DOWNLOADS: u32 = 1 << 27;
+    pub const MAIL: u32 = 1 << 28;
     pub const ALL: u32 = u32::MAX;
 }
 
@@ -93,6 +95,8 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Clock) => CLOCK | WEATHER,
         What::Island(I::Alerts) => NOTES | ICONS | TIMER,
         What::Widget(I::Alerts) => NOTES | ICONS | CLOCK | TIMER,
+        What::Island(I::Mail) => MAIL,
+        What::Widget(I::Mail) => MAIL | EDIT | CLOCK,
         What::Island(I::Tray) => TRAY | ICONS,
         What::Island(I::ShowDesktop) => 0,
         What::Island(I::Apps) | What::Widget(I::Apps) => APPS | ICONS,
@@ -124,7 +128,7 @@ pub fn topics(w: &What) -> u32 {
         What::Menu(_) => VIEW,
         What::Tip(_) => 0,
         What::Note => NOTES | ICONS | PILL,
-        What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE,
+        What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE | MAIL,
     }
 }
 
@@ -170,6 +174,7 @@ pub fn key(st: &State, w: &What) -> Key {
         ),
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Player => ("player".into(), String::new()),
+        What::Widget(I::Mail) => (format!("mail{}", mail::page(st)), String::new()),
         What::Music => ("music".into(), String::new()),
         What::Home => ("home".into(), if st.cfg.home.tiles { "tiles".into() } else { format!("{:?}{}", st.tab, st.cfg.home.lists) }),
         What::Clips => ("clips".into(), format!("{:?}", st.sort)),
@@ -201,6 +206,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Quick(q) => quick::size(st, ctx, *q),
         What::Map => map::size(ctx),
         What::Calc | What::Notes | What::Spaces => tools::size(st, ctx, w),
+        What::Widget(smooth_core::config::Island::Mail) => mail::size(ctx),
         What::Widget(_) | What::Weather | What::Windows(_) | What::Files(_) => widgets::size(st, ctx, w),
         What::Carried(_) => widgets::PREVIEW,
         What::Note => bar::note_size(st, sh),
@@ -261,6 +267,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Quick(q) => quick::draw(ui, *q),
         What::Map => map::draw(ui),
         What::Calc | What::Notes | What::Spaces => tools::draw(ui, w),
+        What::Widget(smooth_core::config::Island::Mail) => mail::draw(ui),
         What::Widget(_) | What::Weather | What::Windows(_) | What::Files(_) | What::Carried(_) => widgets::draw(ui, w),
         What::Menu(m) => menu::draw(ui, m),
         What::Note => bar::note(ui),
@@ -309,6 +316,7 @@ pub fn body(ui: &mut Ui, w: &What) {
         What::Quick(q) => quick::body(ui, *q),
         What::Settings(p) => settings::body(ui, *p),
         What::Update => update::body(ui),
+        What::Widget(smooth_core::config::Island::Mail) => mail::body(ui),
         What::Widget(_) | What::Weather | What::Windows(_) => widgets::body(ui, w),
         _ => {}
     }

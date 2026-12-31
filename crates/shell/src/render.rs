@@ -285,6 +285,40 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             (st.toast, st.code) = (Some(Toast { to: To::File("C:\\Holiday plan.pdf".into()), ..Toast::new(note, 15) }), None);
             return Some(vec![]);
         }
+        "groups" | "groups-many" => {
+            use smooth_core::tasks::{folder_id, new_space, sort_groups, Task, BIN};
+            mail(st);
+            st.cfg.bar.grouped = true;
+            st.cfg.bar.order.retain(|i| !matches!(i, Island::Wallpaper | Island::Github | Island::Ai | Island::Disk));
+            let ids: Vec<String> = st.apps.iter().map(|a| a.id.clone()).collect();
+            let mut pins = ids[..5].to_vec();
+            pins.insert(2, new_space(&[]));
+            pins.extend([folder_id(r"C:\Users\Ada\Downloads"), BIN.into()]);
+            if name == "groups-many" {
+                pins.extend((0..30).map(|i| format!("App {i}")));
+            }
+            let mut order: Vec<String> = pins.iter().chain(&ids[5..]).cloned().collect();
+            sort_groups(&mut order, &pins);
+            st.tasks = order.iter().enumerate().map(|(i, id)| Task { id: id.clone(), pinned: pins.contains(id), windows: if !pins.contains(id) || i % 3 == 0 && smooth_core::tasks::extra(id).is_none() { vec![i as isize + 900] } else { vec![] } }).collect();
+            st.taskbar_pins = pins;
+            return Some(vec![]);
+        }
+        "mail" | "mail-read" | "mail-reply" | "mail-none" => {
+            if name != "mail-none" {
+                mail(st);
+            }
+            if name == "mail-read" || name == "mail-reply" {
+                st.mail.open = Some(9);
+            }
+            if name == "mail-reply" {
+                st.mail.replying = true;
+                st.field = Some(Field::Reply);
+                let mut t = TextBox::default();
+                t.insert_lines("Hi Lena,\n\nSaturday at 10 works for me. I can bring the tent and the big cooler, so nobody else needs to carry one.\nSee you there");
+                st.drafts.insert(Field::Reply, t);
+            }
+            crate::views::mail::PANEL
+        }
         "bar-parts" | "bar-call" => {
             let b = &mut st.cfg.bar;
             (b.search, b.task_view, b.own_clock, b.alerts, b.call_bars, b.power) = (true, true, true, true, true, true);
@@ -700,6 +734,39 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], with: Option<&What>, scale: f
         }
     })?;
     Ok((pw, ph, px))
+}
+
+/// A made-up inbox.
+pub fn mail(st: &mut State) {
+    use smooth_core::mail::{Brief, Inbox, Person};
+    use smooth_core::mime::{Block, Content};
+    let now = os::util::now();
+    let one = |uid, seen, ago: i64, name: &str, address: &str, subject: &str, preview: &str| {
+        let from = Person { name: name.into(), address: address.into() };
+        Brief { uid, seen, date: now - ago * 60, answer: from.clone(), from, subject: subject.into(), preview: preview.into(), ..Default::default() }
+    };
+    let list = vec![
+        one(9, false, 6, "Lena Fischer", "lena@example.com", "Saturday at the lake", "Hi Ada, are you still in for Saturday? We meet at 10 at the north entrance and take the path along the water."),
+        one(8, false, 48, "City Library", "notice@library.example", "Two items are due on Friday", "The following items are due soon. You can renew them online."),
+        one(7, true, 190, "Tom Becker", "tom@example.org", "Re: Slides for Monday", "Looks great, I only changed the last chart. Thanks!"),
+        one(6, true, 1500, "Northwind Rail", "tickets@rail.example", "Your ticket to Hamburg", "Show this ticket on your phone. Platform and seat are below."),
+        one(5, true, 1700, "Mara", "mara@example.net", "Photos from last week", "Here is the album. The one with the dog is my favorite."),
+        one(4, true, 2900, "Course Office", "office@college.example", "Room change on Thursday", "The seminar moves to room 204. Times stay the same."),
+        one(3, true, 4400, "Jonas Weber", "jonas@example.org", "Lunch?", "I am in town next week."),
+    ];
+    st.cfg.mail.address = "ada@gmail.com".into();
+    st.cfg.bar.settle();
+    st.mail.line = crate::post::Line::Fine;
+    st.mail.put(Inbox { valid: 1, list, unread: 2 }, "");
+    let b = |t: &str, links: &[(&str, &str)]| Block { text: t.into(), links: links.iter().map(|l| (l.0.to_string(), l.1.to_string())).collect() };
+    let blocks = vec![
+        b("Hi Ada,", &[]),
+        b("are you still in for Saturday? We meet at 10 at the north entrance and take the path along the water. Bring something warm, it gets windy up there.", &[]),
+        b("The route is on this map, about three hours with a break at the hut.", &[("this map", "https://www.maps.example/route/42")]),
+        b("Answer the poll", &[("Answer the poll", "https://poll.example/lake")]),
+        b("See you soon\nLena", &[]),
+    ];
+    st.mail.has_read(9, Ok(Content { blocks, files: vec!["packing-list.pdf".into()], pictures: true }));
 }
 
 /// A made-up day, so that every view has something to show.

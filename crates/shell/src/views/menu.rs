@@ -58,7 +58,8 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                     let icon = if st.cfg.bar.icons.contains_key(id) { i(g::RESTART, tr("Original icon"), Act::ResetIcon(id.clone())) } else { i(g::PICTURE, tr("Change icon…"), Act::ChooseIcon(id.clone())) };
                     vec![i(g::FOLDER, "Open the folder", Act::Url(p.into())), i(g::COPY, tr("Copy the path"), Act::Copy(p.into())), None, icon, gone]
                 }
-                _ => vec![i(g::ADD, "Another divider", Act::LinePin), None, gone],
+                Some(Extra::Space) => vec![i(g::ADD, "Add another spacer", Act::SpacePin), None, gone],
+                _ => vec![i(g::ADD, "Add another divider", Act::LinePin), None, gone],
             }
         }
         Menu::App(id) => {
@@ -229,6 +230,17 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                 rows.push(bad(g::STOP, tr("End task"), Act::EndProcess(*pid)));
             }
             rows
+        }
+        Menu::Mail(u) => {
+            let seen = st.mail.get(*u).is_none_or(|b| b.seen);
+            vec![
+                i(g::MAIL, tr("Open"), Act::MailOpen(Some(*u))),
+                i(g::GLOBE, "Open in the browser", Act::MailBrowse(Some(*u))),
+                None,
+                i(g::CHECK, if seen { "Mark as unread" } else { "Mark as read" }, Act::MailSeen(*u, !seen)),
+                i(g::ARCHIVE, "Archive", Act::MailAway(*u, false)),
+                bad(g::DELETE, tr("Delete"), Act::MailAway(*u, true)),
+            ]
         }
         Menu::Stash(id) => {
             let Some(x) = st.stash.items.iter().find(|i| i.id == *id) else { return vec![] };

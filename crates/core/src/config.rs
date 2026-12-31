@@ -150,6 +150,8 @@ pub enum Island {
     Clock,
     /// Who has sent something. Only there while there are notifications.
     Alerts,
+    /// How many e-mails are unread. Only there with an account.
+    Mail,
 }
 
 impl Island {
@@ -171,6 +173,7 @@ impl Island {
         Island::Downloads,
         Island::Clock,
         Island::Alerts,
+        Island::Mail,
     ];
     /// The pill and the apps are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
@@ -178,7 +181,7 @@ impl Island {
     }
     /// Those that are only there while they have something to say.
     pub fn comes_and_goes(self) -> bool {
-        matches!(self, Island::Call | Island::Downloads | Island::Alerts)
+        matches!(self, Island::Call | Island::Downloads | Island::Alerts | Island::Mail)
     }
 }
 
@@ -192,6 +195,7 @@ pub struct Config {
     pub weather: WeatherCfg,
     pub search: SearchCfg,
     pub alerts: Alerts,
+    pub mail: Mail,
     pub games: Games,
     pub feeds: Feeds,
     pub ai: Ai,
@@ -448,6 +452,8 @@ pub struct Bar {
     pub drop_files: bool,
     /// An icon that is dragged away from the bar is taken off it.
     pub drag_off: bool,
+    /// Pinned apps, open ones, and folders with the Recycle Bin stand in groups of their own.
+    pub grouped: bool,
     /// The weather next to the clock.
     pub sky: bool,
     /// Buttons next to Start.
@@ -457,6 +463,8 @@ pub struct Bar {
     pub own_clock: bool,
     /// So are the notifications.
     pub alerts: bool,
+    /// The mail button, once there is an account.
+    pub mail: bool,
     /// Upright sliders in quick settings.
     pub upright: bool,
     /// Bars next to the buttons of a call that move while somebody speaks.
@@ -479,7 +487,7 @@ impl Bar {
     }
     /// The parts that come and go have their place in the row even when they are not there.
     pub fn settle(&mut self) {
-        let parts = [(Island::Downloads, self.downloads, Island::Pill), (Island::Call, self.calls, Island::Pill), (Island::Alerts, self.alerts, Island::Status), (Island::Clock, self.own_clock, Island::Status)];
+        let parts = [(Island::Mail, self.mail, Island::Status), (Island::Downloads, self.downloads, Island::Pill), (Island::Call, self.calls, Island::Pill), (Island::Alerts, self.alerts, Island::Status), (Island::Clock, self.own_clock, Island::Status)];
         for (i, on, before) in parts {
             if !on {
                 self.order.retain(|x| *x != i);
@@ -747,7 +755,7 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
-            order: vec![Disk, Memory, Cpu, Status, Pill, Call, Downloads, Apps, Ai],
+            order: vec![Disk, Memory, Cpu, Status, Mail, Pill, Call, Downloads, Apps, Ai],
             all_screens: true,
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
@@ -784,11 +792,13 @@ impl Default for Bar {
             wave: Wave::Normal,
             drop_files: false,
             drag_off: false,
+            grouped: false,
             sky: true,
             search: false,
             task_view: false,
             own_clock: false,
             alerts: false,
+            mail: true,
             upright: false,
             call_bars: false,
         }
@@ -807,6 +817,21 @@ impl Default for WeatherCfg {
 impl Default for SearchCfg {
     fn default() -> Self {
         Self { engine: Engine::Google, files: true, recent: true, all_apps: true, hidden: vec![], folders: vec![] }
+    }
+}
+/// The account whose mail is shown. The password is not in here: Windows keeps it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Mail {
+    pub address: String,
+    /// Without what Gmail sorts out, such as promotions.
+    pub primary: bool,
+    /// Say when there is something new.
+    pub tell: bool,
+}
+impl Default for Mail {
+    fn default() -> Self {
+        Self { address: String::new(), primary: true, tell: true }
     }
 }
 impl Default for Alerts {
@@ -947,6 +972,7 @@ impl Config {
             weather: section(t, "weather"),
             search: section(t, "search"),
             alerts: section(t, "alerts"),
+            mail: section(t, "mail"),
             games: section(t, "games"),
             feeds: section(t, "feeds"),
             ai: section(t, "ai"),
@@ -1015,6 +1041,8 @@ impl Config {
         }
         (c.search.folders, c.search.hidden) = (self.search.folders.clone(), self.search.hidden.clone());
         (c.weather, c.feeds, c.ai) = (self.weather.clone(), self.feeds.clone(), self.ai.clone());
+        // Signing out is a matter of its own.
+        c.mail.address.clone_from(&self.mail.address);
         (c.games.exes, c.alerts.muted, c.look.themes) = (self.games.exes.clone(), self.alerts.muted.clone(), self.look.themes.clone());
         c.repair();
         c
@@ -1113,7 +1141,7 @@ mod tests {
         let old = Config::parse("[bar]\norder = [\"pill\", \"status\", \"apps\"]\n[home]\nlists = false\n[look]\ntint = 0.5");
         for c in [&old, &Config::default()] {
             let b = &c.bar;
-            assert!(!b.power && !b.search && !b.task_view && !b.own_clock && !b.alerts && !b.upright && !b.call_bars);
+            assert!(!b.grouped && !b.power && !b.search && !b.task_view && !b.own_clock && !b.alerts && !b.upright && !b.call_bars);
             assert!(!c.look.unfold && !c.home.tiles && !c.home.tinted && !c.alerts.corner);
             assert!(!b.order.contains(&Island::Clock) && !b.order.contains(&Island::Alerts));
             assert!(!b.badges && !c.home.apart && !c.alerts.only_ours && !c.alerts.quiet_shared && !c.alerts.finished && !c.hides_banners());

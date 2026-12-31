@@ -39,7 +39,7 @@ pub enum Key {
     Tool(char),
 }
 /// The letters for that.
-pub const TOOLS: &str = "NCLTS0123456789";
+pub const TOOLS: &str = "NCLTSM0123456789";
 pub static TOOL_KEYS: AtomicBool = AtomicBool::new(false);
 /// Win+Alt+H, which takes the bar away.
 pub const HIDE: char = 'H';

@@ -88,6 +88,8 @@ pub enum Msg {
     /// It is in place, or what went wrong.
     Updated(Result<(), String>),
     Github(Vec<(Date, u8, u32)>),
+    /// From the server of the mail account, and which attempt it belongs to.
+    Mail(u32, crate::post::News),
     Limits(Vec<Plan>, Found),
     /// The threads of T3 Code, if they could be read.
     Agents(Option<Vec<Agent>>),

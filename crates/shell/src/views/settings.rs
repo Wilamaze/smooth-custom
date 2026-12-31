@@ -50,6 +50,10 @@ pub fn query(st: &State) -> Vec<String> {
     st.draft(Field::Settings).to_lowercase().split_whitespace().map(str::to_string).collect()
 }
 
+/// What the page is called, for whoever wants to go there.
+pub fn named(p: Page) -> &'static str {
+    page(p).1
+}
 fn page(p: Page) -> (char, &'static str) {
     match p {
         Page::General => (g::SETTINGS, tr("General")),
@@ -61,6 +65,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Keys => (g::KEYBOARD, tr("Shortcuts")),
         Page::Ai => (g::BOLT, "AI Limits"),
         Page::Feeds => (g::GLOBE, "Weather & Calendar"),
+        Page::Mail => (g::MAIL, "Mail"),
         Page::Privacy => (g::SHIELD, tr("Privacy")),
         Page::Story => (g::STORY, "Patch Notes"),
         Page::About => (g::INFO, tr("About")),
@@ -78,6 +83,7 @@ fn about(p: Page) -> &'static str {
         Page::Alerts => "What appears, where, and for how long",
         Page::Keys => "Keyboard, Alt+Tab, and window tools",
         Page::Feeds => "Location, units, and shared calendars",
+        Page::Mail => "Gmail account and notifications",
         Page::Ai => "Usage limits of your AI plans",
         Page::Privacy => "What stays on this PC and what goes online",
         Page::Story => "What changed in each version",
@@ -228,6 +234,10 @@ impl<'u, 'a, 'p> List<'u, 'a, 'p> {
         // Further from what is above it than from its own rows, and in line with the title of the page.
         self.apart(0.0);
         let r = self.a.cut_top(44.0);
+        if !self.dry && self.ui.st.led_to == Some(s) {
+            let w = self.ui.p.measure(s, 13.0, 600);
+            self.ui.out.ring = Some((rect(r.x - 8.0, r.bottom() - 32.0, w + 16.0, 28.0), self.ui.lit_round(9.0)));
+        }
         if !self.dry {
             self.ui.text(s, rect(r.x, r.bottom() - 28.0, r.w, 20.0), 13.0, 600, self.ui.c.text);
         }
@@ -285,6 +295,11 @@ impl<'u, 'a, 'p> List<'u, 'a, 'p> {
             return None;
         }
         let c = self.ui.c;
+        if self.ui.st.led_to == Some(title) {
+            let (b, q) = (r.inset(3.0, 3.0), (self.ui.round() * 0.88 - 3.0).max(0.0));
+            self.ui.p.fill(b, q, c.accent.alpha(0.16));
+            self.ui.out.ring = Some((b, q));
+        }
         let q = r.inset(ROW_PAD, 0.0);
         if !first {
             self.ui.p.fill(rect(q.x, r.y - 0.5, r.right() - q.x, 1.0), 0.0, c.line);
@@ -348,14 +363,18 @@ impl<'u, 'a, 'p> List<'u, 'a, 'p> {
         const HEAD: f32 = 34.0;
         const TITLE: f32 = 21.0;
         const PLACE: f32 = 19.0;
+        // The button that leads to it.
+        const GO: f32 = 66.0;
         let open = self.ui.st.unfolded.contains(&i);
         let w = self.a.w - 2.0 * ROW_PAD;
         let sh = self.ui.p.shared();
-        let tall = |t: &str, size: f32| if t.is_empty() { 0.0 } else { sh.measure(t, size, 400, Some(w)).1.ceil() };
+        let high_in = |t: &str, size: f32, w: f32| if t.is_empty() { 0.0 } else { sh.measure(t, size, 400, Some(w)).1.ceil() };
+        let tall = |t: &str, size: f32| high_in(t, size, w);
+        let words = |c: &crate::story::Change| high_in(c.text, 13.0, if c.place.is_empty() { w } else { w - GO - 18.0 });
         let about = if v.about.is_empty() { 0.0 } else { tall(v.about, 13.5) + 14.0 };
         let high = |l: &Line| match l {
             Line::Head(_) => HEAD,
-            Line::Change(c) => TITLE + tall(c.text, 13.0) + if c.place.is_empty() { 0.0 } else { PLACE } + 13.0,
+            Line::Change(c) => TITLE + words(c) + if c.place.is_empty() { 0.0 } else { PLACE } + 13.0,
         };
         let pw = w.min(620.0);
         let picture = v.picture.map_or(0.0, |_| pw * crate::story::SHAPE + 16.0);
@@ -409,8 +428,14 @@ impl<'u, 'a, 'p> List<'u, 'a, 'p> {
                     self.ui.text(t, b.cut_top(20.0), 12.5, 600, c.accent);
                 }
                 Line::Change(x) => {
+                    if let Some(act) = crate::story::go(x.place) {
+                        let q = b.cut_right(GO);
+                        b.cut_right(18.0);
+                        let s = self.ui.button(rect(q.x, q.y + 6.0, GO, 28.0), None, "Open", Kind::Normal, act);
+                        s.detail = x.title.into();
+                    }
                     self.ui.text(x.title, b.cut_top(TITLE), 13.5, 600, c.text);
-                    self.ui.para(x.text, b.cut_top(tall(x.text, 13.0)), 13.0, c.dim);
+                    self.ui.para(x.text, b.cut_top(words(x)), 13.0, c.dim);
                     if !x.place.is_empty() {
                         self.ui.text(x.place, b.cut_top(PLACE), 12.0, 400, c.faint);
                     }
@@ -541,6 +566,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Downloads => "Downloads",
         Island::Clock => tr("Clock"),
         Island::Alerts => tr("Notifications"),
+        Island::Mail => "Mail",
         Island::ShowDesktop => tr("Show desktop"),
     }
 }
@@ -776,6 +802,8 @@ fn rows(l: &mut List, p: Page) {
                 let k = id.clone();
                 l.button(&st.app_name(id), "Hidden from the bar.", "Show", Act::Set(Rc::new(move |c| c.bar.hidden_apps.retain(|x| *x != k))));
             }
+            l.section("Groups");
+            l.switch("Group apps", "Shows pinned apps first, then other open apps, then folders and the Recycle Bin, with a line between each group. Drag an open app over the line to pin or unpin it.", bar.grouped, Act::Group);
             l.section("Buttons and folders");
             l.toggle("Search button", "", bar.search, |c| c.bar.search ^= true);
             l.toggle("Task View button", "Shows all open windows and virtual desktops.", bar.task_view, |c| c.bar.task_view ^= true);
@@ -783,7 +811,8 @@ fn rows(l: &mut List, p: Page) {
             let on = st.pins().contains(&bin);
             l.switch("Recycle Bin", "Click to open it, or drop files on it to delete them.", on, if on { Act::Unpin(bin) } else { Act::Pin(bin) });
             l.button("Folder", "Shows the newest files in a folder with one click.", "Add", Act::FolderPin);
-            l.button("Divider", "Separates groups of apps with a thin line.", "Add", Act::LinePin);
+            l.button("Divider", "Adds a thin line between apps.", "Add", Act::LinePin);
+            l.button("Spacer", "Adds an empty space between apps.", "Add", Act::SpacePin);
             l.note("Drag these to reorder them. Right-click one to remove it.");
             l.section("Clock and music");
             l.toggle("Date", "", cfg.general.date, |c| c.general.date ^= true);
@@ -917,6 +946,7 @@ fn rows(l: &mut List, p: Page) {
                 ("Win + Alt + N", "Notes"),
                 ("Win + Alt + C", "Calculator"),
                 ("Win + Alt + L", "Appearance"),
+                ("Win + Alt + M", "Mail"),
                 ("Win + Alt + S", "Spaces"),
                 ("Win + Alt + 1\u{2026}9", "Open a space"),
                 ("Win + Alt + T", "Tile windows (press again to change the layout)"),
@@ -989,6 +1019,43 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Notifications"));
             l.toggle("Limit alerts", "Notifies you when a limit is almost used up and when it resets.", cfg.ai.warn, |c| c.ai.warn ^= true);
         }
+        Page::Mail => {
+            use crate::post::Line;
+            l.section("Account");
+            let m = &cfg.mail;
+            let trying = st.mail.trying.is_some();
+            let again = matches!(st.mail.line, Line::Refused(_));
+            if !m.address.is_empty() {
+                let how = match &st.mail.line {
+                    Line::Fine => "Connected.".to_string(),
+                    Line::Down(why) => format!("Offline. {why}."),
+                    Line::Refused(_) => "Google did not accept the app password. Sign in again.".into(),
+                    _ => "Connecting\u{2026}".into(),
+                };
+                l.button(&m.address, &how, "Sign out", Act::MailLeave);
+            }
+            if m.address.is_empty() || again {
+                if m.address.is_empty() {
+                    l.field("Gmail address", "", Field::MailAddress, "name@gmail.com");
+                }
+                let sub = match &st.mail.line {
+                    Line::Refused(why) if !trying => format!("Not accepted. {}", why.split_once(':').map_or(why.as_str(), |w| w.0)),
+                    _ => "A 16-letter password for apps, not your normal password.".to_string(),
+                };
+                l.field("App password", &sub, Field::MailPassword, "App password");
+                l.button("Sign in", "The password is encrypted by Windows and stored only on this PC.", if trying { "Checking\u{2026}" } else { "Sign in" }, if trying { Act::None } else { Act::Submit(Field::MailPassword) });
+                l.button("Get an app password", "Opens your Google Account. This requires 2-Step Verification.", "Open", Act::Url("https://myaccount.google.com/apppasswords".into()));
+                l.note("An app password lets Smooth access your mailbox. You can revoke it in your Google Account at any time. Google does not offer app passwords for most work and school accounts, or for accounts with Advanced Protection.");
+            }
+            l.section("Inbox");
+            l.pick("Show", if m.primary { "Leaves out promotions, social updates, and other sorted mail." } else { "Includes promotions, social updates, and other sorted mail." }, picks!(m.primary, mail.primary; "Primary" => true, "All mail" => false));
+            l.toggle("New mail notifications", "Shows the sender and subject when new mail arrives.", m.tell, |c| c.mail.tell ^= true);
+            l.toggle("Mail button", "Shows the number of unread messages on the bar.", cfg.bar.mail, |c| {
+                c.bar.mail ^= true;
+                c.bar.settle();
+            });
+            l.note("Press Win+Alt+M to open your mail. Pictures in messages are never loaded, so senders can\u{2019}t tell that you opened a message.");
+        }
         Page::Feeds => {
             l.section(tr("Weather"));
             match &cfg.weather.town {
@@ -1043,6 +1110,7 @@ fn rows(l: &mut List, p: Page) {
             l.section("Online");
             l.about(tr("Weather"), "Once you choose a location, Smooth sends its coordinates to Open-Meteo, as well as the city names you search for and the areas you view on the map.");
             l.about(tr("Calendars"), "Smooth downloads the links you add every 30 minutes and sends nothing else.");
+            l.about("Mail", "After you add an account, Smooth connects directly to Gmail. Messages are kept in memory only, and pictures in them are never loaded.");
             l.about("GitHub", "Smooth looks for a new version only when you select Check for updates. If you set up the GitHub widget in the original Smooth, it also downloads the public activity of that profile.");
             l.about("Web search", "Searches and links open in your browser.");
             l.note("Smooth does not go online for anything else.");

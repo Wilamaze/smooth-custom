@@ -103,6 +103,17 @@ impl App {
                 let line = smooth_core::tasks::new_line(self.st.pins());
                 self.act(Act::Pin(line), at)
             }
+            Act::SpacePin => {
+                let space = smooth_core::tasks::new_space(self.st.pins());
+                self.act(Act::Pin(space), at)
+            }
+            Act::Group => {
+                self.set(|c| c.bar.grouped ^= true);
+                // Its place is at the end, so it is there. Taken off again, it stays away.
+                if self.st.cfg.bar.grouped {
+                    self.act(Act::Pin(smooth_core::tasks::BIN.into()), at);
+                }
+            }
             Act::BinEmpty => {
                 self.close(false);
                 smooth_platform::shelf::empty_bin(self.link.post(crate::jobs::Msg::Moved));
@@ -721,7 +732,10 @@ impl App {
             }
             Act::Export => {
                 let to = smooth_platform::util::downloads_dir().join("Smooth settings.toml");
-                match self.st.cfg.save(&to) {
+                // Whose mail it is nobody else has to know.
+                let mut c = self.st.cfg.clone();
+                c.mail.address.clear();
+                match c.save(&to) {
                     Ok(()) => {
                         self.say("Saved to Downloads", "Smooth settings.toml");
                         util::thread("open", move || util::reveal(&to.to_string_lossy()));
@@ -756,6 +770,20 @@ impl App {
                 }
                 self.dirty |= topic::VIEW;
             }
+            Act::Seek(p, row) => {
+                // It would only show what is being looked for.
+                self.st.drafts.remove(&Field::Settings);
+                self.act(Act::Open(What::Settings(p)), at);
+                if row == "Animate panel content" {
+                    self.st.finer = true;
+                }
+                (self.st.led_to, self.reveal) = (Some(row).filter(|r| !r.is_empty()), true);
+                self.dirty |= topic::VIEW;
+                self.cancel(Tick::Sought);
+                self.after(Tick::Sought, 2600);
+            }
+            Act::MailOpen(_) | Act::MailSeen(..) | Act::MailAway(..) | Act::MailBrowse(_) | Act::MailReply(_) | Act::MailOut => self.mail_act(a, at),
+            Act::MailLeave => self.mail_leave(),
             Act::Unfold(i) => {
                 let v = &mut self.st.unfolded;
                 match v.iter().position(|x| *x == i) {
@@ -947,7 +975,7 @@ impl App {
                     shelf::copy_into(files, to.into(), done);
                 }
             }
-            Some(Extra::Line) => {}
+            Some(Extra::Line | Extra::Space) => {}
             None if id.eq_ignore_ascii_case(smooth_core::tasks::EXPLORER) => files.iter().take(1).for_each(|f| util::reveal(f)),
             None => {
                 let exe = self.st.wins.iter().find(|w| self.st.owner.get(&w.hwnd).is_some_and(|o| o == id)).map(|w| w.exe.clone());
@@ -1098,6 +1126,9 @@ impl App {
                     self.say("This is not a calendar link", "Calendar links start with webcal:// or https://.");
                 }
             }
+            Field::MailAddress => self.set_field(Some(Field::MailPassword)),
+            Field::MailPassword => self.mail_sign_in(),
+            Field::Reply => {}
             Field::Limits => {
                 // Explorer copies paths in quotes.
                 let from = text.trim().trim_matches('"').to_string();

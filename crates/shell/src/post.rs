@@ -1,0 +1,615 @@
+//! The mail of one account: who talks to the server, and what there is to show. Nothing of it is written to the disk.
+use crate::acts::At;
+use crate::app::App;
+use crate::jobs::{Link, Msg};
+use crate::state::*;
+use crate::views::{mail as panel, topic};
+use smooth_core::edit::TextBox;
+use smooth_core::mail::{self, Answer, Brief, Fail, Imap, Inbox};
+use smooth_core::mime::Content;
+use smooth_platform::mail::{Cut, Secure};
+use smooth_platform::util::{now, thread, to_local};
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
+use std::sync::Arc;
+use std::time::Duration;
+
+/// How it stands with the server.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Line {
+    /// There is no account.
+    #[default]
+    Off,
+    Connecting,
+    Fine,
+    /// It goes on trying.
+    Down(String),
+    /// Somebody has to sign in again.
+    Refused(String),
+}
+/// An answer on its way.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Sending {
+    Going,
+    Failed(String),
+    Sent,
+}
+
+pub enum News {
+    Inbox(Inbox),
+    Line(Line),
+    Read(u32, Result<Content, String>),
+    /// This was not done, for that reason.
+    Undone(Order, String),
+    Sent(u32, Result<(), Fail>),
+}
+#[derive(Clone, Debug)]
+pub enum Order {
+    Read(u32),
+    Seen(u32, bool),
+    Away(u32, bool),
+    Send(Box<(Brief, String, Content)>),
+}
+
+#[derive(Default)]
+pub struct Mail {
+    pub line: Line,
+    /// What is in the inbox, the newest first.
+    pub list: Vec<Brief>,
+    pub unread: usize,
+    /// The one that is open.
+    pub open: Option<u32>,
+    read: HashMap<u32, Result<Content, String>>,
+    /// Somebody writes an answer to the open one.
+    pub replying: bool,
+    pub sending: Option<(u32, Sending)>,
+    /// Answers that are not finished, to other messages than the open one.
+    pub kept: HashMap<u32, String>,
+    /// Done here, but perhaps not there yet.
+    gone: HashSet<u32>,
+    marks: HashMap<u32, bool>,
+    /// The highest number so far. What is above it is new.
+    top: Option<(u32, u32)>,
+    /// The address that somebody is signing in with. Only once that works it is written down.
+    pub trying: Option<String>,
+}
+impl Mail {
+    pub fn get(&self, uid: u32) -> Option<&Brief> {
+        self.list.iter().find(|b| b.uid == uid)
+    }
+    pub fn content(&self, uid: u32) -> Option<&Result<Content, String>> {
+        self.read.get(&uid)
+    }
+    /// Take over what the server has. Returns what is new since the last time.
+    pub fn put(&mut self, i: Inbox, own: &str) -> Vec<Brief> {
+        if self.top.is_some_and(|t| t.0 != i.valid) {
+            // The numbers mean something else now.
+            (self.gone, self.marks, self.read, self.top) = Default::default();
+            (self.open, self.replying) = (None, false);
+        }
+        self.marks.retain(|u, on| i.list.iter().any(|b| b.uid == *u && b.seen != *on));
+        let (mut unread, mut list) = (i.unread, vec![]);
+        for mut b in i.list {
+            if self.gone.contains(&b.uid) {
+                unread -= (!b.seen).min(unread > 0) as usize;
+                continue;
+            }
+            if let Some(on) = self.marks.get(&b.uid) {
+                unread = if *on { unread.saturating_sub(1) } else { unread + 1 };
+                b.seen = *on;
+            }
+            list.push(b);
+        }
+        let most = list.iter().map(|b| b.uid).max().unwrap_or(0);
+        let before = self.top.map(|t| t.1);
+        let new = list.iter().filter(|b| before.is_some_and(|t| b.uid > t) && !b.seen && !b.from.address.eq_ignore_ascii_case(own)).cloned().collect();
+        self.top = Some((i.valid, before.unwrap_or(0).max(most)));
+        // What is being read stays, also when it left the inbox somewhere else.
+        if let Some(b) = self.open.filter(|u| !list.iter().any(|b| b.uid == *u)).and_then(|u| self.get(u)).cloned() {
+            let at = list.iter().position(|x| x.uid < b.uid).unwrap_or(list.len());
+            list.insert(at, b);
+        }
+        self.read.retain(|u, _| list.iter().any(|b| b.uid == *u));
+        (self.list, self.unread) = (list, unread);
+        new
+    }
+    pub fn mark(&mut self, uid: u32, on: bool) -> bool {
+        let Some(b) = self.list.iter_mut().find(|b| b.uid == uid && b.seen != on) else { return false };
+        b.seen = on;
+        self.unread = if on { self.unread.saturating_sub(1) } else { self.unread + 1 };
+        self.marks.insert(uid, on);
+        true
+    }
+    pub fn take(&mut self, uid: u32) {
+        if let Some(b) = self.get(uid) {
+            if !b.seen {
+                self.unread = self.unread.saturating_sub(1);
+            }
+        }
+        self.gone.insert(uid);
+        self.list.retain(|b| b.uid != uid);
+        if self.open == Some(uid) {
+            (self.open, self.replying) = (None, false);
+        }
+    }
+    /// It did not work, so the next list tells how it is.
+    pub fn undo(&mut self, o: &Order) {
+        match o {
+            Order::Away(u, _) => drop(self.gone.remove(u)),
+            Order::Seen(u, _) => drop(self.marks.remove(u)),
+            _ => {}
+        }
+    }
+    pub fn has_read(&mut self, uid: u32, c: Result<Content, String>) {
+        self.read.insert(uid, c);
+    }
+    pub fn forget_failed(&mut self, uid: u32) {
+        if self.read.get(&uid).is_some_and(|r| r.is_err()) {
+            self.read.remove(&uid);
+        }
+    }
+}
+
+/// Two connections: one waits for news all the time, and one does what somebody wants, whenever that is.
+pub struct Engine {
+    pub number: u32,
+    address: String,
+    primary: bool,
+    orders: Sender<Order>,
+    nudge: Sender<()>,
+    stop: Arc<AtomicBool>,
+    cuts: [Cut; 2],
+}
+impl Drop for Engine {
+    fn drop(&mut self) {
+        self.stop.store(true, SeqCst);
+        let _ = self.nudge.send(());
+        self.cuts.iter().for_each(Cut::cut);
+    }
+}
+impl Engine {
+    pub fn start(link: &Link, number: u32, address: String, password: String, primary: bool) -> Engine {
+        let _ = smooth_core::mime::OLD.set(smooth_platform::mail::old_text);
+        let (orders, todo) = channel();
+        let (nudge, nudged) = channel();
+        let e = Engine { number, address: address.clone(), primary, orders, nudge, stop: Default::default(), cuts: Default::default() };
+        let say = |link: Link| move |n: News| link.send(Msg::Mail(number, n));
+        let (tell, stop, cut, who) = (say(link.clone()), e.stop.clone(), e.cuts[0].clone(), (address.clone(), password.clone()));
+        thread("mail", move || listen(tell, &stop, &cut, &nudged, &who.0, &who.1, primary));
+        let (tell, stop, cut) = (say(link.clone()), e.stop.clone(), e.cuts[1].clone());
+        thread("mail orders", move || obey(tell, &stop, &cut, &todo, &address, &password));
+        e
+    }
+    pub fn order(&self, o: Order) {
+        let _ = self.orders.send(o);
+    }
+    /// After sleep or on another network the old connection leads nowhere, and nobody would notice for minutes.
+    pub fn wake(&self) {
+        self.cuts.iter().for_each(Cut::cut);
+        let _ = self.nudge.send(());
+    }
+}
+
+fn listen(tell: impl Fn(News), stop: &AtomicBool, cut: &Cut, nudged: &Receiver<()>, address: &str, password: &str, primary: bool) {
+    let mut known: Vec<Brief> = vec![];
+    let (mut valid, mut wait) = (0, 5);
+    while !stop.load(SeqCst) {
+        let mut go = || -> mail::Res<()> {
+            let mut c = Imap::open(Secure::connect(mail::IMAP, cut)?, address, password)?;
+            let v = c.select()?;
+            if v != valid {
+                (valid, known) = (v, vec![]);
+            }
+            loop {
+                let i = c.list(&known, primary)?;
+                known.clone_from(&i.list);
+                wait = 5;
+                tell(News::Inbox(i));
+                // Gmail hangs up on whoever says nothing for ten minutes.
+                while !c.wait(Duration::from_secs(9 * 60))? {}
+                // What comes together is listed together.
+                std::thread::sleep(Duration::from_millis(500));
+            }
+        };
+        let why = match go() {
+            Ok(()) => continue,
+            Err(Fail::Refused(s)) => return tell(News::Line(Line::Refused(s))),
+            Err(Fail::Gone(s) | Fail::Said(s)) => s,
+            Err(_) => "The server does not answer".into(),
+        };
+        if stop.load(SeqCst) {
+            return;
+        }
+        // Cut off by a nudge: at once again. Otherwise less and less often.
+        let mut again = nudged.try_recv().is_ok();
+        if !again {
+            tell(News::Line(Line::Down(why)));
+            again = !matches!(nudged.recv_timeout(Duration::from_secs(wait)), Err(RecvTimeoutError::Timeout));
+            wait = if again { 5 } else { (wait * 2).min(300) };
+        }
+        while nudged.try_recv().is_ok() {}
+        if again {
+            // A network that is just coming up needs a moment.
+            std::thread::sleep(Duration::from_millis(1500));
+        }
+    }
+}
+
+fn obey(tell: impl Fn(News), stop: &AtomicBool, cut: &Cut, todo: &Receiver<Order>, address: &str, password: &str) {
+    let mut line: Option<Imap<Secure>> = None;
+    loop {
+        let o = match todo.recv_timeout(Duration::from_secs(240)) {
+            Ok(o) => o,
+            // Nobody has wanted anything for a while.
+            Err(RecvTimeoutError::Timeout) => {
+                if let Some(mut c) = line.take() {
+                    c.bye();
+                }
+                continue;
+            }
+            Err(_) => return,
+        };
+        if stop.load(SeqCst) {
+            return;
+        }
+        if let Order::Send(b) = &o {
+            // Only ever once: twice would be worse than not at all.
+            let (to, text, said) = &**b;
+            let t = now();
+            let a = Answer { from: address, to, text, said, now: t, zone: (to_local(t) - t) / 60, token: &token() };
+            let r = Secure::connect(mail::SMTP, cut).and_then(|w| mail::send(w, password, &a));
+            tell(News::Sent(to.uid, r));
+            continue;
+        }
+        let mut old = line.is_some();
+        let r = loop {
+            let r = ask(&mut line, cut, address, password, &o);
+            match r {
+                // It may have been cut while nobody used it. All of these can be done twice.
+                Err(Fail::Gone(_) | Fail::Quiet) if old => (line, old) = (None, false),
+                r => break r,
+            }
+        };
+        if matches!(r, Err(Fail::Gone(_) | Fail::Quiet)) {
+            line = None;
+        }
+        let words = |f: Fail| match f {
+            Fail::Gone(s) | Fail::Said(s) | Fail::Refused(s) => s,
+            _ => "The server does not answer".into(),
+        };
+        match (&o, r) {
+            (Order::Read(u), Ok(c)) => tell(News::Read(*u, Ok(c.unwrap_or_default()))),
+            (Order::Read(u), Err(f)) => tell(News::Read(*u, Err(words(f)))),
+            (_, Err(f)) => tell(News::Undone(o.clone(), words(f))),
+            _ => {}
+        }
+    }
+}
+fn ask(line: &mut Option<Imap<Secure>>, cut: &Cut, address: &str, password: &str, o: &Order) -> mail::Res<Option<Content>> {
+    if line.is_none() {
+        let mut c = Imap::open(Secure::connect(mail::IMAP, cut)?, address, password)?;
+        c.select()?;
+        *line = Some(c);
+    }
+    let Some(c) = line else { return Ok(None) };
+    match o {
+        Order::Read(u) => c.read(*u).map(Some),
+        Order::Seen(u, on) => c.seen(*u, *on).map(|_| None),
+        Order::Away(u, bin) => c.away(*u, *bin).map(|_| None),
+        Order::Send(_) => Ok(None),
+    }
+}
+/// Different for every message.
+fn token() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    let r = || std::collections::hash_map::RandomState::new().build_hasher().finish();
+    format!("{:016x}{:016x}", r(), r())
+}
+
+impl App {
+    /// Connect to the account in the settings, or to none.
+    pub fn mail_start(&mut self) {
+        let m = self.st.cfg.mail.clone();
+        self.post = None;
+        self.dirty |= topic::MAIL | topic::VIEW | topic::SIZE;
+        if m.address.is_empty() || self.run.hands_off {
+            self.st.mail = Mail::default();
+            return;
+        }
+        match smooth_platform::mail::password(&m.address) {
+            Some(p) => self.mail_connect(m.address, p, m.primary),
+            None => self.st.mail = Mail { line: Line::Refused("There is no saved password".into()), ..Default::default() },
+        }
+    }
+    fn mail_connect(&mut self, address: String, password: String, primary: bool) {
+        self.post_number = self.post_number.wrapping_add(1);
+        self.st.mail = Mail { line: Line::Connecting, ..Default::default() };
+        self.post = Some(Engine::start(&self.link, self.post_number, address, password, primary));
+        self.dirty |= topic::MAIL | topic::VIEW | topic::SIZE;
+    }
+    /// The settings are different now.
+    pub fn mail_changed(&mut self) {
+        let m = &self.st.cfg.mail;
+        let same = self.post.as_ref().is_some_and(|e| e.address == m.address && e.primary == m.primary);
+        if !same && self.st.mail.trying.is_none() {
+            self.mail_start();
+        }
+    }
+    /// Try the address and the password that were typed. They are kept once Google takes them.
+    pub fn mail_sign_in(&mut self) {
+        let typed = self.st.draft(Field::MailAddress).trim().to_lowercase();
+        let address = if self.st.cfg.mail.address.is_empty() { typed } else { self.st.cfg.mail.address.clone() };
+        // Google shows it in four groups.
+        let password: String = self.st.draft(Field::MailPassword).chars().filter(|c| !c.is_whitespace()).collect();
+        if !mail::sound(&address) {
+            return self.say("Enter your Gmail address", "Use a format such as name@gmail.com.");
+        }
+        if password.len() != 16 || !password.chars().all(|c| c.is_ascii_alphanumeric()) {
+            return self.say("Enter an app password", "It has 16 letters. Your normal Google password does not work here.");
+        }
+        self.set_field(None);
+        self.st.drafts.remove(&Field::MailPassword);
+        self.mail_connect(address.clone(), password.clone(), self.st.cfg.mail.primary);
+        self.st.mail.trying = Some(address);
+        self.post_key = Some(password);
+    }
+    pub fn mail_leave(&mut self) {
+        smooth_platform::mail::forget(&self.st.cfg.mail.address);
+        self.st.drafts.remove(&Field::Reply);
+        self.set(|c| c.mail.address.clear());
+        self.say("Signed out", "You can also delete the app password in your Google Account.");
+    }
+    pub fn mail_news(&mut self, number: u32, n: News) {
+        if self.post.as_ref().is_none_or(|e| e.number != number) {
+            return;
+        }
+        self.dirty |= topic::MAIL;
+        match n {
+            News::Inbox(i) => {
+                if self.st.mail.line != Line::Fine {
+                    self.st.mail.line = Line::Fine;
+                    self.dirty |= topic::VIEW | topic::SIZE;
+                }
+                if let (Some(a), Some(p)) = (self.st.mail.trying.take(), self.post_key.take()) {
+                    if let Err(e) = smooth_platform::mail::remember(&a, &p) {
+                        self.say("The password could not be saved", &e.message());
+                    }
+                    self.st.drafts.remove(&Field::MailAddress);
+                    self.set(|c| {
+                        c.mail.address = a;
+                        c.bar.settle();
+                    });
+                }
+                let own = self.st.cfg.mail.address.clone();
+                let new = self.st.mail.put(i, &own);
+                // The button on the bar comes with the first list.
+                self.dirty |= topic::SIZE;
+                self.mail_tell(&new);
+            }
+            News::Line(l) => {
+                if let Line::Refused(_) = l {
+                    // Asking again with the same password could lock the account.
+                    (self.post, self.post_key, self.st.mail.trying) = (None, None, None);
+                }
+                self.st.mail.line = l;
+                self.dirty |= topic::VIEW | topic::SIZE;
+            }
+            News::Read(u, c) => {
+                self.st.mail.has_read(u, c.map_err(|e| e.trim_end_matches('.').to_string()));
+                self.dirty |= topic::SIZE;
+            }
+            News::Undone(o, why) => {
+                self.st.mail.undo(&o);
+                let what = match o {
+                    Order::Away(_, true) => "The message was not deleted",
+                    Order::Away(..) => "The message was not archived",
+                    _ => "The message was not updated",
+                };
+                self.say(what, &why);
+                // The list tells how it really is.
+                if let Some(e) = &self.post {
+                    e.wake();
+                }
+            }
+            News::Sent(u, r) => {
+                let open = self.st.mail.open == Some(u);
+                let state = match &r {
+                    Ok(()) => Sending::Sent,
+                    Err(Fail::Unsure) => Sending::Failed("The connection was lost. Check Sent in Gmail before you try again.".into()),
+                    Err(Fail::Gone(w) | Fail::Said(w) | Fail::Refused(w)) => Sending::Failed(format!("Not sent. {}", w.chars().take(110).collect::<String>())),
+                    Err(Fail::Quiet) => Sending::Failed("Not sent. The server does not answer.".into()),
+                };
+                if r.is_ok() {
+                    self.st.mail.kept.remove(&u);
+                    if open {
+                        self.st.mail.replying = false;
+                        if self.st.field == Some(Field::Reply) {
+                            self.set_field(None);
+                        }
+                        self.st.drafts.remove(&Field::Reply);
+                    }
+                } else if !open {
+                    self.say("Your reply was not sent", "Open the message to try again.");
+                    if let Some(t) = &mut self.st.toast {
+                        t.to = To::Mail(Some(u));
+                    }
+                }
+                self.st.mail.sending = Some((u, state));
+            }
+        }
+    }
+    fn mail_tell(&mut self, new: &[Brief]) {
+        if new.is_empty() || !self.st.cfg.mail.tell || !self.st.cfg.alerts.in_pill || self.quiet() || self.panel() == Some(&panel::PANEL) {
+            return;
+        }
+        let one = |b: &Brief| b.from.shown().to_string();
+        let (title, words, to) = match new {
+            [b] => (one(b), panel::subject(b).to_string(), Some(b.uid)),
+            v => {
+                let mut who: Vec<String> = vec![];
+                for b in v {
+                    if !who.contains(&one(b)) {
+                        who.push(one(b));
+                    }
+                }
+                (format!("{} new messages", v.len()), who.join(", "), None)
+            }
+        };
+        self.say(&title, &words);
+        if let Some(t) = &mut self.st.toast {
+            t.note.app = "Mail".into();
+            t.to = To::Mail(to);
+        }
+    }
+    /// What is being written is kept with its message.
+    fn mail_keep(&mut self) {
+        if let Some(u) = self.st.mail.open.filter(|_| self.st.mail.replying) {
+            let t = self.st.drafts.remove(&Field::Reply).map_or(String::new(), |t| t.text);
+            if self.st.field == Some(Field::Reply) {
+                self.set_field(None);
+                self.st.drafts.remove(&Field::Reply);
+            }
+            self.st.mail.replying = false;
+            if !t.trim().is_empty() {
+                self.st.mail.kept.insert(u, t);
+            }
+        }
+    }
+    fn mail_order(&mut self, o: Order) {
+        if let Some(e) = &self.post {
+            e.order(o);
+        }
+    }
+    pub fn mail_act(&mut self, a: Act, at: At) {
+        self.dirty |= topic::MAIL | topic::SIZE;
+        match a {
+            Act::MailOpen(u) => {
+                if self.panel() != Some(&panel::PANEL) {
+                    self.act(Act::Open(panel::PANEL), at);
+                }
+                if self.st.mail.open != u {
+                    self.mail_keep();
+                }
+                self.st.mail.open = u;
+                let Some(u) = u else { return };
+                if let Some(t) = self.st.mail.kept.remove(&u) {
+                    self.st.drafts.insert(Field::Reply, TextBox::new(&t));
+                    self.st.mail.replying = true;
+                }
+                self.st.mail.forget_failed(u);
+                if self.st.mail.content(u).is_none() {
+                    self.mail_order(Order::Read(u));
+                }
+                if self.st.mail.mark(u, true) {
+                    self.mail_order(Order::Seen(u, true));
+                }
+            }
+            Act::MailSeen(u, on) => {
+                if self.st.mail.mark(u, on) {
+                    self.mail_order(Order::Seen(u, on));
+                }
+                if !on && self.st.mail.open == Some(u) {
+                    self.mail_keep();
+                    self.st.mail.open = None;
+                }
+            }
+            Act::MailAway(u, bin) => {
+                if self.st.mail.open == Some(u) {
+                    self.mail_keep();
+                }
+                self.st.mail.take(u);
+                self.mail_order(Order::Away(u, bin));
+            }
+            Act::MailBrowse(u) => {
+                let who = self.st.cfg.mail.address.clone();
+                let b = u.and_then(|u| self.st.mail.get(u)).cloned().unwrap_or_default();
+                self.act(Act::Url(mail::page(&who, &b)), at);
+            }
+            Act::MailReply(on) => {
+                if on {
+                    self.st.mail.sending = None;
+                    self.st.mail.replying = true;
+                    self.set_field(Some(Field::Reply));
+                } else {
+                    self.set_field(None);
+                    self.st.drafts.remove(&Field::Reply);
+                    (self.st.mail.replying, self.st.mail.sending) = (false, None);
+                }
+            }
+            Act::MailOut => {
+                let text = self.st.draft(Field::Reply).trim().to_string();
+                let Some(b) = self.st.mail.open.and_then(|u| self.st.mail.get(u)).cloned() else { return };
+                let going = matches!(self.st.mail.sending, Some((_, Sending::Going)));
+                if text.is_empty() || going || self.post.is_none() {
+                    return;
+                }
+                let said = match self.st.mail.content(b.uid) {
+                    Some(Ok(c)) => c.clone(),
+                    _ => Content::default(),
+                };
+                self.st.mail.sending = Some((b.uid, Sending::Going));
+                self.mail_order(Order::Send(Box::new((b, text, said))));
+            }
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn inbox(valid: u32, all: &[(u32, bool)]) -> Inbox {
+        Inbox { valid, list: all.iter().map(|(uid, seen)| Brief { uid: *uid, seen: *seen, ..Default::default() }).collect(), unread: all.iter().filter(|a| !a.1).count() }
+    }
+    fn uids(v: &[Brief]) -> Vec<u32> {
+        v.iter().map(|b| b.uid).collect()
+    }
+    #[test]
+    fn tells_only_what_is_new() {
+        let mut m = Mail::default();
+        assert!(m.put(inbox(1, &[(5, false), (3, true)]), "me@x.org").is_empty(), "the first time everything is old");
+        assert_eq!(uids(&m.put(inbox(1, &[(7, false), (6, true), (5, false)]), "me@x.org")), [7]);
+        assert!(m.put(inbox(1, &[(5, false)]), "me@x.org").is_empty());
+        assert!(m.put(inbox(1, &[(7, false), (5, false)]), "me@x.org").is_empty(), "back again is not new");
+        assert!(m.put(inbox(2, &[(90, false)]), "me@x.org").is_empty(), "other numbers");
+        let mut own = inbox(2, &[(91, false)]);
+        own.list[0].from.address = "Me@x.org".into();
+        assert!(m.put(own, "me@x.org").is_empty());
+    }
+    #[test]
+    fn what_was_done_here_stays_done() {
+        let mut m = Mail::default();
+        m.put(inbox(1, &[(5, false), (4, false), (3, true)]), "");
+        assert!(m.mark(5, true) && !m.mark(5, true));
+        m.take(4);
+        assert_eq!((m.unread, uids(&m.list)), (0, vec![5, 3]));
+        // The server has not heard of it yet.
+        m.put(inbox(1, &[(5, false), (4, false), (3, true)]), "");
+        assert_eq!((m.unread, uids(&m.list), m.list[0].seen), (0, vec![5, 3], true));
+        // Now it has, and later somebody marks it as unread on the phone.
+        m.put(inbox(1, &[(5, true), (3, true)]), "");
+        m.put(inbox(1, &[(5, false), (3, true)]), "");
+        assert_eq!((m.unread, m.list[0].seen), (1, false));
+        // It did not work after all.
+        m.take(3);
+        m.undo(&Order::Away(3, false));
+        m.put(inbox(1, &[(5, false), (3, true)]), "");
+        assert_eq!(uids(&m.list), [5, 3]);
+    }
+    #[test]
+    fn what_is_being_read_stays() {
+        let mut m = Mail::default();
+        m.put(inbox(1, &[(5, true), (4, true)]), "");
+        (m.open, m.replying) = (Some(5), true);
+        m.has_read(5, Ok(Content::default()));
+        m.put(inbox(1, &[(6, false), (4, true)]), "");
+        assert!(m.replying && uids(&m.list) == [6, 5, 4] && m.content(5).is_some());
+        m.take(5);
+        assert_eq!((m.open, m.replying), (None, false));
+        // Another numbering: nothing that was known is still true.
+        m.open = Some(6);
+        m.put(inbox(9, &[(6, false)]), "");
+        assert_eq!(m.open, None);
+    }
+}

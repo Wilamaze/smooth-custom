@@ -647,6 +647,8 @@ impl App {
             'C' => open(self, What::Calc),
             'L' => open(self, What::Settings(Page::Look)),
             'S' => open(self, What::Spaces),
+            'M' if self.st.cfg.mail.address.is_empty() => open(self, What::Settings(Page::Mail)),
+            'M' => open(self, What::Widget(smooth_core::config::Island::Mail)),
             'T' => self.tile(),
             smooth_platform::keys::HIDE => self.tuck(),
             '0' => self.space_open(usize::MAX),

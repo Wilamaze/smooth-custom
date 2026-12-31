@@ -14,6 +14,7 @@ pub mod hotspot;
 pub mod image;
 pub mod jumps;
 pub mod keys;
+pub mod mail;
 pub mod media;
 pub mod net;
 pub mod night;

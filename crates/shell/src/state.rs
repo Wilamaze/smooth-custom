@@ -94,6 +94,7 @@ pub enum Menu {
     /// The panels that can look different.
     Part,
     Stash(u64),
+    Mail(u32),
     /// A program that may have nothing but its icon in the notification area.
     Tray(Option<u32>, String),
 }
@@ -111,6 +112,7 @@ pub enum Page {
     Keys,
     Ai,
     Feeds,
+    Mail,
     Privacy,
     /// What each version brought.
     Story,
@@ -119,7 +121,14 @@ pub enum Page {
 impl Page {
     /// With which ones a new group begins in the list.
     pub const GROUPS: [Page; 3] = [Page::Bar, Page::Alerts, Page::Privacy];
-    pub const ALL: [Page; 12] = [Page::General, Page::Look, Page::Bar, Page::Items, Page::Home, Page::Alerts, Page::Keys, Page::Feeds, Page::Ai, Page::Privacy, Page::Story, Page::About];
+    pub const ALL: [Page; 13] = [Page::General, Page::Look, Page::Bar, Page::Items, Page::Home, Page::Alerts, Page::Keys, Page::Feeds, Page::Mail, Page::Ai, Page::Privacy, Page::Story, Page::About];
+}
+
+impl Field {
+    /// What is typed here is not shown, copied or read out.
+    pub fn secret(self) -> bool {
+        matches!(self, Field::WifiPassword | Field::MailPassword)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -137,6 +146,10 @@ pub enum Field {
     Agenda,
     Timer,
     WifiPassword,
+    /// The account whose mail is shown, its password, and an answer that is being written.
+    MailAddress,
+    MailPassword,
+    Reply,
     Town,
     Github,
     Calendar,
@@ -227,6 +240,9 @@ pub enum Act {
     /// Choose a folder for the bar; a line between two apps; and what is in the Recycle Bin goes.
     FolderPin,
     LinePin,
+    SpacePin,
+    /// Whether the apps are in groups.
+    Group,
     BinEmpty,
     /// Open a folder in Start, or go back to all of them.
     Folder(Option<usize>),
@@ -393,6 +409,18 @@ pub enum Act {
     NightLight,
     /// Open one of the versions in the patch notes, or close it.
     Unfold(usize),
+    /// Show an e-mail, or the list again.
+    MailOpen(Option<u32>),
+    MailSeen(u32, bool),
+    /// Archive it, or delete it.
+    MailAway(u32, bool),
+    /// In the browser: one, or the inbox.
+    MailBrowse(Option<u32>),
+    MailReply(bool),
+    MailLeave,
+    MailOut,
+    /// To a page of the settings, and to the row there that is called so.
+    Seek(Page, &'static str),
     /// The look as a code, one from somebody else, and back to one's own.
     LookCopy,
     LookBack,
@@ -482,6 +510,8 @@ pub enum To {
     Spaces,
     /// A file that has just come.
     File(String),
+    /// An e-mail, or all of them.
+    Mail(Option<u32>),
 }
 
 /// What a colour can be chosen for.
@@ -633,6 +663,9 @@ pub struct State {
     pub all_notes: bool,
     /// Asked once whether everything should be as it was at first.
     pub sure: bool,
+    /// The row of the settings that somebody was brought to.
+    pub led_to: Option<&'static str>,
+    pub mail: crate::post::Mail,
     pub awake: bool,
     /// Whether the night light of Windows is on, if it can be switched from here.
     pub night: Option<bool>,
@@ -789,6 +822,10 @@ pub struct State {
     pub letter: usize,
     /// An app on the pointer, and where on the page that is.
     pub lift: Option<(String, f32, f32)>,
+    /// An open app that is pinned is being dragged, so there is a line it can go over.
+    pub over_line: bool,
+    /// So is an empty space, which can be seen as long as that takes.
+    pub over_space: bool,
     /// What became of the calendars, by address.
     pub calendars: HashMap<String, crate::jobs::Fetched>,
     pub field: Option<Field>,
@@ -881,6 +918,8 @@ impl State {
             finer: false,
             all_notes: false,
             sure: false,
+            led_to: None,
+            mail: Default::default(),
             awake: false,
             night: None,
             unfolded: vec![1],
@@ -991,6 +1030,8 @@ impl State {
             hidden_open: false,
             letter: 0,
             lift: None,
+            over_line: false,
+            over_space: false,
             calendars: Default::default(),
             field: None,
             results: vec![],
@@ -1051,6 +1092,7 @@ impl State {
         match extra(id) {
             Some(Extra::Bin) => return "Recycle Bin".into(),
             Some(Extra::Line) => return "Divider".into(),
+            Some(Extra::Space) => return "Spacer".into(),
             Some(Extra::Folder(p)) => return p.trim_end_matches('\\').rsplit('\\').next().unwrap_or(p).into(),
             None => {}
         }
@@ -1072,6 +1114,24 @@ impl State {
     }
     /// The app buttons of one screen.
     pub fn tasks_on(&self, monitor: isize) -> Vec<Task> {
+        let v = self.apps_on(monitor);
+        if self.cfg.bar.grouped { smooth_core::tasks::with_lines(v, self.over_line) } else { v }
+    }
+    /// Those with a place on the bar, those without one, and those that come after them. There is always room for the
+    /// Recycle Bin and the folders when the apps are in groups.
+    pub fn split(&self, ctx: crate::ui::Ctx) -> [Vec<Task>; 3] {
+        let mut all = self.tasks_on(ctx.monitor);
+        if all.len() <= ctx.apps {
+            return [all, vec![], vec![]];
+        }
+        let last = if self.cfg.bar.grouped { all.iter().position(|t| smooth_core::tasks::group(&t.id, true) > 1).unwrap_or(all.len()) } else { all.len() };
+        // The line in front of them comes along, but not all of a screen full of folders.
+        let last = last.saturating_sub((last > 0 && last < all.len()) as usize).max(all.len().saturating_sub(ctx.apps / 2));
+        let tail = all.split_off(last);
+        let rest = all.split_off((ctx.apps - tail.len()).min(all.len()));
+        [all, rest, tail]
+    }
+    fn apps_on(&self, monitor: isize) -> Vec<Task> {
         if !self.own_only(monitor) {
             return self.tasks.clone();
         }

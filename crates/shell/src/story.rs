@@ -1,4 +1,6 @@
 //! What each version brought, in a few words and pictures, for the settings. The full list is in CHANGELOG.md.
+use crate::state::*;
+use crate::views::settings;
 use std::sync::OnceLock;
 
 /// The pictures are asked for like icons, under this.
@@ -26,6 +28,28 @@ pub struct Version {
     /// All of it in a sentence or two.
     pub about: &'static str,
     pub lines: Vec<Line>,
+}
+
+/// Where a place leads. Not every one can be opened.
+pub fn go(place: &'static str) -> Option<Act> {
+    let mut parts = place.split(" \u{203a} ");
+    let panel = |w| Some(Act::Open(w));
+    match parts.next()? {
+        "Settings" => {
+            let name = parts.next()?;
+            let page = Page::ALL.into_iter().find(|p| settings::named(*p) == name)?;
+            Some(Act::Seek(page, parts.last().unwrap_or("")))
+        }
+        "Quick settings" => panel(What::Quick(if parts.next() == Some("Sound") { Quick::Sound } else { Quick::Main })),
+        "Home panel" => panel(What::Home),
+        "Weather panel" => panel(What::Weather),
+        "Clipboard history" => panel(What::Clips),
+        "Start" => panel(What::Start),
+        "Notes" => panel(What::Notes),
+        "Spaces" => panel(What::Spaces),
+        "Mail panel" => panel(What::Widget(smooth_core::config::Island::Mail)),
+        _ => None,
+    }
 }
 
 /// First what Smooth is, then the versions from the newest on.
@@ -70,6 +94,7 @@ pub fn picture(name: &str) -> Option<&'static [u8]> {
         "arrange" => include_bytes!("story/arrange.jpg"),
         "tiles" => include_bytes!("story/tiles.jpg"),
         "music" => include_bytes!("story/music.jpg"),
+        "mail" => include_bytes!("story/mail.jpg"),
         "edges" => include_bytes!("story/edges.jpg"),
         "map" => include_bytes!("story/map.jpg"),
         _ => return None,
@@ -106,5 +131,20 @@ mod tests {
             }
         }
         assert!(picture("nothing").is_none());
+    }
+    #[test]
+    fn every_place_is_found() {
+        // What the rows are called is in there, one way or another.
+        let rows = [include_str!("views/settings.rs"), include_str!("views/look.rs"), include_str!("views/colors.rs")].concat();
+        for v in all() {
+            for l in &v.lines {
+                let Line::Change(c) = l else { continue };
+                match go(c.place) {
+                    Some(Act::Seek(_, row)) => assert!(row.is_empty() || rows.contains(&format!("\"{row}\"")), "{}: {row}", v.number),
+                    Some(_) => {}
+                    None => assert!(c.place.is_empty(), "{}: {}", v.number, c.place),
+                }
+            }
+        }
     }
 }

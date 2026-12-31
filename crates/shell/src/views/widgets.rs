@@ -44,7 +44,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Downloads => (340.0, PAD * 2.0 + 30.0 + st.downloads.len().clamp(1, 5) as f32 * 68.0 + 6.0 + 34.0),
             Island::Alerts => (380.0, (PAD * 2.0 + 30.0 + if st.notes.is_empty() { 110.0 } else { st.notes.len().min(6) as f32 * NOTE + 10.0 + 34.0 }).min(max)),
             Island::Apps => {
-                let n = st.tasks_on(ctx.monitor).len().saturating_sub(ctx.apps).max(1);
+                let n = st.split(ctx)[1].len().max(1);
                 (n.min(5) as f32 * 84.0 + 24.0, (n.div_ceil(5) as f32 * 86.0 + 24.0).min(max))
             }
             _ => (300.0, 200.0),
@@ -244,8 +244,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
             ui.out.body = Some((a, st.wallpapers.len().div_ceil(3) as f32 * 88.0));
         }
         Island::Apps => {
-            let tasks = st.tasks_on(ui.ctx.monitor);
-            let rest = &tasks[ui.ctx.apps.min(tasks.len())..];
+            let [_, rest, _] = st.split(ui.ctx);
             for (n, t) in rest.iter().enumerate() {
                 let r = rect(12.0 + (n % 5) as f32 * 84.0, 12.0 + (n / 5) as f32 * 86.0, 84.0, 86.0).inset(2.0, 2.0);
                 let name = st.app_name(&t.id);

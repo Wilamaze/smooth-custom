@@ -4,7 +4,7 @@ use crate::app::{App, Tick};
 use crate::overlay::{Cargo, Panel, Side, Slot};
 use crate::state::*;
 use crate::surface::{Place, Poke};
-use crate::ui::Role;
+use crate::ui::{Paper, Role};
 use crate::uia::Ask;
 use crate::views::start::{folder_key, folder_of};
 use crate::views::{settings, topic};
@@ -13,6 +13,7 @@ use smooth_core::config::{Arrange, Bar, Island, Side as Part};
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::i18n::tr;
 use smooth_core::layout::{drop_index, move_item};
+use smooth_core::tasks::{extra, Extra};
 use smooth_core::{rect, Rect};
 use smooth_platform::{audio, clipboard, keys, taskbar, util, wins};
 use std::sync::atomic::Ordering::Relaxed;
@@ -179,6 +180,7 @@ impl App {
                         let place = *place;
                         self.hide_tip();
                         self.feel(n, Slot::Bar(Island::Apps), place, None);
+                        self.lifted(Some(&key));
                         self.grab = Grab::App(key, h);
                         self.drag_app(n, x, y);
                     }
@@ -215,7 +217,7 @@ impl App {
             }
             Grab::Text(f, slot) => {
                 let (f, slot) = (*f, *slot);
-                self.place_caret(n, slot, f, x, true);
+                self.place_caret(n, slot, f, (x, y), true);
             }
             Grab::Wheel(r) => {
                 let r = *r;
@@ -589,7 +591,7 @@ impl App {
             }
             (Act::Field(f), Button::Left) => {
                 self.set_field(Some(*f));
-                self.place_caret(n, slot, *f, x, win::held(VK_SHIFT));
+                self.place_caret(n, slot, *f, (x, y), win::held(VK_SHIFT));
                 Grab::Text(*f, slot)
             }
             _ => {
@@ -879,9 +881,14 @@ impl App {
         if up {
             return;
         }
+        if self.st.cfg.bar.grouped {
+            self.over_the_line(n, &id, along);
+        }
         // The others make room.
+        let of = |id: &str| smooth_core::tasks::group(id, self.st.pins().iter().any(|p| p == id));
+        let own = self.st.cfg.bar.grouped.then(|| of(&id));
         let Some(s) = self.screens[n].surface(Slot::Bar(Island::Apps)) else { return };
-        let centres: Vec<(String, f32)> = s.page.out.spots.iter().filter_map(|p| Some((p.drag.clone()?, edge.turn((p.r.cx() + s.rect.x, p.r.cy() + s.rect.y)).0))).collect();
+        let centres: Vec<(String, f32)> = s.page.out.spots.iter().filter(|p| own.is_none() || p.drag.as_ref().map(|d| of(d)) == own).filter_map(|p| Some((p.drag.clone()?, edge.turn((p.r.cx() + s.rect.x, p.r.cy() + s.rect.y)).0))).collect();
         let Some(from) = centres.iter().position(|c| c.0 == id) else { return };
         let to = drop_index(&centres.iter().map(|c| c.1).collect::<Vec<_>>(), from, along);
         if to != from {
@@ -892,7 +899,47 @@ impl App {
             }
         }
     }
+    /// An app that is dragged over the line between the pins and the other open apps changes sides.
+    fn over_the_line(&mut self, n: usize, id: &str, along: f32) {
+        use smooth_core::tasks::AFTER_PINS;
+        if extra(id).is_some() {
+            return;
+        }
+        let edge = self.st.cfg.bar.edge;
+        let line = self.screens[n].surface(Slot::Bar(Island::Apps)).and_then(|s| {
+            let r = s.page.out.spots.iter().find(|p| p.pic.as_deref() == Some(AFTER_PINS))?.r;
+            Some(edge.turn((r.cx() + s.rect.x, r.cy() + s.rect.y)).0)
+        });
+        let Some(line) = line else { return };
+        let (pinned, pin) = (self.st.pins().iter().any(|p| p == id), along < line);
+        // Without a window there would be nothing left of it.
+        let open = self.st.tasks.iter().any(|t| t.id == id && !t.windows.is_empty());
+        if pin == pinned || !pin && !open {
+            return;
+        }
+        let mut pins = self.st.pins().to_vec();
+        if pin {
+            // After the last app, and before the folders.
+            let at = pins.iter().rposition(|p| smooth_core::tasks::group(p, true) == 0).map_or(0, |p| p + 1);
+            pins.insert(at, id.into());
+        } else {
+            pins.retain(|p| p != id);
+        }
+        self.set(|c| c.bar.pins = Some(pins));
+        self.windows();
+    }
+    /// What there is only while something is on its way: a line to drag it over, and what an empty space looks like.
+    fn lifted(&mut self, id: Option<&str>) {
+        let open = |id: &str| self.st.tasks.iter().any(|t| t.id == id && !t.windows.is_empty()) && extra(id).is_none();
+        let line = self.st.cfg.bar.grouped && id.is_some_and(open);
+        let space = id.is_some_and(|id| extra(id) == Some(Extra::Space));
+        if (line, space) != (self.st.over_line, self.st.over_space) {
+            (self.st.over_line, self.st.over_space) = (line, space);
+            self.dirty |= topic::APPS;
+        }
+    }
     fn drop_app(&mut self, n: usize, _id: &str) {
+        self.lifted(None);
         let _ = self.screens[n].with(&self.st, self.motion, Slot::Bar(Island::Apps), |_, s| s.page.held = None);
         if self.shown.tip.take().is_some() {
             self.dirty |= topic::VIEW;
@@ -1137,14 +1184,24 @@ impl App {
         }
         self.dirty |= topic::EDIT;
     }
-    fn place_caret(&mut self, n: usize, slot: Slot, f: Field, x: f32, select: bool) {
+    fn place_caret(&mut self, n: usize, slot: Slot, f: Field, (x, y): (f32, f32), select: bool) {
         if self.composing() {
             self.cancel_ime();
+        }
+        if f == Field::Reply {
+            let Some((a, size)) = self.screens[n].surface(slot).and_then(|s| s.page.edit(f).map(|(r, q)| (r.offset(s.rect.x, s.rect.y), q))) else { return };
+            let sh = self.gfx.shared.clone();
+            let Some(t) = self.st.drafts.get_mut(&f) else { return };
+            let p = Paper::new(&sh, &t.text, t.caret, a, size);
+            let i = (p.first as i32 + ((y - a.y) / p.h).floor() as i32).clamp(0, p.lines.len() as i32 - 1) as usize;
+            t.place(on_line(&sh, t, p.lines[i], x - a.x, size), select);
+            self.dirty |= topic::EDIT;
+            return;
         }
         let Some((left, size)) = self.screens[n].surface(slot).and_then(|s| s.page.edit(f).map(|(r, q)| (r.x + s.rect.x, q))) else { return };
         let sh = self.gfx.shared.clone();
         let Some(t) = self.st.drafts.get_mut(&f) else { return };
-        let shown = if f == Field::WifiPassword { "•".repeat(t.len()) } else { t.text.clone() };
+        let shown = if f.secret() { "•".repeat(t.len()) } else { t.text.clone() };
         t.place(sh.char_at(&shown, size, 400, x - left), select);
         self.dirty |= topic::EDIT;
     }
@@ -1153,7 +1210,14 @@ impl App {
         let host = self.link_host();
         let t = self.st.drafts.entry(f).or_default();
         let before = t.text.clone();
+        let paper = f == Field::Reply;
         match k {
+            VK_RETURN if paper => t.insert_lines("\n"),
+            VK_V if ctrl && paper => {
+                if let Some(clipboard::Clip::Text(s)) = clipboard::read(host) {
+                    t.insert_lines(&s);
+                }
+            }
             VK_LEFT => t.go(if ctrl { Move::WordLeft } else { Move::Left }, shift),
             VK_RIGHT => t.go(if ctrl { Move::WordRight } else { Move::Right }, shift),
             VK_HOME => t.go(Move::Start, shift),
@@ -1164,7 +1228,7 @@ impl App {
             VK_C | VK_X | VK_INSERT if ctrl => {
                 let s = t.selected();
                 // A password is never copied out.
-                if !s.is_empty() && f != Field::WifiPassword {
+                if !s.is_empty() && !f.secret() {
                     clipboard::write(host, &clipboard::Clip::Text(s));
                     if k == VK_X {
                         t.insert("");
@@ -1180,6 +1244,37 @@ impl App {
         }
         self.dirty |= topic::EDIT;
         self.st.drafts[&f].text != before
+    }
+    /// Up, down, and to the end of a line, in a field that has more than one.
+    fn paper_key(&mut self, k: VIRTUAL_KEY, ctrl: bool, shift: bool) -> bool {
+        let f = Field::Reply;
+        let up = match k {
+            VK_UP => -1,
+            VK_DOWN => 1,
+            VK_HOME | VK_END if !ctrl => 0,
+            _ => return false,
+        };
+        let edit = self.front().and_then(|(n, slot)| self.screens[n].surface(slot)?.page.edit(f));
+        let (Some((a, size)), Some(t)) = (edit, self.st.drafts.get_mut(&f)) else { return false };
+        let sh = self.gfx.shared.clone();
+        let p = Paper::new(&sh, &t.text, t.caret, a, size);
+        let l = p.lines[p.line];
+        let to = match k {
+            VK_HOME => l.0,
+            // Behind the last letter, but before the space at which the line was broken.
+            VK_END => if p.lines.get(p.line + 1).is_some_and(|n| n.0 == l.1) { l.1.saturating_sub(1).max(l.0) } else { l.1 },
+            _ => match p.line as i32 + up {
+                -1 => 0,
+                i if i as usize >= p.lines.len() => t.len(),
+                i => {
+                    let x = sh.measure(&(t.before(t.caret).chars().skip(l.0).collect::<String>() + "."), size, 400, None).0 - sh.measure(".", size, 400, None).0;
+                    on_line(&sh, t, p.lines[i as usize], x, size)
+                }
+            },
+        };
+        t.place(to, shift);
+        self.dirty |= topic::EDIT;
+        true
     }
     pub fn ime(&mut self, ime: win::Ime) {
         if self.shown.menu.is_some() {
@@ -1242,6 +1337,7 @@ impl App {
             Field::Look if self.st.look_said.take().is_some() => self.dirty |= topic::VIEW,
             Field::Line => self.note_typed(),
             Field::NoteFind => self.dirty |= topic::LISTS,
+            Field::Reply => self.dirty |= topic::MAIL,
             _ => {}
         }
     }
@@ -1272,12 +1368,29 @@ impl App {
                     // Out of the folder first.
                     _ if self.panel() == Some(&What::Start) && self.st.folder.is_some() => self.open_folder(None),
                     _ if self.panel() == Some(&What::Notes) && self.st.note.is_some() => self.note_show(None),
+                    _ if self.panel() == Some(&crate::views::mail::PANEL) && self.st.mail.open.is_some() => {
+                        // First out of the answer, which is kept, and then out of the message.
+                        let a = if self.st.field == Some(Field::Reply) { None } else { Some(Act::MailOpen(None)) };
+                        self.set_field(None);
+                        if let Some(a) = a {
+                            self.act(a, self.keyboard());
+                        }
+                    }
                     Some(Field::WifiPassword) => {
                         self.set_field(None);
                         self.forget_password();
                         self.dirty |= topic::VIEW;
                     }
                     _ => self.close(true),
+                }
+                return;
+            }
+            _ if !menu && self.focus.is_none() && self.st.field == Some(Field::Reply) && self.paper_key(k, ctrl, shift) => return,
+            VK_RETURN if !menu && self.focus.is_none() && self.st.field == Some(Field::Reply) => {
+                if ctrl {
+                    self.act(Act::MailOut, self.keyboard());
+                } else if self.edit_key(Field::Reply, k, ctrl, shift) {
+                    self.edited(Field::Reply);
                 }
                 return;
             }
@@ -1539,7 +1652,7 @@ impl App {
             Key::App(n, new) => {
                 // Counted along the bar of the main screen, whatever the others show.
                 let at = At { monitor: self.st.main, ..self.keyboard() };
-                if let Some(id) = self.st.tasks_on(at.monitor).get(n).map(|t| t.id.clone()) {
+                if let Some(id) = self.st.tasks_on(at.monitor).iter().filter(|t| !matches!(extra(&t.id), Some(Extra::Line | Extra::Space))).nth(n).map(|t| t.id.clone()) {
                     self.act(if new { Act::NewWindow(id) } else { Act::App(id) }, at);
                 }
             }
@@ -1734,7 +1847,6 @@ impl App {
     }
     /// What on the bar a file is held over, and what would happen to it there.
     fn take_aim(&mut self, n: usize, at: Option<(f32, f32)>) {
-        use smooth_core::tasks::{extra, Extra};
         let files = crate::drop::FILES.load(Relaxed);
         let over = at.filter(|_| files).and_then(|(x, y)| {
             let (slot, place) = self.screens[n].hit(&self.st, x, y)?;
@@ -1809,6 +1921,11 @@ impl App {
     }
 }
 
+/// The letter that is so far from the beginning of a line.
+fn on_line(sh: &smooth_compose::painter::Shared, t: &TextBox, l: (usize, usize), x: f32, size: f32) -> usize {
+    let s: String = t.text.chars().skip(l.0).take(l.1 - l.0).collect();
+    l.0 + sh.char_at(&s, size, 400, x).min(l.1 - l.0)
+}
 fn first_tray<'a>(mut spots: impl Iterator<Item = (Place, &'a Act)>) -> Option<Place> {
     spots.find_map(|(p, a)| matches!(a, Act::Tray(_)).then_some(p))
 }

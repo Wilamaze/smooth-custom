@@ -26,6 +26,7 @@ blocks it, leave it blocked and open an issue here.
 - Folders, the Recycle Bin, dividers, a power button, and more than ten widgets.
 - Icons that grow under the pointer, with unread counts and progress if you like.
 - Right-click menus with private windows, folders, and recent files. Files can be dropped on apps and folders.
+- Apps in groups like in a dock: pinned, open, and folders with the Recycle Bin at the end.
 
 **Panels**
 
@@ -33,6 +34,7 @@ blocks it, leave it blocked and open an issue here.
 - Quick settings with the buttons you choose, including night light, hotspot, airplane mode, and VPN.
 - A home panel as a list or in tiles, with music, a timer, to-dos, notifications, and your calendar.
 - Start with folders, an alphabetical list of apps, and search.
+- A mail panel for Gmail to read, answer, archive, and delete messages.
 - A weather map with rain, temperature, and wind, and shared calendars such as Apple Calendar.
 
 **Media and calls**
@@ -77,8 +79,11 @@ Updates are only checked when you click the button. Every version is explained u
   the history of a browser. This can be switched off.
 - With the Recycle Bin on the bar it asks Windows every few seconds whether there is something in it. Of a folder on the bar it
   reads what is in it when you click it. It copies or deletes files only when you drop them there.
-- It goes online for the weather (Open-Meteo) once you search for a town, for calendar links you add, and to GitHub when you
-  check for updates. The town you search for and its coordinates go to Open-Meteo, and when
+- With a Gmail account, which you add yourself, it keeps an encrypted connection to `imap.gmail.com` and sends your replies through
+  `smtp.gmail.com`. The app password is in the Credential Manager of Windows. Messages stay in memory, pictures in them are never loaded,
+  and links open in your browser only when you click them.
+- It goes online for the weather (Open-Meteo) once you search for a town, for calendar links you add, for mail once you add an account,
+  and to GitHub when you check for updates. The town you search for and its coordinates go to Open-Meteo, and when
   you open the weather map also those of points on it, wherever you move it.
 
 ## How releases are made

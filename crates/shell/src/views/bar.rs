@@ -9,7 +9,7 @@ use smooth_core::config::{Ai, Bar, Count, Detail, DiskShows, Edge, Island};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, span, tr, weekday_short};
-use smooth_core::tasks::{extra, Extra};
+use smooth_core::tasks::{extra, Extra, AFTER_PINS, BEFORE_FOLDERS};
 use smooth_core::{rect, Rect};
 
 pub const H: f32 = 40.0;
@@ -18,6 +18,7 @@ pub const PILL_H: f32 = 46.0;
 pub const SLOT: f32 = 42.0;
 /// The room for a line between two of them.
 const LINE_SLOT: f32 = 16.0;
+const SPACE_SLOT: f32 = 26.0;
 /// Where an icon ends that stands in the bar, seen from the side away from the screen's edge.
 fn foot(icon: f32) -> f32 {
     H / 2.0 - 1.0 + icon / 2.0
@@ -212,6 +213,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
         Island::Downloads => Some(("Downloads".into(), Act::Toggle(What::Widget(i)))),
         Island::Alerts => Some((plural(st.unread() as u64, "notification", "notifications"), Act::Toggle(What::Widget(i)))),
+        Island::Mail => Some((if st.mail.unread > 0 { format!("Mail, {} unread", st.mail.unread) } else { "Mail".into() }, Act::Toggle(What::Widget(i)))),
         Island::Status | Island::Clock | Island::Apps | Island::Tray | Island::Call => None,
     }
 }
@@ -228,6 +230,7 @@ fn said(t: &Toast) -> (String, Act) {
         To::Update => Act::Open(What::Update),
         To::Spaces => Act::SpaceOpen(usize::MAX),
         To::File(f) => file(f),
+        To::Mail(u) => Act::MailOpen(*u),
     };
     (format!("{}: {}. {}", t.note.app, t.note.title, t.note.body), act)
 }
@@ -237,7 +240,7 @@ fn from(ui: &Ui, n: &smooth_platform::notify::Note, r: Rect) {
         _ if !n.aumid.is_empty() || n.face.is_some() => ui.sender(n, r),
         Some(picked) => ui.p.fill(r.inset(2.0, 2.0), ui.lit_round(9.0), picked),
         None if n.app == smooth_core::APP => super::welcome::mark(ui, r.center(26.0, 26.0)),
-        None => ui.p.icon(if n.app == "Downloads" { g::DOWNLOAD } else { g::BELL }, r, 20.0, ui.c.dim),
+        None => ui.p.icon(match n.app.as_str() { "Downloads" => g::DOWNLOAD, "Mail" => g::MAIL, _ => g::BELL }, r, 20.0, ui.c.dim),
     }
 }
 
@@ -401,6 +404,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Call => return call(f, st),
         Island::Downloads => return downloads(f, st),
         Island::Alerts => return alerts(f, st),
+        Island::Mail => return post(f, st),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
         Island::Status | Island::Clock => {
             // Together, or the quick settings here and the rest there.
@@ -657,9 +661,46 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             });
         }
     }
-    let tasks = st.tasks_on(ctx.monitor);
-    let n = tasks.len().min(ctx.apps);
-    for t in &tasks[..n] {
+    let [first, rest, last] = st.split(ctx);
+    let more = |f: &mut Flow| {
+        if rest.is_empty() {
+            return;
+        }
+        f.add(SLOT, |ui, r| {
+            let alert = rest.iter().any(|t| st.alert(t));
+            ui.p.icon(g::MORE, r, 16.0, if alert { c.warn } else { c.dim });
+            ui.spot(r.center(36.0, 32.0), tr("More apps"), 11.0, Act::Toggle(What::Widget(Island::Apps)));
+        });
+    };
+    let n = first.len();
+    for (i, t) in first.iter().chain(&last).enumerate() {
+        if i == n {
+            more(f);
+        }
+        let own = [AFTER_PINS, BEFORE_FOLDERS].contains(&t.id.as_str());
+        if own {
+            f.add(LINE_SLOT, |ui, r| {
+                ui.out.sprites.push(Sprite { key: t.id.clone(), r: cell(r, edge, 4.0, 22.0), draw: Drawn::Rule(c.text.alpha(0.3)), badge: None, magnify: false });
+                let s = ui.spot(cell(r, edge, LINE_SLOT, 36.0), "Divider", 5.0, Act::None);
+                s.glow = None;
+                s.alt = Act::Open(What::Menu(Menu::Bar));
+                s.pic = Some(t.id.clone());
+            });
+            continue;
+        }
+        if extra(&t.id) == Some(Extra::Space) {
+            f.add(SPACE_SLOT, |ui, r| {
+                let s = ui.spot(cell(r, edge, SPACE_SLOT, 36.0), "Spacer", 5.0, Act::None);
+                s.glow = None;
+                s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
+                s.drag = Some(t.id.clone());
+                s.pic = s.drag.clone();
+                // Only while it is being moved there is something to see.
+                let held = if st.over_space { 0.25 } else { 0.0 };
+                ui.out.sprites.push(Sprite { key: t.id.clone(), r: cell(r, edge, 4.0, 4.0), draw: Drawn::Dot(c.text.alpha(held)), badge: None, magnify: false });
+            });
+            continue;
+        }
         if extra(&t.id) == Some(Extra::Line) {
             f.add(LINE_SLOT, |ui, r| {
                 let s = ui.spot(cell(r, edge, LINE_SLOT, 36.0), "Divider", 5.0, Act::None);
@@ -730,12 +771,8 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             }
         });
     }
-    if n < tasks.len() {
-        f.add(SLOT, |ui, r| {
-            let alert = tasks[n..].iter().any(|t| st.alert(t));
-            ui.p.icon(g::MORE, r, 16.0, if alert { c.warn } else { c.dim });
-            ui.spot(r.center(36.0, 32.0), tr("More apps"), 11.0, Act::Toggle(What::Widget(Island::Apps)));
-        });
+    if last.is_empty() {
+        more(f);
     }
     f.gap(5.0);
 }
@@ -807,6 +844,21 @@ fn alerts(f: &mut Flow, st: &State) {
     f.gap(if f.down { 0.0 } else { 3.0 });
     f.text(&n.to_string(), 13.0, 600, c.text);
     f.gap(if f.down { 9.0 } else { 14.0 });
+}
+/// How much mail nobody has read yet.
+fn post(f: &mut Flow, st: &State) {
+    if !super::mail::there(st) {
+        return;
+    }
+    let c = f.c;
+    let bad = matches!(st.mail.line, crate::post::Line::Refused(_));
+    f.gap(if f.down { 10.0 } else { 13.0 });
+    f.icon(g::MAIL, 16.0, if bad { c.warn } else { c.text });
+    if st.mail.unread > 0 && !bad {
+        f.step(7.0);
+        f.text(&super::mail::count(st.mail.unread, 99), 13.0, 600, c.text);
+    }
+    f.gap(if f.down { 9.0 } else { 13.0 });
 }
 /// Something that is crossed out while it is off.
 pub fn crossed(ui: &mut Ui, r: Rect, glyph: char, size: f32, off: bool) {

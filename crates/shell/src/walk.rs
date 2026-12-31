@@ -883,6 +883,111 @@ fn walks_through_everything() {
     ok!(w, bar(&w, Island::Clock).is_none(), "not as before");
     w.close();
 
+    w.at("from the patch notes to the setting");
+    // Not there without a call, an album cover, or a style that has them.
+    for (n, l) in crate::story::all().iter().flat_map(|v| v.lines.iter().map(|l| (v.number, l))) {
+        let crate::story::Line::Change(c) = l else { continue };
+        let Some(act) = crate::story::go(c.place) else { continue };
+        w.a.act(Act::Open(What::Settings(Page::Story)), w.a.keyboard());
+        w.wait(40);
+        w.a.act(act.clone(), w.a.keyboard());
+        w.wait(260);
+        match &act {
+            Act::Seek(p, row) => {
+                same!(w, w.what(Slot::Sheet), Some(What::Settings(*p)));
+                let found = w.a.screens[0].surface(Slot::Sheet).and_then(|s| s.page.ringed());
+                ok!(w, row.is_empty() || found == Some(true), "{n} {}: {} {found:?}", c.title, c.place);
+            }
+            Act::Open(x) => same!(w, w.a.panel(), Some(x)),
+            _ => {}
+        }
+    }
+    w.wait(2700);
+    ok!(w, w.a.st.led_to.is_none(), "it stays marked");
+    w.a.act(Act::Close, w.a.keyboard());
+    w.close();
+
+    w.at("apps in groups");
+    let was = w.a.st.cfg.bar.clone();
+    let other = std::process::Command::new("charmap.exe").spawn();
+    w.wait(2500);
+    let (one, two) = ("C:\\Windows\\System32\\notepad.exe".to_string(), "C:\\Windows\\System32\\cmd.exe".to_string());
+    let mine = vec![one.clone(), two.clone()];
+    w.a.set(move |c| c.bar.pins = Some(mine));
+    w.a.act(Act::Group, w.a.keyboard());
+    w.a.act(Act::SpacePin, w.a.keyboard());
+    w.wait(700);
+    let row = |w: &Walk| w.a.st.tasks_on(w.a.screens[0].m.id).iter().map(|t| t.id.clone()).collect::<Vec<_>>();
+    same!(w, row(&w).last().cloned(), Some(smooth_core::tasks::BIN.to_string()));
+    ok!(w, row(&w).contains(&smooth_core::tasks::BEFORE_FOLDERS.to_string()), "{:?}", row(&w));
+    w.fits(APPS);
+    let own = w.a.st.tasks.iter().find(|t| !t.pinned && !t.windows.is_empty()).map(|t| t.id.clone());
+    ok!(w, own.is_some(), "no program to try it with");
+    if let Some(id) = own {
+        let here = |w: &Walk, id: &str| w.find(APPS, |a| matches!(a, Act::App(x) if x == id));
+        for pin in [true, false] {
+            let (from, to) = (here(&w, &id), if pin { here(&w, &one) } else { here(&w, smooth_core::tasks::BIN) });
+            w.button(true, from);
+            for i in 1..=12 {
+                w.move_to((from.0 + (to.0 - from.0) * i as f32 / 12.0, from.1));
+                w.wait(40);
+            }
+            w.button(false, (to.0, from.1));
+            w.wait(500);
+            same!(w, w.a.st.pins().contains(&id), pin, "{:?}", row(&w));
+            let (at, line) = (row(&w).iter().position(|x| *x == id), row(&w).iter().position(|x| x == smooth_core::tasks::AFTER_PINS));
+            ok!(w, line.is_none() || at < line && pin || at > line && !pin, "{:?}", row(&w));
+            same!(w, row(&w).last().cloned(), Some(smooth_core::tasks::BIN.to_string()));
+        }
+    }
+    if let Ok(mut c) = other {
+        let _ = c.kill();
+    }
+    w.a.set(move |c| c.bar = was);
+    w.close();
+
+    w.at("mail");
+    ok!(w, w.a.screens[0].island(Island::Mail).is_none(), "there without an account");
+    crate::render::mail(&mut w.a.st);
+    w.a.dirty |= topic::ALL;
+    w.wait(500);
+    let post = Slot::Bar(Island::Mail);
+    w.press(post, |a| matches!(a, Act::Toggle(What::Widget(Island::Mail))));
+    w.wait(300);
+    w.fits(post);
+    w.press(post, |a| matches!(a, Act::MailOpen(Some(9))));
+    w.wait(300);
+    same!(w, (w.a.st.mail.open, w.a.st.mail.unread), (Some(9), 1));
+    w.press(post, |a| matches!(a, Act::MailReply(true)));
+    w.wait(300);
+    same!(w, w.a.st.field, Some(Field::Reply));
+    for c in "Yes, see you there. I bring the tent and a cooler for everybody".chars() {
+        w.a.input(Ev::Char(c));
+    }
+    w.a.input(Ev::Key(VK_RETURN.0));
+    w.a.input(Ev::Char('x'));
+    w.a.input(Ev::Key(VK_UP.0));
+    w.a.input(Ev::Key(VK_HOME.0));
+    w.a.input(Ev::Char('!'));
+    w.wait(300);
+    let t = w.a.st.draft(Field::Reply).to_string();
+    ok!(w, t.ends_with("\nx") && t.contains('!') && !t.starts_with('!') && !t.ends_with('!'), "{t:?}");
+    w.fits(post);
+    // Out of the answer, out of the message, and it is still there afterwards.
+    w.a.input(Ev::Key(VK_ESCAPE.0));
+    w.a.input(Ev::Key(VK_ESCAPE.0));
+    w.wait(300);
+    same!(w, (w.a.st.mail.open, w.a.st.mail.kept.get(&9).cloned()), (None, Some(t.clone())));
+    w.press(post, |a| matches!(a, Act::MailOpen(Some(9))));
+    same!(w, w.a.st.draft(Field::Reply).to_string(), t);
+    w.press(post, |a| matches!(a, Act::MailReply(false)));
+    w.press(post, |a| matches!(a, Act::MailAway(9, false)));
+    w.wait(300);
+    same!(w, (w.a.st.mail.open, w.a.st.mail.list.len()), (None, 6));
+    w.a.st.mail = Default::default();
+    w.a.dirty |= topic::ALL;
+    w.close();
+
     w.at("a bar at the side");
     let was = w.rect(Slot::Bar(Island::Pill));
     for left in [true, false] {

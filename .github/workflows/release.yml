@@ -46,6 +46,8 @@ jobs:
       - run: cargo test --workspace --locked
       - name: The weather service answers the way the map needs it
         run: for i in 1 2 3; do cargo test --locked -p smooth-shell -- --ignored the_weather_service && exit; sleep 30; done; exit 1
+      - name: The mail servers answer over an encrypted connection
+        run: for i in 1 2 3; do cargo test --locked -p smooth-platform -- --ignored the_mail_servers && exit; sleep 30; done; exit 1
       - name: Live pictures of windows come in and go away on a real screen
         run: cargo test --locked -p smooth-compose -- --ignored --nocapture pictures_come_and_go
       - name: The buttons of another program are found and pressed

@@ -3,6 +3,23 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 3.4.0
+
+Read and answer your Gmail from the bar, arrange apps in groups like in a dock, and open settings directly from the patch notes. Mail and app groups are off until you turn them on. Your existing settings do not change.
+
+### New
+
+- **Mail.** Shows your Gmail inbox. Read, reply, archive, delete, or mark messages as read without opening a browser. A button on the bar shows the number of unread messages, and Win+Alt+M opens the panel. You sign in with a Google app password, which requires 2-Step Verification. Find it under Settings › Mail.
+- **New mail notifications.** Shows the sender and subject for a moment when new mail arrives. Find it under Settings › Mail.
+- **Private by design.** Smooth connects directly to Gmail, and only after you add an account. Pictures in messages are never loaded, so senders can't tell that you opened them. Your app password is encrypted by Windows, and messages are not saved to the disk.
+- **App groups.** Pinned apps come first, then other open apps, then folders and the Recycle Bin, with a line between each group. Drag an open app over the line to pin or unpin it. Find it under Settings › Apps & Widgets › Group apps.
+- **Spacers.** Add empty space between apps to form your own groups. Find it under Settings › Apps & Widgets › Spacer.
+- **Open buttons in the patch notes.** Select Open next to a change to go straight to its setting. The option is highlighted for a moment.
+
+### Improved
+
+- **App shortcuts.** Win+1 to Win+9 no longer count dividers between apps.
+
 ## 3.3.0
 
 The bar can now be placed on any side of the screen. All settings and the patch notes were rewritten to be easier to understand. Your existing settings do not change.

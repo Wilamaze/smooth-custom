@@ -10,16 +10,23 @@ pub enum Extra<'a> {
     Bin,
     /// A thin line between two groups of apps.
     Line,
+    /// Room between two groups of apps, with nothing in it.
+    Space,
     Folder(&'a str),
 }
 pub const BIN: &str = "smooth:bin";
 const LINE: &str = "smooth:line:";
+const SPACE: &str = "smooth:space:";
+/// The lines that are there by themselves when the apps are in groups: after the pins, and before the folders.
+pub const AFTER_PINS: &str = "smooth:line:after-pins";
+pub const BEFORE_FOLDERS: &str = "smooth:line:before-folders";
 const FOLDER: &str = "folder:";
 pub fn extra(id: &str) -> Option<Extra<'_>> {
     match id.strip_prefix(FOLDER) {
         Some(p) if !p.is_empty() => Some(Extra::Folder(p)),
         _ if id == BIN => Some(Extra::Bin),
         _ if id.starts_with(LINE) => Some(Extra::Line),
+        _ if id.starts_with(SPACE) => Some(Extra::Space),
         _ => None,
     }
 }
@@ -29,6 +36,55 @@ pub fn folder_id(path: &str) -> String {
 /// A line that is not among these yet.
 pub fn new_line(pins: &[String]) -> String {
     (1..).map(|i| format!("{LINE}{i}")).find(|l| !pins.contains(l)).unwrap_or_default()
+}
+/// The same for an empty space.
+pub fn new_space(pins: &[String]) -> String {
+    (1..).map(|i| format!("{SPACE}{i}")).find(|l| !pins.contains(l)).unwrap_or_default()
+}
+
+/// The group something is in, from the start of the bar: pinned apps, others that are open, folders, the Recycle Bin.
+pub fn group(id: &str, pinned: bool) -> u8 {
+    match extra(id) {
+        Some(Extra::Bin) => 3,
+        Some(Extra::Folder(_)) => 2,
+        _ => !pinned as u8,
+    }
+}
+/// Everything in its group. Within one the order stays.
+pub fn sort_groups(order: &mut [String], pins: &[String]) {
+    order.sort_by_key(|id| group(id, pins.contains(id)));
+}
+/// With the lines between the groups. `room`: there is a line after the pins also when nothing follows them, so that
+/// something can be dragged over it.
+pub fn with_lines(tasks: Vec<Task>, room: bool) -> Vec<Task> {
+    let line = |id: &str| Task { id: id.into(), ..Default::default() };
+    let of = |t: &Task| group(&t.id, t.pinned);
+    let drawn = |out: &Vec<Task>| out.last().is_none_or(|t| extra(&t.id) == Some(Extra::Line));
+    // It takes the place of a line that somebody has put there.
+    let after_pins = |out: &mut Vec<Task>| {
+        out.pop_if(|t| extra(&t.id) == Some(Extra::Line));
+        if !out.is_empty() {
+            out.push(line(AFTER_PINS));
+        }
+    };
+    let mut out: Vec<Task> = vec![];
+    let open = tasks.iter().any(|t| of(t) == 1);
+    let mut before = 0;
+    for t in tasks {
+        let now = of(&t);
+        if before == 0 && now > 0 && (open || room) {
+            after_pins(&mut out);
+        }
+        if before < 2 && now >= 2 && !drawn(&out) {
+            out.push(line(BEFORE_FOLDERS));
+        }
+        before = now;
+        out.push(t);
+    }
+    if room && before == 0 {
+        after_pins(&mut out);
+    }
+    out
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -493,5 +549,25 @@ mod tests {
         assert_eq!(match_app("", r"C:\L\Discord\app-1.0\Tool.exe", &apps), None);
         assert_eq!(match_app("Unknown", r"C:\L\tool.exe", &apps), None);
         assert_eq!(match_app("", "", &[("a", "")]), None);
+    }
+    #[test]
+    fn apps_stand_in_groups() {
+        let t = |id: &str, open: bool, pinned| Task { id: id.into(), windows: if open { vec![1] } else { vec![] }, pinned };
+        let pins = s(&["a", BIN, "b", "folder:C:\\x", "smooth:space:1", "c"]);
+        let mut order = s(&["a", BIN, "x", "b", "folder:C:\\x", "y", "smooth:space:1", "c"]);
+        sort_groups(&mut order, &pins);
+        assert_eq!(order, s(&["a", "b", "smooth:space:1", "c", "x", "y", "folder:C:\\x", BIN]));
+        let all = |v: Vec<Task>, room| with_lines(v, room).iter().map(|t| t.id.clone()).collect::<Vec<_>>().join(" ");
+        let (l, f) = (AFTER_PINS, BEFORE_FOLDERS);
+        assert_eq!(all(vec![t("a", true, true), t("x", true, false), t(BIN, false, true)], false), format!("a {l} x {f} {BIN}"));
+        // No line without something on both sides of it, unless somebody is about to put something there.
+        assert_eq!(all(vec![t("a", true, true)], false), "a");
+        assert_eq!(all(vec![t("a", true, true)], true), format!("a {l}"));
+        assert_eq!(all(vec![t("x", true, false)], false), "x");
+        assert_eq!(all(vec![t("a", true, true), t(BIN, false, true)], false), format!("a {f} {BIN}"));
+        assert_eq!(all(vec![t("a", true, true), t(BIN, false, true)], true), format!("a {l} {BIN}"));
+        // Nor two next to each other.
+        assert_eq!(all(vec![t("a", true, true), t("smooth:line:1", false, true), t("x", true, false)], false), format!("a {l} x"));
+        assert_eq!(all(vec![], true), "");
     }
 }
