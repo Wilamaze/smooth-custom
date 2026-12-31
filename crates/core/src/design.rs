@@ -18,14 +18,14 @@ impl Design {
     }
     pub fn about(self) -> &'static str {
         match self {
-            Design::Classic => "Rounded cards and wide sliders",
-            Design::Bubble => "Circles and capsules, nothing with a corner",
-            Design::Equalizer => "Tall sliders that fill in steps",
-            Design::Gauges => "Round gauges to turn",
-            Design::Poster => "Huge numbers on blocks of colour",
-            Design::List => "Plain lines with switches, no cards",
-            Design::Mosaic => "Square tiles, edge to edge",
-            Design::Compact => "Small, with icons instead of words",
+            Design::Classic => "Rounded cards and wide sliders.",
+            Design::Bubble => "Circles and rounded capsules.",
+            Design::Equalizer => "Vertical sliders that fill in steps.",
+            Design::Gauges => "Round dials that you turn.",
+            Design::Poster => "Large numbers on solid color.",
+            Design::List => "Simple rows with switches.",
+            Design::Mosaic => "Square tiles without gaps.",
+            Design::Compact => "Small panels with icons instead of labels.",
         }
     }
     /// Another one, further on or back.
@@ -63,15 +63,27 @@ fn plain(dark: bool, accent: Color, body: f32, c: &Colors) -> Palette {
     let p = Palette::new(dark, accent, body);
     // Liquid glass covers much less of what is behind it.
     let part = (body.clamp(0.3, 0.95) - 0.3) / 0.65;
-    let a = if !c.clear { 1.0 } else if c.liquid { 0.22 + part * 0.6 } else { 0.5 + part * 0.45 };
+    let a = if !c.clear { 1.0 } else if c.liquid { 0.08 + part * 0.6 } else { 0.5 + part * 0.45 };
     let (w, k) = (Color::WHITE, Color::BLACK);
     let p = Palette { liquid: c.clear && c.liquid, ..p };
     if p.liquid {
-        // What lies on it is glass as well: brighter, not darker, with light along its edge.
-        let (card, tint) = if dark { (w.alpha(0.11), rgb(0x14161a)) } else { (w.alpha(0.42), rgb(0xf6f8fb)) };
-        let a = if dark { a } else { (a + 0.18).min(0.9) };
-        let ink = if dark { w } else { k };
-        return Palette { card, track: ink.alpha(if dark { 0.17 } else { 0.11 }), well: ink.alpha(if dark { 0.09 } else { 0.06 }), raised: w.alpha(if dark { 0.24 } else { 0.85 }), line: w.alpha(if dark { 0.2 } else { 0.6 }), rim: w.alpha(if dark { 0.55 } else { 0.95 }), dim: ink.alpha(0.78), faint: ink.alpha(0.55), solid: if dark { rgb(0x14161a) } else { rgb(0xf2f4f7) }, tint: (tint.alpha(a), tint.alpha((a + 0.06).min(0.95))), ..p };
+        // Nearly nothing between the eye and what is behind: no frame, and what lies on it is only a breath lighter.
+        let (ink, card, tint) = if dark { (w, w.alpha(0.09), rgb(0x101215)) } else { (k, w.alpha(0.34), rgb(0xf6f8fb)) };
+        let a = if dark { a } else { a + 0.1 };
+        return Palette {
+            card,
+            track: ink.alpha(if dark { 0.15 } else { 0.1 }),
+            well: ink.alpha(if dark { 0.07 } else { 0.05 }),
+            raised: w.alpha(if dark { 0.22 } else { 0.8 }),
+            line: ink.alpha(0.09),
+            rim: ink.alpha(0.07),
+            // Fainter words would get lost on whatever comes by behind them.
+            dim: ink.alpha(0.8),
+            faint: ink.alpha(0.58),
+            solid: tint,
+            tint: (tint.alpha(a), tint.alpha(a)),
+            ..p
+        };
     }
     if dark {
         Palette { card: w.alpha(0.075), track: w.alpha(0.13), well: w.alpha(0.06), raised: w.alpha(0.18), line: w.alpha(0.09), rim: w.alpha(0.1), solid: rgb(0x0a0b0d), tint: (rgb(0x0c0d0f).alpha(a), rgb(0x08090b).alpha(a)), ..p }
@@ -93,8 +105,8 @@ const fn preset(name: &'static str, back: &'static str, fade: &'static str, acce
 }
 /// The first two are the plain dark and the plain light one.
 pub const PRESETS: [Preset; 6] = [
-    preset("Ink", "#0c0d0f", "#08090b", ""),
-    preset("Cloud", "#ffffff", "#f4f5f7", ""),
+    preset("Dark", "#0c0d0f", "#08090b", ""),
+    preset("Light", "#ffffff", "#f4f5f7", ""),
     preset("Dusk", "#2c1c55", "#5a2147", "#f0a0e0"),
     preset("Tide", "#0a2447", "#0d5563", "#6fdcec"),
     preset("Ember", "#3b1224", "#70331c", "#ffab70"),
@@ -102,7 +114,8 @@ pub const PRESETS: [Preset; 6] = [
 ];
 
 impl Look {
-    /// Put on one of the colours to begin with. An accent that somebody has chosen stays.
+    /// Put on one of the colours to begin with, as its picture shows it: a colour brings its accent along. The plain ones have
+    /// none, so an accent that somebody has chosen stays there.
     pub fn wear_preset(&mut self, at: Option<Part>, i: usize) {
         let Some(p) = PRESETS.get(i) else { return };
         let own = self.accent_of(at);
@@ -114,7 +127,7 @@ impl Look {
         // Everywhere, the plain ones are what there is without any colours. So they can follow Windows.
         let plain = at.is_none() && i < 2;
         (c.back, c.fade, c.text) = if plain { Default::default() } else { (p.back.into(), p.fade.into(), String::new()) };
-        if theirs {
+        if theirs || !p.accent.is_empty() {
             self.set_accent(at, p.accent.into());
         }
     }
@@ -132,6 +145,10 @@ impl Look {
             Some(_) if !self.colors_of(at).accent.is_empty() => self.colors_of(at).accent.clone(),
             _ => self.accent.clone(),
         }
+    }
+    /// The accent that comes with the colours there are now. Empty: from the wallpaper.
+    pub fn accent_with(&self, at: Option<Part>, dark: bool) -> String {
+        self.preset(at, dark).map_or(String::new(), |i| PRESETS[i].accent.into())
     }
     pub fn set_accent(&mut self, at: Option<Part>, hex: String) {
         match at {
@@ -255,7 +272,7 @@ impl Colors {
         if self.glow {
             let (top, a) = (p.tint.0.alpha(1.0), p.tint.0.a);
             p.tint.0 = top.mix(p.accent, if p.dark { 0.2 } else { 0.16 }).alpha(a);
-            p.rim = if p.liquid { p.rim.mix(p.accent, 0.35) } else { p.accent.alpha(0.3) };
+            p.rim = p.accent.alpha(if p.liquid { 0.12 } else { 0.3 });
         }
         self.finish(p)
     }
@@ -303,7 +320,7 @@ mod tests {
             }
         }
         let glass = |body| Colors { clear: true, liquid: true, ..Default::default() }.on(true, Color::WHITE, body);
-        assert!(glass(0.3).tint.0.a < 0.25 && glass(0.95).tint.0.a > 0.7 && glass(0.5).liquid);
+        assert!(glass(0.3).tint.0.a < 0.1 && glass(0.95).tint.0.a > 0.6 && glass(0.5).rim.a < 0.1);
         assert!(!Colors { liquid: true, ..Default::default() }.on(true, Color::WHITE, 0.5).liquid);
         assert!(Colors { clear: true, ..Default::default() }.on(true, Color::WHITE, 0.3).tint.0.a < 0.6);
     }
@@ -345,8 +362,11 @@ mod tests {
         l.wear_preset(None, 0);
         assert_eq!((l.preset(None, true), l.accent.as_str(), l.theme), (Some(0), "", Theme::Dark));
         l.accent = "#afd033".into();
-        l.wear_preset(None, 2);
+        l.wear_preset(None, 1);
         assert_eq!(l.accent, "#afd033");
+        l.wear_preset(None, 2);
+        assert_eq!((l.accent.as_str(), l.accent_with(None, true).as_str()), (PRESETS[2].accent, PRESETS[2].accent));
+        l.accent = "#afd033".into();
         l.themes.push(SavedTheme { name: "Mine".into(), colors: l.as_theme(None) });
         assert_eq!(l.theme(None), Some(0));
         // To light and back.

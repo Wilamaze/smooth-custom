@@ -57,9 +57,14 @@ impl Walk {
         self.a.screens[0].surface(slot).unwrap_or_else(|| panic!("{}: no {slot:?}", self.step)).rect
     }
     /// The middle of something with that action, in units of the interface.
+    #[track_caller]
     fn find(&self, slot: Slot, is: impl Fn(&Act) -> bool) -> (f32, f32) {
+        let line = std::panic::Location::caller().line();
         let s = self.a.screens[0].surface(slot).unwrap_or_else(|| panic!("{}: no {slot:?}", self.step));
-        let p = s.page.order().into_iter().find(|p| s.page.spot(*p).is_some_and(|s| is(&s.act))).unwrap_or_else(|| panic!("{}: nothing to press on {:?}", self.step, s.what));
+        let p = s.page.order().into_iter().find(|p| s.page.spot(*p).is_some_and(|s| is(&s.act))).unwrap_or_else(|| {
+            let all: Vec<_> = s.page.order().into_iter().filter_map(|p| s.page.spot(p).map(|s| s.label.chars().take(24).collect::<String>())).collect();
+            panic!("{}, line {}: nothing to press on {:?} among {}", self.step, line, s.what, all.join("; "))
+        });
         let r = self.a.screens[0].spot(slot, p).unwrap().1;
         (r.cx(), r.cy())
     }
@@ -79,6 +84,7 @@ impl Walk {
         self.button(false, at);
         self.wait(450);
     }
+    #[track_caller]
     fn press(&mut self, slot: Slot, is: impl Fn(&Act) -> bool) {
         let at = self.find(slot, is);
         self.click(at);
@@ -173,11 +179,14 @@ fn walks_through_everything() {
     w.a.set(|c| c.bar.floating_panels = false);
 
     w.at("a call and downloads");
-    w.a.st.call = Some(Call { exe: "discord.exe".into(), since: Instant::now(), quiet: false, voice: Some(Default::default()), deaf: false, muted: false });
-    w.a.st.downloads = vec![Download { name: "a.zip".into(), have: 5_000_000, total: Some(9_000_000), speed: 1e6, done: false, place: String::new() }];
+    w.a.st.call = Some(Call { exe: "discord.exe".into(), since: Instant::now(), quiet: false, voice: Some(smooth_platform::discord::Voice { connected: true, ..Default::default() }), deaf: false, muted: false, leaving: false });
+    w.a.st.downloads = vec![Download { name: "a.zip".into(), have: 5_000_000, total: Some(9_000_000), speed: 1e6, done: false, place: String::new(), file: None }];
     w.a.dirty |= topic::ALL;
     w.wait(500);
+    w.find(Slot::Bar(Island::Call), |a| matches!(a, Act::CallLeave));
     w.press(Slot::Bar(Island::Call), |a| matches!(a, Act::Toggle(What::Widget(Island::Call))));
+    w.find(Slot::Bar(Island::Call), |a| matches!(a, Act::CallLeave));
+    w.fits(Slot::Bar(Island::Call));
     same!(w, w.a.screens[0].grown, Some(Island::Call));
     w.press(Slot::Bar(Island::Call), |a| matches!(a, Act::CallMic));
     w.a.st.call = None;
@@ -292,17 +301,42 @@ fn walks_through_everything() {
     w.at("the highlight is as square as the style");
     w.a.set(|c| c.look.everywhere(Design::Mosaic));
     w.wait(200);
-    for (island, s) in [Island::Status, Island::Pill, Island::Apps].map(|i| (i, Slot::Bar(i))) {
+    for (island, slot) in [Island::Status, Island::Pill, Island::Apps].map(|i| (i, Slot::Bar(i))) {
         let round = {
-            let s = w.a.screens[0].surface(s).unwrap();
+            let s = w.a.screens[0].surface(slot).unwrap();
             s.page.order().into_iter().filter_map(|p| s.page.spot(p).and_then(|s| s.glow)).fold(0.0, f32::max)
         };
         same!(w, round, 0.0, "{island:?}");
     }
-    w.a.set(|c| c.look.everywhere(Design::Classic));
+    // A circle stays one, however square the rest is, and so does what lights up on it.
+    w.a.set(|c| {
+        c.look.everywhere(Design::Bubble);
+        c.look.colors.round = 0.0;
+    });
+    w.a.open(What::Quick(Quick::Main), None, None);
+    w.wait(400);
+    let lit = {
+        let s = w.a.screens[0].surface(STATUS).unwrap();
+        s.page.order().into_iter().filter_map(|p| s.page.spot(p)).filter(|s| (s.r.w, s.r.h) == (64.0, 64.0)).map(|s| s.glow).collect::<Vec<_>>()
+    };
+    ok!(w, lit.len() >= 3 && lit.iter().all(|q| *q == Some(32.0)), "{lit:?}");
+    w.close();
+    // What fills the pill has its corners, whatever those are.
+    for k in [0.0, 0.2, 0.5, 1.0, 2.0] {
+        w.a.set(|c| c.look.colors.round = k);
+        w.wait(150);
+        let s = w.a.screens[0].surface(Slot::Bar(Island::Pill)).unwrap();
+        let q = s.glass.target().radius / w.a.screens[0].scale;
+        let all: Vec<_> = s.page.order().into_iter().filter_map(|p| s.page.spot(p)).filter(|x| x.r.w > s.rect.w - 2.0).map(|x| x.glow.unwrap_or(q)).collect();
+        ok!(w, !all.is_empty() && all.iter().all(|g| (g - q).abs() < 0.6), "corners {k}: {all:?} on {q}");
+    }
+    w.a.set(|c| {
+        c.look.everywhere(Design::Classic);
+        c.look.colors.round = 1.0;
+    });
 
     w.at("lists of four");
-    w.a.st.notes = (0..9).map(|i| smooth_platform::notify::Note { id: i, app: "App".into(), aumid: String::new(), title: format!("Title {i}"), body: "Words".into(), at: 0, face: None, link: None }).collect();
+    w.a.st.notes = (0..9).map(|i| smooth_platform::notify::Note { id: i, app: "App".into(), aumid: String::new(), title: format!("Title {i}"), body: "Words".into(), at: 0, face: None, ..Default::default() }).collect();
     w.a.st.tab = Tab::Notes;
     w.a.open(What::Home, None, None);
     w.wait(40);
@@ -322,19 +356,176 @@ fn walks_through_everything() {
     w.close();
 
     w.at("magnified icons");
+    w.a.set(|c| (c.bar.labels, c.bar.previews) = (false, false));
     for big in [false, true] {
-        w.a.set(|c| (c.bar.magnify_by, c.bar.magnify_bar) = (1.0, big));
+        w.a.set(|c| (c.bar.magnify, c.bar.magnify_bar) = (true, big));
         w.wait(200);
-        let (r, rest) = (w.rect(APPS), w.rect(APPS).h);
+        let r = w.rect(APPS);
+        let high = |w: &Walk| w.a.screens[0].surface(APPS).unwrap().glass.target().rect.h / w.a.screens[0].scale;
+        let rest = high(&w);
+        let mut painted = 0;
         for i in 0..30 {
+            w.a.dirty = 0;
             w.move_to((r.x + 6.0 + (r.w - 12.0) * i as f32 / 29.0, r.cy()));
+            painted += (w.a.dirty != 0) as u32;
             w.wait(16);
         }
-        same!(w, w.rect(APPS).h > rest, big, "the bar did not do what it was told");
+        same!(w, painted, 0, "going from icon to icon paints something");
+        let more = crate::views::bar::swell(&w.a.st);
+        ok!(w, (high(&w) - rest - more).abs() < 1.0 && (more > 0.0) == big, "{} and {} at rest, wanted {more} more", high(&w), rest);
+        same!(w, w.rect(APPS), r, "only the background may grow");
         w.move_to((300.0, 300.0));
         w.wait(300);
-        same!(w, w.rect(APPS).h, rest);
+        same!(w, high(&w), rest);
     }
+
+    w.at("parts of the bar at the sides");
+    let c = w.a.screens[0].ctx;
+    let pill = Slot::Bar(Island::Pill);
+    w.a.set(|c| {
+        c.bar.dividers = true;
+        c.bar.arrange = smooth_core::config::Arrange::Sides;
+        c.bar.sides.insert(Island::Status, smooth_core::config::Side::Right);
+        c.bar.sides.insert(Island::Pill, smooth_core::config::Side::Left);
+    });
+    w.wait(600);
+    let edge = crate::layout::MARGIN;
+    ok!(w, (w.rect(pill).x - edge).abs() < 1.5 && (w.rect(STATUS).right() - (c.w - edge)).abs() < 1.5, "{:?} {:?} on {}", w.rect(pill), w.rect(STATUS), c.w);
+    w.press(STATUS, |a| matches!(a, Act::Toggle(What::Quick(_))));
+    w.fits(STATUS);
+    w.close();
+    w.at("parts of the bar anywhere");
+    w.a.set(|c| c.bar.arrange = smooth_core::config::Arrange::Free);
+    w.a.open(What::Settings(Page::Bar), None, None);
+    w.wait(600);
+    let drag = |w: &mut Walk, from: (f32, f32), to: (f32, f32)| {
+        w.move_to(from);
+        w.button(true, from);
+        for k in 1..=10 {
+            let t = k as f32 / 10.0;
+            w.move_to((from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t));
+            w.wait(30);
+        }
+        w.button(false, to);
+        w.wait(600);
+    };
+    // Also the pill, which stays in its row otherwise.
+    for slot in [STATUS, pill] {
+        let r = w.rect(slot);
+        for (x, want) in [(4.0, edge), (c.w - 4.0, c.w - edge - r.w)] {
+            let r = w.rect(slot);
+            drag(&mut w, (r.x + 24.0, r.cy()), (x, r.cy()));
+            let now = w.rect(slot);
+            ok!(w, (now.x - want).abs() < 2.0, "{slot:?} was at {r:?}, is at {now:?}, not at {want}; {:?} {:?}", w.a.st.cfg.bar.spots, w.a.pointer());
+            ok!(w, w.a.shown.held.is_none() && w.a.unsaved.config | w.a.st.cfg.bar.spots.contains_key(&Island::Pill), "nobody wrote it down");
+        }
+    }
+    for (a, b) in [(STATUS, pill), (STATUS, APPS), (pill, APPS)] {
+        let (a, b) = (w.rect(a), w.rect(b));
+        ok!(w, a.right() <= b.x || b.right() <= a.x, "{a:?} lies on {b:?}");
+    }
+    w.close();
+    w.a.set(|c| {
+        c.bar.arrange = smooth_core::config::Arrange::Together;
+        (c.bar.dividers, c.bar.gap) = (false, 20.0);
+        c.bar.sides.clear();
+        c.bar.spots.clear();
+    });
+    w.wait(400);
+    w.a.set(|c| c.bar.gap = smooth_core::config::Bar::GAP);
+
+    w.at("a bin, a folder and a line on the bar");
+    let was = w.a.st.cfg.bar.pins.clone();
+    let folder = std::env::temp_dir().join(format!("smooth-walk-files-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&folder);
+    for f in ["one.txt", "two.txt"] {
+        let _ = std::fs::write(folder.join(f), f);
+    }
+    let shelf = smooth_core::tasks::folder_id(&folder.to_string_lossy());
+    let notepad = "C:\\Windows\\System32\\notepad.exe".to_string();
+    let pins = vec![notepad.clone(), smooth_core::tasks::new_line(&[]), shelf.clone(), smooth_core::tasks::BIN.to_string()];
+    let all = pins.clone();
+    w.a.set(move |c| c.bar.pins = Some(all));
+    w.a.act(Act::LinePin, w.a.keyboard());
+    w.wait(900);
+    same!(w, w.a.st.pins().len(), 5);
+    ok!(w, w.a.st.bin.is_some(), "nobody looked into the bin");
+    let app = |id: &str| { let id = id.to_string(); move |a: &Act| matches!(a, Act::App(x) if *x == id) };
+    w.press(APPS, app(&shelf));
+    w.wait(500);
+    same!(w, w.a.panel(), Some(&What::Files(folder.to_string_lossy().into_owned())));
+    same!(w, w.what(Slot::Pop).is_some() && w.what(APPS) == Some(What::Island(Island::Apps)), true, "it does not float");
+    w.fits(Slot::Pop);
+    let files = {
+        let s = w.a.screens[0].surface(Slot::Pop).unwrap();
+        s.page.order().into_iter().filter(|p| s.page.spot(*p).is_some_and(|s| s.take.is_some())).count()
+    };
+    same!(w, files, 2);
+    w.close();
+    w.at("files over the bar");
+    crate::drop::FILES.store(true, std::sync::atomic::Ordering::Relaxed);
+    let at = w.find(APPS, app(&shelf));
+    let (h, at) = {
+        let s = &w.a.screens[0];
+        (s.input, (s.m.x + (at.0 * s.scale) as i32, s.m.y + (at.1 * s.scale) as i32))
+    };
+    for on in [false, true] {
+        w.a.set(|c| c.bar.drop_files = on);
+        let kept = w.a.st.stash.items.len();
+        w.a.dragged(h, Some(at));
+        w.wait(200);
+        same!(w, w.a.st.aim, on.then(|| shelf.clone()));
+        w.a.dropped(h, vec![format!("C:\\walk-{on}.txt")], None);
+        w.wait(200);
+        same!(w, (w.a.st.aim.clone(), w.a.st.stash.items.len() > kept), (None, !on), "it went to the wrong place");
+        w.a.dragged(h, None);
+    }
+    w.a.set(|c| c.bar.drop_files = false);
+    // The bin takes them without being told to.
+    let at = w.find(APPS, app(smooth_core::tasks::BIN));
+    let at = {
+        let s = &w.a.screens[0];
+        (s.m.x + (at.0 * s.scale) as i32, s.m.y + (at.1 * s.scale) as i32)
+    };
+    let kept = w.a.st.stash.items.len();
+    w.a.dragged(h, Some(at));
+    w.wait(200);
+    same!(w, w.a.st.aim.as_deref(), Some(smooth_core::tasks::BIN));
+    ok!(w, matches!(w.a.shown.tip.as_ref().map(|t| &t.what), Some(What::Tip(t)) if t.contains("Recycle Bin")), "it does not say what will happen");
+    w.a.dropped(h, vec!["C:\\walk.txt".into()], None);
+    w.wait(200);
+    same!(w, (w.a.st.aim.clone(), w.a.st.stash.items.len()), (None, kept), "it was kept instead");
+    w.a.dragged(h, None);
+    w.close();
+    w.at("off the bar");
+    for on in [false, true] {
+        w.a.set(|c| c.bar.drag_off = on);
+        w.wait(200);
+        let at = w.find(APPS, app(&notepad));
+        drag(&mut w, at, (at.0, at.1 - 220.0));
+        same!(w, w.a.st.pins().contains(&notepad), !on);
+        ok!(w, w.a.shown.tip.is_none(), "the hint stays");
+    }
+    w.a.set(move |c| (c.bar.drag_off, c.bar.pins) = (false, was));
+    let _ = std::fs::remove_dir_all(folder);
+    w.close();
+
+    w.at("the bar goes with a key");
+    w.a.tool_key(smooth_platform::keys::HIDE);
+    w.wait(500);
+    same!(w, w.a.screens[0].side, Side::Gone);
+    w.a.tool_key(smooth_platform::keys::HIDE);
+    w.wait(700);
+    same!(w, w.a.screens[0].side, Side::Here);
+    for wave in smooth_core::config::Wave::ALL {
+        w.a.set(|c| c.bar.wave = *wave);
+        w.wait(150);
+        let r = w.rect(APPS);
+        w.move_to((r.cx(), r.cy()));
+        w.wait(100);
+    }
+    w.a.set(|c| c.bar.wave = smooth_core::config::Wave::Normal);
+    w.close();
 
     w.at("small buttons");
     let arrows = |w: &Walk| {
@@ -359,6 +550,80 @@ fn walks_through_everything() {
     w.fits(STATUS);
     w.close();
 
+    w.at("patch notes");
+    w.a.act(Act::Open(What::Settings(Page::Story)), w.a.keyboard());
+    w.wait(500);
+    let high = |w: &Walk| w.a.screens[0].surface(Slot::Sheet).and_then(|s| s.page.scrolled()).map_or(0.0, |s| s.1);
+    let was = high(&w);
+    w.press(Slot::Sheet, |a| matches!(a, Act::Unfold(1)));
+    let less = high(&w);
+    ok!(w, less < was && !w.a.st.unfolded.contains(&1), "it does not close: {was} {less}");
+    // The newest one with a picture.
+    let (i, name) = crate::story::all().iter().enumerate().skip(2).find_map(|(i, v)| Some((i, v.picture?))).unwrap();
+    w.press(Slot::Sheet, move |a| matches!(a, Act::Unfold(k) if *k == i));
+    w.wait(800);
+    ok!(w, high(&w) > less + 200.0, "it does not open: {less} {}", high(&w));
+    ok!(w, w.a.st.icons.borrow().get(&format!("{}{name}", crate::story::PICTURE)).is_some_and(|b| b.is_some()), "the picture does not come");
+    w.a.st.unfolded = vec![1];
+    w.close();
+    w.at("a look from somebody else");
+    w.a.act(Act::Open(What::Settings(Page::Look)), w.a.keyboard());
+    w.wait(300);
+    let mine = w.a.st.cfg.look.clone();
+    let mut theirs = smooth_core::config::Look::default();
+    theirs.everywhere(Design::Mosaic);
+    (theirs.colors.back, theirs.colors.round) = ("#203040".into(), 0.0);
+    let code = smooth_core::share::code(&theirs, true, smooth_core::color::Color::parse("#fb7185").unwrap());
+    // Pasted into its box, first something else and then the code.
+    let paste = |w: &mut Walk, t: &str| {
+        w.a.st.drafts.insert(Field::Look, smooth_core::edit::TextBox::new(t));
+        w.a.act(Act::Submit(Field::Look), w.a.keyboard());
+        w.wait(300);
+    };
+    paste(&mut w, "no code at all");
+    ok!(w, matches!(w.a.st.look_said, Some(Err(_))), "nobody was told");
+    ok!(w, w.a.st.cfg.look == mine && w.a.st.look_before.is_none(), "something changed without a code");
+    paste(&mut w, &format!("look: {code}"));
+    ok!(w, w.a.st.look_said == Some(Ok(())) && w.a.st.draft(Field::Look).is_empty(), "it does not say that it worked");
+    ok!(w, smooth_core::share::code(&w.a.st.cfg.look, w.a.st.dark, w.a.st.accent_now) == code, "the box shows another code");
+    w.fits(Slot::Sheet);
+    same!(w, (w.a.st.cfg.look.design, w.a.st.cfg.look.colors.back.as_str(), w.a.st.cfg.look.accent.as_str()), (Design::Mosaic, "#203040", "#fb7185"));
+    w.a.act(Act::LookBack, w.a.keyboard());
+    w.wait(300);
+    ok!(w, w.a.st.cfg.look == mine, "one's own look did not come back");
+    w.close();
+
+    w.at("folders in another order");
+    w.a.set(|c| {
+        c.search.folders.clear();
+        for n in ["One", "Two", "Three"] {
+            c.search.new_folder(n, vec![]);
+        }
+    });
+    let names = |w: &Walk| w.a.st.cfg.search.folders.iter().map(|f| f.name.clone()).collect::<Vec<_>>().join(" ");
+    w.press(APPS, start);
+    w.wait(300);
+    let place = |w: &Walk, i: usize| w.find(APPS, |a| matches!(a, Act::Folder(Some(k)) if *k == i));
+    let (from, last) = (place(&w, 0), place(&w, 2));
+    w.move_to(from);
+    w.button(true, from);
+    for k in 1..=8 {
+        let t = k as f32 / 8.0;
+        w.move_to((from.0 + (last.0 - from.0) * t, from.1 + (last.1 - from.1) * t));
+        w.wait(40);
+    }
+    ok!(w, w.a.st.lift.is_some(), "nothing hangs on the pointer");
+    w.button(false, last);
+    w.wait(200);
+    same!(w, names(&w), "Two Three One".to_string());
+    ok!(w, w.a.st.lift.is_none() && w.a.st.folder.is_none() && w.a.panel() == Some(&What::Start), "it did not end well");
+    // A click still opens it.
+    let at = place(&w, 1);
+    w.click(at);
+    same!(w, w.a.st.folder, Some(1));
+    w.close();
+    w.a.set(|c| c.search.folders.clear());
+
     w.at("the player next to the pill");
     let pill = Slot::Bar(Island::Pill);
     let other = smooth_platform::media::Source { key: 5, app: "MSEdge".into(), title: "A stream".into(), playing: true, can: true, can_next: true, ..Default::default() };
@@ -366,22 +631,69 @@ fn walks_through_everything() {
     w.a.st.track = Some(song);
     w.a.dirty |= topic::ALL;
     w.wait(700);
-    let r = w.rect(pill);
-    w.move_to((r.cx(), r.cy()));
-    w.wait(900);
-    same!(w, w.a.panel(), Some(&What::Player));
-    if w.a.panel() == Some(&What::Player) {
-        w.fits(Slot::Pop);
-        // On the way there it stays, and all its buttons are there.
-        let at = w.find(Slot::Pop, |a| matches!(a, Act::Media(smooth_platform::media::Cmd::Next)));
-        w.find(Slot::Pop, |a| matches!(a, Act::Media(smooth_platform::media::Cmd::Preview(5, _))));
-        w.move_to(at);
-        w.wait(600);
-        same!(w, w.a.panel(), Some(&What::Player), "it left before one could press");
+    // It is the pill itself that opens, unless panels are to float.
+    for floating in [false, true] {
+        w.a.set(|c| c.bar.floating_panels = floating);
+        w.wait(300);
+        let slot = if floating { Slot::Pop } else { pill };
+        let r = w.rect(pill);
+        w.move_to((r.cx(), r.cy()));
+        w.wait(900);
+        same!(w, (w.a.panel(), w.a.screens[0].grown), (Some(&What::Player), (!floating).then_some(Island::Pill)));
+        if w.a.panel() == Some(&What::Player) {
+            w.fits(slot);
+            // On the way there it stays, and all its buttons are there.
+            let at = w.find(slot, |a| matches!(a, Act::Media(smooth_platform::media::Cmd::Next)));
+            w.find(slot, |a| matches!(a, Act::Media(smooth_platform::media::Cmd::Preview(5, _))));
+            w.move_to(at);
+            w.wait(600);
+            same!(w, w.a.panel(), Some(&What::Player), "it left before one could press");
+            // A click on the song shows everything, and that stays.
+            let r = w.rect(slot);
+            w.click((r.x + 70.0, r.y + 76.0));
+            same!(w, w.a.panel(), Some(&What::Home), "the click did nothing");
+            w.move_to((300.0, 300.0));
+            w.wait(600);
+            same!(w, w.a.panel(), Some(&What::Home), "it left with the pointer");
+            w.close();
+            w.wait(300);
+            let r = w.rect(pill);
+            w.move_to((r.cx(), r.cy()));
+            w.wait(900);
+            w.press(slot, |a| matches!(a, Act::BigMusic));
+            same!(w, (w.a.panel(), w.a.st.big_music), (Some(&What::Home), true), "larger does nothing");
+            w.a.st.big_music = false;
+            w.close();
+        }
+        w.move_to((300.0, 300.0));
+        w.wait(300);
+        let r = w.rect(pill);
+        w.move_to((r.cx(), r.cy()));
+        w.wait(900);
+        w.move_to((300.0, 300.0));
+        w.wait(900);
+        same!(w, w.a.panel(), None);
     }
-    w.move_to((300.0, 300.0));
-    w.wait(900);
-    same!(w, w.a.panel(), None);
+    w.a.set(|c| c.bar.floating_panels = false);
+    w.at("one notch of the wheel");
+    let exe = "C:\\x\\Spotify.exe";
+    for step in [2, 5, 10] {
+        w.a.set(|c| c.general.step = step);
+        for (where_, plays) in [(STATUS, true), (pill, true), (pill, false)] {
+            if let Some(t) = &mut w.a.st.track {
+                t.playing = plays;
+            }
+            w.a.st.sound.volume = 0.5;
+            w.a.st.sound.sessions = vec![smooth_platform::audio::Session { exe: exe.into(), volume: 0.5, muted: false, playing: true }];
+            let (s, r) = (&w.a.screens[0], w.rect(where_));
+            let (h, x, y) = (s.input, s.m.x + (r.cx() * s.scale) as i32, s.m.y + (r.cy() * s.scale) as i32);
+            w.a.input(Ev::Wheel(h, -120, x, y));
+            let now = (w.a.st.sound.volume, w.a.st.sound.sessions.first().map_or(0.0, |s| s.volume));
+            let down = 0.5 - step as f32 / 100.0;
+            let want = if where_ == pill && plays { (0.5, down) } else { (down, 0.5) };
+            ok!(w, (now.0 - want.0).abs() < 0.001 && (now.1 - want.1).abs() < 0.001, "{step} over {where_:?} playing {plays}: {now:?}, not {want:?}");
+        }
+    }
     w.at("how loud an app is");
     w.a.st.turned = Some(("C:\\x\\Spotify.exe".into(), 0.4));
     w.a.st.volume_until = Some(Instant::now() + Duration::from_secs(2));
@@ -391,6 +703,49 @@ fn walks_through_everything() {
     (w.a.st.track, w.a.st.volume_until, w.a.st.turned) = (None, None, None);
     w.a.dirty |= topic::ALL;
     w.wait(300);
+
+    w.at("settings on another screen");
+    let m = w.a.screens[0].m.clone();
+    let next = smooth_platform::util::Monitor { id: 4242, name: "next".into(), x: m.x + m.w, primary: false, ..m.clone() };
+    for guest in [true, false] {
+        w.a.st.sheet_size = None;
+        w.a.open(What::Settings(Page::Bar), None, None);
+        w.wait(500);
+        ok!(w, w.a.invite(&next), "there is no second screen");
+        w.a.screens[1].guest = guest;
+        w.wait(300);
+        same!(w, w.a.screens[1].side == Side::Here, !guest, "a bar where there should be none");
+        let scroll = |w: &Walk, n: usize| w.a.screens[n].surface(Slot::Sheet).and_then(|s| s.page.scrolled()).map(|s| s.0);
+        let r = w.rect(Slot::Sheet);
+        w.a.input(Ev::Wheel(w.a.screens[0].input, -360, m.x + ((r.cx() + 60.0) * w.a.screens[0].scale) as i32, m.y + (r.cy() * w.a.screens[0].scale) as i32));
+        w.wait(500);
+        let far = scroll(&w, 0);
+        ok!(w, far.is_some_and(|y| y > 50.0), "not scrolled: {far:?}");
+        // Taken at the top, where nothing else is, and carried over the edge.
+        let from = (r.x + r.w * 0.6, r.y + 12.0);
+        w.move_to(from);
+        w.button(true, from);
+        ok!(w, matches!(w.a.grab, Grab::Sheet(..)), "not taken at {from:?} of {r:?}");
+        for x in [from.0 + 30.0, m.w as f32 / w.a.screens[0].scale - 5.0, m.w as f32 / w.a.screens[0].scale + r.w * 0.8] {
+            w.move_to((x, from.1 + 20.0));
+            w.wait(120);
+        }
+        w.button(false, (m.w as f32 / w.a.screens[0].scale + r.w * 0.8, from.1 + 20.0));
+        w.wait(600);
+        ok!(w, w.a.screens[0].surface(Slot::Sheet).is_none(), "they are still on the first one");
+        same!(w, w.a.screens[1].surface(Slot::Sheet).map(|s| (s.rect.w, s.rect.h)), Some((r.w, r.h)));
+        same!(w, scroll(&w, 1), far, "they begin at the top again");
+        same!(w, w.a.shown.panel.as_ref().map(|p| p.monitor), Some(4242));
+        // What belongs to a bar opens where there is one, and a page of the settings stays.
+        w.a.open(What::Settings(Page::Look), None, None);
+        same!(w, w.a.shown.panel.as_ref().map(|p| p.monitor), Some(4242));
+        w.a.open(What::Quick(Quick::Main), Some(4242), None);
+        same!(w, w.a.shown.panel.as_ref().map(|p| p.monitor), Some(if guest { m.id } else { 4242 }));
+        w.close();
+        w.a.screens.truncate(1);
+        w.a.shown.sheet_at = None;
+        w.wait(300);
+    }
 
     w.at("names while pointing");
     for on in [true, false] {
@@ -404,6 +759,549 @@ fn walks_through_everything() {
         same!(w, w.a.shown.tip.is_some(), on, "names {on}");
     }
     w.close();
+
+    w.at("parts that somebody has switched on");
+    let note = |id, title: &str| smooth_platform::notify::Note { id, app: "Mail".into(), aumid: "mail".into(), title: title.into(), body: "Are we still on for tomorrow? I can bring the prints, and somebody has to have the key.".into(), at: 0, face: None, ..Default::default() };
+    let old = w.a.st.cfg.clone();
+    let bar = |w: &Walk, i| w.a.screens[0].island(i);
+    ok!(w, bar(&w, Island::Clock).is_none() && bar(&w, Island::Alerts).is_none(), "there without being asked for");
+    w.a.set(|c| {
+        c.look.unfold = true;
+        (c.bar.search, c.bar.task_view, c.bar.own_clock, c.bar.alerts, c.bar.upright) = (true, true, true, true, true);
+        (c.home.tiles, c.home.tinted) = (true, true);
+        c.bar.settle();
+    });
+    w.a.st.notes = vec![note(7, "Olek"), note(8, "Ada")];
+    w.a.dirty |= topic::ALL;
+    w.wait(700);
+    let (quick, clock) = (bar(&w, Island::Status), bar(&w, Island::Clock));
+    ok!(w, quick.zip(clock).is_some_and(|(q, c)| c.x >= q.right()), "{quick:?} {clock:?}");
+    let places = w.a.screens[0].surface(APPS).map_or(0, |s| s.page.out.spots.iter().filter(|s| matches!(s.act, Act::TaskView) || start(&s.act)).count());
+    same!(w, places, 3, "Start, the search and Task View");
+    w.press(Slot::Bar(Island::Clock), |a| matches!(a, Act::Toggle(What::Home)));
+    same!(w, (w.a.panel(), w.a.screens[0].grown), (Some(&What::Home), Some(Island::Clock)));
+    w.fits(Slot::Bar(Island::Clock));
+    w.wait(700);
+    w.close();
+    for what in [What::Start, What::Quick(Quick::Main), What::Settings(Page::Look), What::Home, What::Clips] {
+        w.a.open(what.clone(), None, None);
+        // Closed while it is still coming in, and then seen through.
+        w.wait(120);
+        w.close();
+        w.a.open(what.clone(), None, None);
+        w.wait(800);
+        same!(w, w.a.panel(), Some(&what));
+        w.close();
+    }
+    w.press(Slot::Bar(Island::Alerts), |a| matches!(a, Act::Toggle(What::Widget(Island::Alerts))));
+    same!(w, w.a.screens[0].grown, Some(Island::Alerts));
+    w.press(Slot::Bar(Island::Alerts), |a| matches!(a, Act::NotesClear));
+    w.wait(500);
+    ok!(w, w.a.panel().is_none() && bar(&w, Island::Alerts).is_none(), "it stays with nothing in it");
+
+    w.at("the power button");
+    w.a.set(|c| c.bar.power = true);
+    w.wait(400);
+    let power = |a: &Act| matches!(a, Act::Open(What::Menu(Menu::Power)));
+    w.press(Slot::Bar(Island::Clock), power);
+    w.wait(300);
+    same!(w, w.what(Slot::Menu), Some(What::Menu(Menu::Power)));
+    w.fits(Slot::Menu);
+    // The same button closes it.
+    w.press(Slot::Bar(Island::Clock), power);
+    w.wait(300);
+    ok!(w, w.a.shown.menu.is_none(), "it stays open");
+
+    w.at("a notification in the corner");
+    w.a.set(|c| (c.alerts.corner, c.alerts.seconds) = (true, 4));
+    w.move_to((300.0, 300.0));
+    w.a.toast(note(9, "Come over"));
+    w.wait(600);
+    let r = w.rect(Slot::Note);
+    let screen = w.a.screens[0].ctx;
+    ok!(w, r.w > 300.0 && r.right() > screen.w - 20.0 && r.right() <= screen.w && r.bottom() < screen.h - 50.0, "{r:?} on {screen:?}");
+    ok!(w, w.a.st.pill() != Pill::Toast, "in both places");
+    // It does not go from under the pointer.
+    w.move_to((r.x + 90.0, r.y + 30.0));
+    w.wait(4500);
+    ok!(w, w.a.shown.note.is_some() && w.a.st.toast.as_ref().is_some_and(|t| t.held.is_some()), "it left while somebody read it");
+    w.move_to((300.0, 300.0));
+    w.wait(400);
+    ok!(w, w.a.st.toast.as_ref().is_some_and(|t| t.held.is_none() && t.left() < 1.0), "it does not go on");
+    w.press(Slot::Note, |a| matches!(a, Act::NoteDismiss(9)));
+    w.wait(500);
+    ok!(w, w.a.shown.note.is_none() && w.what(Slot::Note).is_none(), "it cannot be sent away");
+    // The pointer is still where that was, and nobody moves it.
+    w.a.toast(note(10, "And once more"));
+    w.wait(5200);
+    ok!(w, w.a.shown.note.is_none() && w.a.st.toast.is_none(), "it does not leave by itself");
+
+    w.at("the music on its own");
+    w.a.set(|c| c.home.apart = true);
+    for what in [What::Music, What::Home] {
+        w.a.open(what.clone(), None, None);
+        w.wait(700);
+        same!(w, w.a.panel(), Some(&what));
+        w.fits(Slot::Bar(w.a.screens[0].grown.unwrap_or(Island::Pill)));
+        w.close();
+    }
+
+    w.at("what an app offers");
+    let task = w.a.st.tasks.iter().find(|t| smooth_core::tasks::extra(&t.id).is_none()).cloned();
+    if let Some(t) = task {
+        use smooth_core::jumps::{Group, Jump};
+        // Menus come up where the pointer is, not where the panels do.
+        let screen = w.a.screens[0].m.id;
+        w.a.open_menu(What::Menu(Menu::App(t.id.clone())), screen, 400.0, 400.0);
+        w.a.st.jumps = vec![Group { title: String::new(), jumps: vec![Jump { label: "New private window".into(), exe: "x".into(), args: "--private".into() }] }];
+        w.a.dirty |= topic::ALL;
+        w.wait(600);
+        w.fits(Slot::Menu);
+        w.press(Slot::Menu, |a| matches!(a, Act::Open(What::Menu(Menu::More(_)))));
+        w.wait(500);
+        same!(w, w.what(Slot::Menu), Some(What::Menu(Menu::More(t.id.clone()))));
+        w.fits(Slot::Menu);
+        w.close();
+        w.wait(300);
+
+        w.at("badges");
+        w.a.set(|c| c.bar.badges = true);
+        w.a.st.numbers = [(t.id.to_lowercase(), "7".to_string())].into();
+        w.a.dirty |= topic::ALL;
+        w.wait(400);
+        let worn = |w: &Walk| w.a.screens[0].surface(APPS).map_or(0, |s| s.page.out.sprites.iter().filter(|s| s.badge.is_some()).count());
+        same!(w, worn(&w), 1);
+        w.a.set(|c| c.bar.badges = false);
+        w.wait(400);
+        same!(w, worn(&w), 0);
+    }
+
+    w.at("a download that has come");
+    w.a.set(|c| (c.alerts.finished, c.alerts.corner) = (true, false));
+    let one = |done| smooth_core::downloads::Download { name: "plan.pdf".into(), have: 9, total: None, speed: 0.0, done, place: "C:\\".into(), file: done.then(|| "C:\\plan.pdf".into()) };
+    w.a.message(crate::jobs::Msg::Downloads(vec![one(false)]));
+    w.a.message(crate::jobs::Msg::Downloads(vec![one(true)]));
+    w.wait(600);
+    ok!(w, w.a.st.toast.as_ref().is_some_and(|t| matches!(t.to, To::File(_)) && t.left() > 0.5), "nobody says so");
+    (w.a.st.toast, w.a.st.downloads) = (None, vec![]);
+    w.a.set(move |c| *c = old.clone());
+    w.wait(400);
+    ok!(w, bar(&w, Island::Clock).is_none(), "not as before");
+    w.close();
+
+    w.at("from the patch notes to the setting");
+    // Not there without a call, an album cover, or a style that has them.
+    for (n, l) in crate::story::all().iter().flat_map(|v| v.lines.iter().map(|l| (v.number, l))) {
+        let crate::story::Line::Change(c) = l else { continue };
+        let Some(act) = crate::story::go(c.place) else { continue };
+        w.a.act(Act::Open(What::Settings(Page::Story)), w.a.keyboard());
+        w.wait(40);
+        w.a.act(act.clone(), w.a.keyboard());
+        w.wait(260);
+        match &act {
+            Act::Seek(p, row) => {
+                same!(w, w.what(Slot::Sheet), Some(What::Settings(*p)));
+                let found = w.a.screens[0].surface(Slot::Sheet).and_then(|s| s.page.ringed());
+                ok!(w, row.is_empty() || found == Some(true), "{n} {}: {} {found:?}", c.title, c.place);
+            }
+            Act::Open(x) => same!(w, w.a.panel(), Some(x)),
+            _ => {}
+        }
+    }
+    w.wait(2700);
+    ok!(w, w.a.st.led_to.is_none(), "it stays marked");
+    w.a.act(Act::Close, w.a.keyboard());
+    w.close();
+
+    w.at("apps in groups");
+    let was = w.a.st.cfg.bar.clone();
+    let other = std::process::Command::new("charmap.exe").spawn();
+    w.wait(2500);
+    let (one, two) = ("C:\\Windows\\System32\\notepad.exe".to_string(), "C:\\Windows\\System32\\cmd.exe".to_string());
+    let mine = vec![one.clone(), two.clone()];
+    // Everybody new has it. Here it is turned on.
+    w.a.set(move |c| (c.bar.pins, c.bar.grouped) = (Some(mine), false));
+    w.a.act(Act::Group, w.a.keyboard());
+    w.a.act(Act::SpacePin, w.a.keyboard());
+    w.wait(700);
+    let row = |w: &Walk| w.a.st.tasks_on(w.a.screens[0].m.id).iter().map(|t| t.id.clone()).collect::<Vec<_>>();
+    same!(w, row(&w).last().cloned(), Some(smooth_core::tasks::BIN.to_string()));
+    ok!(w, row(&w).contains(&smooth_core::tasks::BEFORE_FOLDERS.to_string()), "{:?}", row(&w));
+    w.fits(APPS);
+    let own = w.a.st.tasks.iter().find(|t| !t.pinned && !t.windows.is_empty()).map(|t| t.id.clone());
+    ok!(w, own.is_some(), "no program to try it with");
+    if let Some(id) = own {
+        let here = |w: &Walk, id: &str| w.find(APPS, |a| matches!(a, Act::App(x) if x == id));
+        for pin in [true, false] {
+            let (from, to) = (here(&w, &id), if pin { here(&w, &one) } else { here(&w, smooth_core::tasks::BIN) });
+            w.button(true, from);
+            for i in 1..=12 {
+                w.move_to((from.0 + (to.0 - from.0) * i as f32 / 12.0, from.1));
+                w.wait(40);
+            }
+            w.button(false, (to.0, from.1));
+            w.wait(500);
+            same!(w, w.a.st.pins().contains(&id), pin, "{:?}", row(&w));
+            let (at, line) = (row(&w).iter().position(|x| *x == id), row(&w).iter().position(|x| x == smooth_core::tasks::AFTER_PINS));
+            ok!(w, line.is_none() || at < line && pin || at > line && !pin, "{:?}", row(&w));
+            same!(w, row(&w).last().cloned(), Some(smooth_core::tasks::BIN.to_string()));
+        }
+    }
+    if let Ok(mut c) = other {
+        let _ = c.kill();
+    }
+    w.a.set(move |c| c.bar = was);
+    w.close();
+
+    w.at("mail");
+    ok!(w, w.a.screens[0].island(Island::Mail).is_none(), "there without an account");
+    crate::render::mail(&mut w.a.st);
+    w.a.dirty |= topic::ALL;
+    w.wait(500);
+    let post = Slot::Bar(Island::Mail);
+    w.press(post, |a| matches!(a, Act::Toggle(What::Widget(Island::Mail))));
+    w.wait(300);
+    w.fits(post);
+    w.press(post, |a| matches!(a, Act::MailOpen(Some(9))));
+    w.wait(300);
+    same!(w, (w.a.st.mail.open, w.a.st.mail.unread), (Some(9), 1));
+    w.press(post, |a| matches!(a, Act::MailReply(true)));
+    w.wait(300);
+    same!(w, w.a.st.field, Some(Field::Reply));
+    for c in "Yes, see you there on Saturday. I bring the tent and a cooler for everybody, and somebody else has to think of the plates".chars() {
+        w.a.input(Ev::Char(c));
+    }
+    w.a.input(Ev::Key(VK_RETURN.0));
+    w.a.input(Ev::Char('x'));
+    w.a.input(Ev::Key(VK_UP.0));
+    w.a.input(Ev::Key(VK_HOME.0));
+    w.a.input(Ev::Char('!'));
+    w.wait(300);
+    let t = w.a.st.draft(Field::Reply).to_string();
+    ok!(w, t.ends_with("\nx") && t.contains('!') && !t.starts_with('!') && !t.ends_with('!'), "{t:?}");
+    w.fits(post);
+    // Out of the answer, out of the message, and it is still there afterwards.
+    w.a.input(Ev::Key(VK_ESCAPE.0));
+    w.a.input(Ev::Key(VK_ESCAPE.0));
+    w.wait(300);
+    same!(w, (w.a.st.mail.open, w.a.st.mail.kept.get(&9).cloned()), (None, Some(t.clone())));
+    w.press(post, |a| matches!(a, Act::MailOpen(Some(9))));
+    same!(w, w.a.st.draft(Field::Reply).to_string(), t);
+    w.press(post, |a| matches!(a, Act::MailReply(false)));
+    w.press(post, |a| matches!(a, Act::MailAway(9, false)));
+    w.wait(300);
+    same!(w, (w.a.st.mail.open, w.a.st.mail.list.len()), (None, 6));
+    // Older ones, everything that is new, and a search.
+    w.press(post, |a| matches!(a, Act::MailLook));
+    same!(w, w.a.st.mail.looking, true);
+    w.a.st.mail.looking = false;
+    for c in "lake".chars() {
+        w.a.input(Ev::Char(c));
+    }
+    same!(w, w.a.st.draft(Field::MailFind), "lake");
+    w.a.input(Ev::Key(VK_RETURN.0));
+    w.wait(300);
+    same!(w, w.a.st.mail.found.as_ref().map(|f| f.words.clone()), Some("lake".into()));
+    w.fits(post);
+    w.press(post, |a| matches!(a, Act::MailUnfind));
+    w.wait(300);
+    ok!(w, w.a.st.mail.found.is_none() && w.a.st.draft(Field::MailFind).is_empty(), "still searching");
+    w.a.st.mail = Default::default();
+    w.a.dirty |= topic::ALL;
+    w.close();
+
+    w.at("the phone");
+    ok!(w, w.a.screens[0].island(Island::Phone).is_none(), "there without being asked for");
+    let was = w.a.st.cfg.phone.clone();
+    let notes = w.a.st.notes.clone();
+    // With it the notifications are read, and those that are really there would take the place of ours.
+    w.a.set(|c| c.phone.on = true);
+    w.wait(900);
+    let said = crate::render::phone(&mut w.a.st, true);
+    w.a.st.cfg.phone.chats = true;
+    w.a.dirty |= topic::ALL;
+    w.wait(500);
+    ok!(w, w.a.screens[0].island(Island::Phone).is_some(), "no button for it");
+    // Somebody is calling: the pill has the buttons of the notification, and nothing else gets in between.
+    let ring = w.a.st.notes.iter().find(|n| n.id == 75).cloned().unwrap();
+    let other = w.a.st.notes.iter().find(|n| n.id == 71).cloned().unwrap();
+    w.a.st.toast = None;
+    w.a.toast(ring);
+    w.a.toast(other.clone());
+    w.wait(300);
+    same!(w, w.a.st.toast.as_ref().map(|t| t.note.id), Some(75));
+    w.press(Slot::Bar(Island::Pill), |a| matches!(a, Act::PhonePress(75, 1)));
+    ok!(w, w.a.st.toast.is_none(), "still ringing");
+    // An answer to a message starts in the pill and goes on in the panel, which opens out of it.
+    let phone = Slot::Bar(Island::Pill);
+    w.a.toast(smooth_platform::notify::Note { body: "Something else".into(), ..other.clone() });
+    w.wait(300);
+    w.press(Slot::Bar(Island::Pill), |a| matches!(a, Act::PhoneAnswer(Some(71))));
+    w.wait(500);
+    same!(w, (w.a.st.phone.answer, w.a.st.field), (Some(71), Some(Field::PhoneReply)));
+    w.fits(phone);
+    for c in "On my way".chars() {
+        w.a.input(Ev::Char(c));
+    }
+    w.a.input(Ev::Key(VK_RETURN.0));
+    same!(w, w.a.st.phone.told.clone(), Some((71, crate::phone::Told::Going)));
+    w.a.phone_news(crate::phone::News::Answered(71, true));
+    w.wait(300);
+    same!(w, (w.a.st.phone.told.clone(), w.a.st.phone.answer, w.a.st.field), (Some((71, crate::phone::Told::Handed)), None, None));
+    w.press(phone, |a| matches!(a, Act::PhoneMute(m) if m == "Messages"));
+    w.a.st.toast = None;
+    w.a.toast(smooth_platform::notify::Note { body: "Nobody sees this".into(), ..other.clone() });
+    ok!(w, w.a.st.toast.is_none(), "muted, and still there");
+    w.press(phone, |a| matches!(a, Act::PhoneMute(m) if m == "Messages"));
+    w.a.st.cfg.phone.hide = true;
+    w.a.toast(smooth_platform::notify::Note { body: "Nor this".into(), ..other });
+    let t = w.a.st.toast.take().map(|t| format!("{}{}", t.note.title, t.note.body)).unwrap_or_default();
+    ok!(w, t.contains("Messages") && !t.contains("Mara") && !t.contains("Nor"), "{t:?}");
+    // One chat, a message that nobody confirms, and one that fails.
+    w.press(phone, |a| matches!(a, Act::PhoneTab(crate::phone::PhoneTab::Chats)));
+    w.wait(300);
+    w.fits(phone);
+    w.press(phone, |a| matches!(a, Act::PhoneChat(Some(p)) if p == "Mara"));
+    let chat = |r| crate::phone::News::Engine(smooth_platform::phone::Event::Chat("Mara".into(), r));
+    let sent = |o| crate::phone::News::Engine(smooth_platform::phone::Event::Sent("Mara".into(), o));
+    w.a.phone_news(chat(Ok(said)));
+    w.wait(300);
+    w.fits(phone);
+    w.a.set_field(Some(Field::PhoneReply));
+    for c in "Yes".chars() {
+        w.a.input(Ev::Char(c));
+    }
+    w.wait(300);
+    w.press(phone, |a| matches!(a, Act::PhoneSend));
+    same!(w, w.a.st.phone.sending.clone(), Some(crate::phone::Told::Going));
+    w.a.phone_news(sent(smooth_platform::phone::Outcome::Failed("No".into())));
+    same!(w, w.a.st.draft(Field::PhoneReply), "Yes");
+    w.a.phone_news(sent(smooth_platform::phone::Outcome::Unsure));
+    ok!(w, w.a.st.draft(Field::PhoneReply).is_empty(), "it would be sent twice");
+    w.wait(300);
+    w.fits(phone);
+    w.a.input(Ev::Key(VK_ESCAPE.0));
+    ok!(w, w.a.st.phone.chat.is_none(), "still in the chat");
+    // Whoever fits what is typed, without a phone behind it: Down goes to the next one, and Enter calls.
+    w.press(phone, |a| matches!(a, Act::PhoneTab(crate::phone::PhoneTab::Calls)));
+    w.wait(300);
+    w.fits(phone);
+    w.a.set_field(Some(Field::PhoneFind));
+    for c in "le".chars() {
+        w.a.input(Ev::Char(c));
+    }
+    w.wait(300);
+    w.fits(phone);
+    same!(w, w.a.phone_choice().map(|c| c.0), Some("Lena Fischer".to_string()));
+    w.press(phone, |a| matches!(a, Act::PhoneLine(_, n) if n == "3015550143"));
+    same!(w, w.a.phone_choice(), Some(("Lena Fischer".to_string(), "3015550143".to_string())));
+    w.a.input(Ev::Key(VK_DOWN.0));
+    w.wait(200);
+    ok!(w, w.a.phone_choice().is_some_and(|c| c.0 != "Lena Fischer"), "still the first one");
+    w.a.input(Ev::Key(VK_UP.0));
+    w.a.input(Ev::Key(VK_RETURN.0));
+    w.wait(300);
+    ok!(w, w.a.st.phone.call.as_ref().is_some_and(|c| c.name == "Lena Fischer" && c.number == "3015550143"), "nobody is called");
+    w.fits(phone);
+    let live = |stage, can: &[smooth_core::phone::Part]| crate::phone::News::Engine(smooth_platform::phone::Event::Call(smooth_platform::phone::Live { stage, muted: false, can: can.to_vec() }));
+    {
+        use smooth_core::phone::Part;
+        use smooth_platform::phone::Stage;
+        // While one is there no other can begin.
+        w.a.act(Act::PhoneCall("Mara".into(), "1".into()), w.a.keyboard());
+        ok!(w, w.a.st.phone.call.as_ref().is_some_and(|c| c.name == "Lena Fischer"), "two calls at once");
+        w.a.phone_news(live(Stage::On(5), &[Part::End, Part::Mute, Part::Move]));
+        w.wait(300);
+        w.fits(phone);
+        w.press(phone, |a| matches!(a, Act::PhoneKeys));
+        w.wait(200);
+        w.press(phone, |a| matches!(a, Act::PhoneKey('5')));
+        w.fits(phone);
+        same!(w, w.a.st.phone.call.as_ref().map(|c| c.typed.clone()), Some("5".to_string()));
+        ok!(w, w.a.screens[0].island(Island::Phone).is_some(), "the bar does not show the call");
+        w.a.phone_news(live(Stage::Over, &[]));
+        w.wait(300);
+        ok!(w, w.a.st.phone.call.is_none(), "still on a call");
+        same!(w, w.a.st.phone.book.calls.first().map(|c| c.name.clone()), Some("Lena Fischer".to_string()));
+    }
+    // Whom a new message goes to is found in the same way.
+    w.press(phone, |a| matches!(a, Act::PhoneTab(crate::phone::PhoneTab::Chats)));
+    w.press(phone, |a| matches!(a, Act::PhoneNew));
+    w.wait(300);
+    for c in "alex".chars() {
+        w.a.input(Ev::Char(c));
+    }
+    w.a.input(Ev::Key(VK_RETURN.0));
+    w.wait(300);
+    same!(w, (w.a.st.phone.chat.as_ref().map(|c| c.0.clone()), w.a.st.phone.to.clone(), w.a.st.field), (Some("Alex Lee".to_string()), Some("3015550133".to_string()), Some(Field::PhoneReply)));
+    w.fits(phone);
+    // Something in the way says so, with a button that helps.
+    w.press(phone, |a| matches!(a, Act::PhoneTab(crate::phone::PhoneTab::Calls)));
+    w.a.st.phone.may_call = false;
+    w.a.dirty |= topic::PHONE | topic::SIZE;
+    w.wait(300);
+    w.fits(phone);
+    ok!(w, w.a.screens[0].surface(phone).is_some_and(|s| s.page.out.spots.iter().any(|x| matches!(&x.act, Act::Url(u) if u.ends_with("privacy-phonecalls")))), "no way to the settings of Windows");
+    w.a.st.phone.may_call = true;
+    w.a.st.drafts.remove(&Field::PhoneFind);
+    w.close();
+    w.wait(500);
+    // From its own button.
+    let phone = Slot::Bar(Island::Phone);
+    w.press(phone, |a| matches!(a, Act::Toggle(What::Widget(Island::Phone))));
+    w.wait(300);
+    same!(w, w.a.panel().cloned(), Some(What::Widget(Island::Phone)));
+    w.fits(phone);
+    w.close();
+    w.a.set(move |c| c.phone = was);
+    (w.a.st.phone, w.a.st.notes, w.a.st.toast) = (Default::default(), notes, None);
+    w.a.dirty |= topic::ALL;
+    w.close();
+    w.wait(300);
+
+    w.at("a bar at the side");
+    let was = w.rect(Slot::Bar(Island::Pill));
+    for left in [true, false] {
+        use smooth_core::config::Edge;
+        w.a.set(move |c| c.bar.edge = if left { Edge::Left } else { Edge::Right });
+        w.wait(700);
+        let c = w.a.screens[0].ctx;
+        for s in [APPS, STATUS, Slot::Bar(Island::Pill)] {
+            w.fits(s);
+            let r = w.rect(s);
+            ok!(w, if left { r.right() < 100.0 } else { r.x > c.w - 100.0 }, "{s:?} {r:?} is not at the side");
+        }
+        let button = w.find(APPS, start);
+        w.click(button);
+        same!(w, w.what(Slot::Pop), Some(What::Start));
+        w.wait(300);
+        w.fits(Slot::Pop);
+        let (r, b) = (w.rect(Slot::Pop), w.rect(APPS));
+        ok!(w, if left { r.x >= b.right() } else { r.right() <= b.x }, "Start {r:?} covers the bar {b:?}");
+        w.close();
+        for p in [What::Home, What::Quick(Quick::Main), What::Settings(Page::Bar)] {
+            w.a.act(Act::Open(p.clone()), w.a.keyboard());
+            w.wait(400);
+            let slot = if matches!(p, What::Settings(_)) { Slot::Sheet } else { Slot::Pop };
+            same!(w, w.what(slot), Some(p));
+            w.fits(slot);
+            if slot == Slot::Sheet {
+                w.press(slot, |a| matches!(a, Act::Close));
+            }
+            w.close();
+        }
+    }
+    w.a.set(|c| c.bar.edge = smooth_core::config::Edge::Bottom);
+    w.wait(700);
+    same!(w, w.rect(Slot::Bar(Island::Pill)), was, "it did not come back");
+
+    w.at("bubbles all around the screen");
+    {
+        use smooth_core::config::Edge;
+        let usual = w.a.st.cfg.bar.clone();
+        // As somebody does it in the settings: choose a part, then where it goes.
+        w.a.act(Act::Open(What::Settings(Page::Bar)), w.a.keyboard());
+        w.wait(600);
+        w.press(Slot::Sheet, |a| matches!(a, Act::Piece(Island::Pill)));
+        w.press(Slot::Sheet, |a| matches!(a, Act::PieceEdge(Edge::Top)));
+        w.wait(900);
+        w.press(Slot::Sheet, |a| matches!(a, Act::Piece(Island::Status)));
+        w.press(Slot::Sheet, |a| matches!(a, Act::PieceEdge(Edge::Right)));
+        w.wait(900);
+        w.press(Slot::Sheet, |a| matches!(a, Act::Close));
+        w.close();
+        let c = w.a.screens[0].ctx;
+        let (pill, status, apps) = (w.rect(Slot::Bar(Island::Pill)), w.rect(STATUS), w.rect(APPS));
+        ok!(w, pill.y < 60.0 && status.x > c.w - 80.0 && apps.y > c.h - 100.0, "{pill:?} {status:?} {apps:?}");
+        for (what, at) in [(What::Home, pill), (What::Quick(Quick::Main), status)] {
+            w.a.act(Act::Toggle(what.clone()), w.a.keyboard());
+            w.wait(500);
+            let slot = [Slot::Pop, Slot::Bar(Island::Pill)].into_iter().find(|s| w.what(*s) == Some(what.clone()));
+            ok!(w, slot.is_some(), "{what:?} did not open");
+            if let Some(s) = slot {
+                w.fits(s);
+                let r = w.rect(s);
+                ok!(w, if what == What::Home { r.y < 80.0 } else { r.right() <= at.x }, "{what:?} {r:?} is not next to {at:?}");
+            }
+            w.close();
+        }
+        // Dragged across the screen: let go at the top, it is at the top.
+        let from = w.find(Slot::Bar(Island::Clock), |a| !matches!(a, Act::None));
+        w.move_to(from);
+        w.button(true, from);
+        for i in 1..=10 {
+            let t = i as f32 / 10.0;
+            w.move_to((from.0 + (c.w * 0.25 - from.0) * t, from.1 + (20.0 - from.1) * t));
+            w.wait(30);
+        }
+        ok!(w, matches!(w.a.shown.tip.as_ref().map(|t| &t.what), Some(What::Tip(s)) if s.contains("top")), "nothing says where it goes");
+        w.button(false, (c.w * 0.25, 20.0));
+        w.wait(900);
+        same!(w, w.a.st.cfg.bar.edge_of(Island::Clock), Edge::Top);
+        ok!(w, w.rect(Slot::Bar(Island::Clock)).y < 60.0, "{:?}", w.rect(Slot::Bar(Island::Clock)));
+        w.close();
+        // One bar for everything, over the whole width.
+        w.a.set(|c| {
+            c.bar.put_together();
+            (c.bar.whole, c.bar.arrange) = (true, Arrange::Sides);
+        });
+        w.wait(900);
+        for s in [APPS, STATUS, Slot::Bar(Island::Pill)] {
+            w.fits(s);
+        }
+        w.a.act(Act::Toggle(What::Home), w.a.keyboard());
+        w.wait(500);
+        same!(w, w.what(Slot::Pop), Some(What::Home));
+        w.fits(Slot::Pop);
+        w.close();
+        w.a.set(move |c| c.bar = usual);
+        w.wait(900);
+        same!(w, w.rect(Slot::Bar(Island::Pill)), was, "not as it was");
+    }
+
+    w.at("the menu of the desktop");
+    w.a.st.desk = Some(smooth_platform::desk::Click { x: 500, y: 400, look: smooth_platform::desk::Look { files: true, ..Default::default() } });
+    let here = w.a.screens[0].m.id;
+    w.a.open_menu(What::Menu(Menu::Desk(None)), here, 500.0, 400.0);
+    w.wait(400);
+    w.fits(Slot::Menu);
+    ok!(w, (w.rect(Slot::Menu).x - 500.0).abs() < 1.0 && (w.rect(Slot::Menu).y - 400.0).abs() < 260.0, "{:?}", w.rect(Slot::Menu));
+    w.press(Slot::Menu, |a| matches!(a, Act::Open(What::Menu(Menu::Desk(Some(DeskPage::View))))));
+    same!(w, w.what(Slot::Menu), Some(What::Menu(Menu::Desk(Some(DeskPage::View)))));
+    w.fits(Slot::Menu);
+    w.a.close_menu();
+    w.wait(300);
+    ok!(w, w.what(Slot::Menu).is_none(), "still open");
+    w.close();
+    // The real thing, where there is a desktop to click on.
+    {
+        use windows::Win32::Foundation::POINT;
+        use windows::Win32::UI::Input::KeyboardAndMouse::*;
+        use windows::Win32::UI::WindowsAndMessaging::*;
+        let m = &w.a.screens[0].m;
+        let p = POINT { x: m.x + m.w * 7 / 10, y: m.y + m.h * 4 / 10 };
+        let class = unsafe {
+            let mut b = [0u16; 64];
+            let n = GetClassNameW(GetAncestor(WindowFromPoint(p), GA_ROOT), &mut b) as usize;
+            String::from_utf16_lossy(&b[..n])
+        };
+        println!("under the pointer: {class}");
+        if matches!(class.as_str(), "Progman" | "WorkerW") {
+            smooth_platform::desk::start(w.a.link.post(crate::jobs::Msg::Desk));
+            let click = |f| INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { dwFlags: f, ..Default::default() } } };
+            unsafe {
+                let _ = SetCursorPos(p.x, p.y);
+                SendInput(&[click(MOUSEEVENTF_RIGHTDOWN), click(MOUSEEVENTF_RIGHTUP)], size_of::<INPUT>() as i32);
+            }
+            w.wait(2500);
+            same!(w, w.what(Slot::Menu), Some(What::Menu(Menu::Desk(None))), "a click on the desktop does nothing");
+            println!("the desktop: {:?}", w.a.st.desk);
+            smooth_platform::desk::stop();
+            w.a.close_menu();
+            w.wait(300);
+        }
+        w.close();
+    }
     if !w.bad.is_empty() {
         let bad = w.bad.join(" | ");
         panic!("{} things: {bad}", w.bad.len());

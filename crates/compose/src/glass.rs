@@ -7,6 +7,7 @@ use crate::gfx::Gfx;
 use smooth_motion::{Animated, Spring};
 use smooth_shapes::color::{Color, Palette};
 use smooth_shapes::{rect, Rect};
+use std::collections::HashMap;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -40,23 +41,33 @@ pub enum Backdrop {
 #[derive(Clone)]
 pub struct GlassStyle {
     pub backdrop: Backdrop,
-    pub shadow: CompositionNineGridBrush,
-    pub shadow_reach: f32,
+    gfx: Rc<Gfx>,
+    strength: f32,
+    shadow_reach: f32,
+    /// One for every kind of corner there is on this screen.
+    shadows: Rc<RefCell<HashMap<u32, CompositionNineGridBrush>>>,
 }
 
 impl GlassStyle {
     pub fn new(gfx: &Rc<Gfx>, backdrop: Backdrop, scale: f32, strength: f32) -> Result<GlassStyle> {
-        let (reach, corner) = ((34.0 * scale).round(), (22.0 * scale).round());
-        let inset = reach + corner;
+        Ok(GlassStyle { backdrop, gfx: gfx.clone(), strength, shadow_reach: (34.0 * scale).round(), shadows: Default::default() })
+    }
+    /// The shadow of something with such corners, in whole pixels.
+    fn shadow(&self, corner: u32) -> Result<CompositionNineGridBrush> {
+        if let Some(b) = self.shadows.borrow().get(&corner) {
+            return Ok(b.clone());
+        }
+        let inset = self.shadow_reach + corner as f32;
         let n = (inset * 2.0) as u32 + 2;
-        let px = shadow_pixels(n, reach, corner, strength);
-        let layer = gfx.layer()?;
+        let px = shadow_pixels(n, self.shadow_reach, corner as f32, self.strength);
+        let layer = self.gfx.layer()?;
         layer.paint(n as f32, n as f32, 1.0, |p| p.raw(n, n, &px))?;
         layer.stretch()?;
-        let nine = gfx.compositor.CreateNineGridBrush()?;
+        let nine = self.gfx.compositor.CreateNineGridBrush()?;
         nine.SetInsets(inset)?;
         nine.SetSource(layer.brush())?;
-        Ok(GlassStyle { backdrop, shadow: nine, shadow_reach: reach })
+        self.shadows.borrow_mut().insert(corner, nine.clone());
+        Ok(nine)
     }
 }
 
@@ -87,6 +98,17 @@ pub struct Shape {
     pub radius: f32,
 }
 
+/// A line before an island, in pixels: how far away, how thick and how long.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Line {
+    pub away: f32,
+    pub thick: f32,
+    pub long: f32,
+    /// The islands stand above each other.
+    pub upright: bool,
+    pub col: Color,
+}
+
 pub struct Glass {
     gfx: Rc<Gfx>,
     pub root: ContainerVisual,
@@ -95,8 +117,6 @@ pub struct Glass {
     tint: SpriteVisual,
     shadow: SpriteVisual,
     rim: ShapeVisual,
-    /// Light that runs across clear glass.
-    sheen: SpriteVisual,
     /// Clipped to the shape; its origin is the overlay's origin.
     pub content: ContainerVisual,
     /// Not clipped; its origin is the overlay's origin too.
@@ -105,10 +125,17 @@ pub struct Glass {
     values: RefCell<[Animated; 5]>,
     visible: Cell<bool>,
     pressed: Cell<bool>,
-    lifted: Cell<f32>,
+    lifted: Cell<(f32, f32)>,
     fade_until: Cell<Option<Instant>>,
     /// Blurs what other glass of the same window shows underneath.
     frost: RefCell<Option<SpriteVisual>>,
+    /// What it is made of, and the corners its shadow has now.
+    made: RefCell<Option<GlassStyle>>,
+    shaded: Cell<Option<u32>>,
+    /// A line beside it, between this piece of glass and the one before, and what it is like.
+    line: RefCell<Option<SpriteVisual>>,
+    lined: Cell<Option<Line>>,
+    bared: Cell<bool>,
 }
 
 const NAMES: [&HSTRING; 5] = [h!("px"), h!("py"), h!("w"), h!("h"), h!("r")];
@@ -141,8 +168,8 @@ impl Glass {
         let body = c.CreateContainerVisual()?;
         body.SetSize(Vector2 { X: overlay.0, Y: overlay.1 })?;
         body.SetClip(&c.CreateGeometricClipWithGeometry(&geo)?)?;
-        let (backdrop, tint, sheen) = (c.CreateSpriteVisual()?, c.CreateSpriteVisual()?, c.CreateSpriteVisual()?);
-        for v in [&backdrop, &tint, &sheen] {
+        let (backdrop, tint) = (c.CreateSpriteVisual()?, c.CreateSpriteVisual()?);
+        for v in [&backdrop, &tint] {
             v.StartAnimation(h!("Offset"), &pos3)?;
             v.StartAnimation(h!("Size"), &size)?;
             body.Children()?.InsertAtTop(v)?;
@@ -153,16 +180,13 @@ impl Glass {
 
         let rim = c.CreateShapeVisual()?;
         rim.SetSize(Vector2 { X: overlay.0, Y: overlay.1 })?;
-        // The line around it, and further in the broad band in which clear glass bends the light. That one is empty otherwise.
-        for (inset, thick) in [(0.5f32, 1.0f32), (3.0, 4.0)] {
-            let line = c.CreateRoundedRectangleGeometry()?;
-            line.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector2(g.px - g.w * g.ax + {inset}, g.py - g.h * g.ay + {inset})")))?)?;
-            line.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(Max(g.w - {0}, 0), Max(g.h - {0}, 0))", 2.0 * inset)))?)?;
-            line.StartAnimation(h!("CornerRadius"), &expr(&HSTRING::from(format!("Vector2(Max(Min(g.r, g.h / 2) - {inset}, 0), Max(Min(g.r, g.h / 2) - {inset}, 0))")))?)?;
-            let shape = c.CreateSpriteShapeWithGeometry(&line)?;
-            shape.SetStrokeThickness(thick)?;
-            rim.Shapes()?.Append(&shape)?;
-        }
+        let line = c.CreateRoundedRectangleGeometry()?;
+        line.StartAnimation(h!("Offset"), &expr(h!("Vector2(g.px - g.w * g.ax + 0.5, g.py - g.h * g.ay + 0.5)"))?)?;
+        line.StartAnimation(h!("Size"), &expr(h!("Vector2(Max(g.w - 1, 0), Max(g.h - 1, 0))"))?)?;
+        line.StartAnimation(h!("CornerRadius"), &expr(h!("Vector2(Min(g.r, g.h / 2) - 0.5, Min(g.r, g.h / 2) - 0.5)"))?)?;
+        let shape = c.CreateSpriteShapeWithGeometry(&line)?;
+        shape.SetStrokeThickness(1.0)?;
+        rim.Shapes()?.Append(&shape)?;
 
         let kids = root.Children()?;
         kids.InsertAtTop(&shadow)?;
@@ -178,16 +202,20 @@ impl Glass {
             tint,
             shadow,
             rim,
-            sheen,
             content,
             above,
             anchor: Cell::new((0.0, 0.0)),
             values: RefCell::new([Animated::new(0.0); 5]),
             visible: Cell::new(false),
             pressed: Cell::new(false),
-            lifted: Cell::new(0.0),
+            lifted: Cell::new((0.0, 0.0)),
             fade_until: Cell::new(None),
             frost: RefCell::new(None),
+            made: RefCell::new(None),
+            shaded: Cell::new(None),
+            line: RefCell::new(None),
+            lined: Cell::new(None),
+            bared: Cell::new(false),
         })
     }
 
@@ -208,6 +236,43 @@ impl Glass {
         Ok(x)
     }
 
+    /// Only what is on it: it lies on glass that others share.
+    pub fn bare(&self, on: bool) -> Result<()> {
+        if self.bared.replace(on) == on {
+            return Ok(());
+        }
+        self.backdrop.SetIsVisible(!on)?;
+        self.tint.SetIsVisible(!on)?;
+        self.shadow.SetIsVisible(!on)?;
+        self.rim.SetIsVisible(!on)?;
+        self.frost.borrow().as_ref().map_or(Ok(()), |f| f.SetIsVisible(!on))
+    }
+    /// A line that far to the left of it, so wide and so high, or none. It goes wherever the glass goes.
+    pub fn divide(&self, line: Option<Line>) -> Result<()> {
+        if self.lined.replace(line) == line {
+            return Ok(());
+        }
+        if let Some(old) = self.line.take() {
+            self.root.Children()?.Remove(&old)?;
+        }
+        let Some(Line { away, thick, long, upright, col }) = line else { return Ok(()) };
+        let (w, h) = if upright { (long, thick) } else { (thick, long) };
+        let c = &self.gfx.compositor;
+        let v = c.CreateSpriteVisual()?;
+        v.SetSize(Vector2 { X: w, Y: h })?;
+        v.SetBrush(&c.CreateColorBrushWithColor(ui_color(col))?)?;
+        let geo = c.CreateRoundedRectangleGeometry()?;
+        geo.SetSize(Vector2 { X: w, Y: h })?;
+        geo.SetCornerRadius(Vector2 { X: thick / 2.0, Y: thick / 2.0 })?;
+        v.SetClip(&c.CreateGeometricClipWithGeometry(&geo)?)?;
+        let before = away + thick / 2.0;
+        let at = if upright { format!("Vector3(g.px - g.w * g.ax + (g.w - {long}) / 2, g.py - g.h * g.ay - {before}, 0)") } else { format!("Vector3(g.px - g.w * g.ax - {before}, g.py - g.h * g.ay + (g.h - {long}) / 2, 0)") };
+        v.StartAnimation(h!("Offset"), &self.expr(&HSTRING::from(at))?)?;
+        self.root.Children()?.InsertAtTop(&v)?;
+        self.line.replace(Some(v));
+        Ok(())
+    }
+
     pub fn style(&self, s: &GlassStyle, p: &Palette) -> Result<()> {
         let c = &self.gfx.compositor;
         match &s.backdrop {
@@ -218,7 +283,7 @@ impl Glass {
                     // Raw blur washes colours out; put some life back.
                     let src = CompositionEffectSourceParameter::Create(h!("behind"))?;
                     let fx = Effect::saturation(src.cast::<IGraphicsEffectSource>()?, match (p.liquid, p.dark) {
-                        (true, _) => 1.9,
+                        (true, _) => 1.7,
                         (_, true) => 1.55,
                         _ => 1.35,
                     });
@@ -260,30 +325,16 @@ impl Glass {
         tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.tint.1))?)?;
         self.tint.SetBrush(&tint)?;
 
-        // Light comes from the upper left, goes through, and lights up the opposite edge as well.
-        let gradient = |across: bool, stops: &[(f32, Color)]| -> Result<CompositionLinearGradientBrush> {
-            let g = c.CreateLinearGradientBrush()?;
-            g.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
-            g.SetEndPoint(Vector2 { X: if across { 1.0 } else { 0.0 }, Y: 1.0 })?;
-            for (at, col) in stops {
-                g.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(*at, ui_color(*col))?)?;
-            }
-            Ok(g)
-        };
-        let shapes = self.rim.Shapes()?;
-        let stroke = |i: u32, b: Option<&CompositionLinearGradientBrush>| -> Result<()> { shapes.GetAt(i)?.cast::<CompositionSpriteShape>()?.SetStrokeBrush(b.map(|b| b.cast::<CompositionBrush>()).transpose()?.as_ref()) };
-        if p.liquid {
-            let (w, a) = (p.rim, p.rim.a);
-            stroke(0, Some(&gradient(true, &[(0.0, w.alpha(a)), (0.32, w.alpha(a * 0.28)), (0.62, w.alpha(a * 0.16)), (1.0, w.alpha(a * 0.8))])?))?;
-            stroke(1, Some(&gradient(true, &[(0.0, w.alpha(a * 0.3)), (0.35, w.alpha(a * 0.08)), (0.65, w.alpha(a * 0.05)), (1.0, w.alpha(a * 0.24))])?))?;
-            self.sheen.SetBrush(&gradient(true, &[(0.0, Color::WHITE.alpha(if p.dark { 0.13 } else { 0.4 })), (0.38, Color::WHITE.alpha(0.0)), (0.7, Color::WHITE.alpha(0.0)), (1.0, Color::WHITE.alpha(if p.dark { 0.07 } else { 0.25 }))])?)?;
-        } else {
-            stroke(0, Some(&gradient(false, &[(0.0, p.rim), (1.0, p.rim.alpha(p.rim.a * 0.3))])?))?;
-            stroke(1, None)?;
-        }
-        self.sheen.SetIsVisible(p.liquid)?;
+        let rim = c.CreateLinearGradientBrush()?;
+        rim.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
+        rim.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
+        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.rim))?)?;
+        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.rim.alpha(p.rim.a * 0.3)))?)?;
+        self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?.SetStrokeBrush(&rim)?;
 
-        self.shadow.SetBrush(&s.shadow)?;
+        self.made.replace(Some(s.clone()));
+        self.shaded.set(None);
+        self.shade(self.target())?;
         let r = s.shadow_reach;
         self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {r}, g.py - g.h * g.ay - {r} + {}, 0)", (r * 0.18).round())))?)?;
         self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)
@@ -322,8 +373,18 @@ impl Glass {
         self.move_to(shape, None)
     }
 
+    /// The shadow has the corners of the glass.
+    fn shade(&self, s: Shape) -> Result<()> {
+        let corner = s.radius.min(s.rect.h / 2.0).max(0.0).round() as u32;
+        if let Some(m) = self.made.borrow().as_ref().filter(|_| self.shaded.get() != Some(corner)) {
+            self.shadow.SetBrush(&m.shadow(corner)?)?;
+            self.shaded.set(Some(corner));
+        }
+        Ok(())
+    }
     /// Head for a shape. `None` jumps there.
     pub fn move_to(&self, s: Shape, spring: Option<Spring>) -> Result<()> {
+        self.shade(s)?;
         let now = Instant::now();
         let target = self.numbers(s);
         let mut vals = self.values.borrow_mut();
@@ -379,12 +440,16 @@ impl Glass {
         self.root.SetCenterPoint(Vector3 { X: r.cx(), Y: r.cy(), Z: 0.0 })?;
         scale(&self.root, None, if down { 0.955 } else { 1.0 }, on, Duration::ZERO)
     }
-    /// Rise towards the pointer by `dy` pixels; 0 to lie down again.
-    pub fn lift(&self, dy: f32, on: Option<Spring>) -> Result<()> {
-        if self.lifted.replace(dy) == dy {
-            return Ok(());
+    /// Move into the screen by so many pixels to the side and down; `(0, 0)` to lie down again.
+    pub fn lift(&self, by: (f32, f32), on: Option<Spring>) -> Result<()> {
+        let was = self.lifted.replace(by);
+        if was.0 != by.0 {
+            go(&self.root, h!("Offset.X"), None, by.0, on, Duration::ZERO)?;
         }
-        go(&self.root, h!("Offset.Y"), None, dy, on, Duration::ZERO)
+        if was.1 != by.1 {
+            go(&self.root, h!("Offset.Y"), None, by.1, on, Duration::ZERO)?;
+        }
+        Ok(())
     }
     /// The point that stays while the glass grows, for expressions about it.
     pub(crate) fn rest(&self, v: &Visual) -> Result<()> {
@@ -396,14 +461,15 @@ impl Glass {
         self.anchor.get()
     }
     /// Fade and scale in from the point nearest its owner.
-    pub fn pop_in(&self, from: (f32, f32), time: Duration) -> Result<()> {
+    /// It grows out of the point `from`, starting as small as `pop` says.
+    pub fn pop_in(&self, from: (f32, f32), time: Duration, pop: (f32, Option<Spring>)) -> Result<()> {
         self.show()?;
         if time.is_zero() {
             return Ok(());
         }
         self.root.SetCenterPoint(Vector3 { X: from.0, Y: from.1, Z: 0.0 })?;
         fade(&self.root, Some(0.0), 1.0, time, Duration::ZERO)?;
-        zoom(&self.root, Some(0.93), 1.0, time)
+        scale(&self.root, Some(pop.0), 1.0, pop.1, Duration::ZERO)
     }
     pub fn pop_out(&self, time: Duration) -> Result<()> {
         if time.is_zero() || !self.visible() {
@@ -524,4 +590,22 @@ pub fn scale(v: &impl Interface, from: Option<f32>, to: f32, on: Option<Spring>,
 /// Quick start, long soft landing.
 pub fn ease(c: &Compositor) -> Result<CubicBezierEasingFunction> {
     c.CreateCubicBezierEasingFunction(Vector2 { X: 0.16, Y: 1.0 }, Vector2 { X: 0.3, Y: 1.0 })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_shadow_has_the_corners_of_what_casts_it() {
+        let reach = 34.0;
+        let dark = |corner: f32, out: f32| {
+            // So far from the corner of the box, on its diagonal.
+            let n = ((reach + corner) * 2.0) as u32 + 2;
+            let at = (reach - out) as usize;
+            shadow_pixels(n, reach, corner, 1.0)[(at * n as usize + at) * 4 + 3]
+        };
+        assert!(dark(0.0, 1.0) > 150, "right at a square corner it is dark");
+        assert!(dark(28.0, 1.0) < 90, "outside of a round one it is not");
+        assert!(dark(0.0, 1.0) > dark(10.0, 1.0) && dark(10.0, 1.0) > dark(28.0, 1.0));
+    }
 }

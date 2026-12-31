@@ -2,7 +2,10 @@
 use crate::render;
 use crate::state::*;
 use crate::ui::*;
-use smooth_core::config::{Design, Island, Part};
+use smooth_compose::Bitmap;
+use smooth_core::color::Color;
+use smooth_core::config::{Design, Island, MotionStyle, Part, Pointer};
+use smooth_core::pointer::{draw as picture, Kind as Shape, Paint};
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
 
@@ -13,7 +16,7 @@ pub const HEIGHT: f32 = STAGE + 10.0 + 22.0;
 
 /// `None` is all of them together.
 pub fn part(p: Option<Part>) -> (char, &'static str) {
-    let Some(p) = p else { return (g::BRUSH, "Everything") };
+    let Some(p) = p else { return (g::BRUSH, "All panels") };
     match p {
         Part::Bar => (g::SCREEN, "Bar"),
         Part::Quick => (g::VOLUME[2], "Quick Settings"),
@@ -52,7 +55,7 @@ fn preview(ui: &mut Ui, a: Rect, p: Option<Part>, d: Design) {
     for (what, s) in all.iter().zip(sizes) {
         ui.p.scaled(a.cx() - s.0 * k / 2.0, y, k, s, |p| {
             let r = rect(0.0, 0.0, s.0, s.1);
-            render::glass(p, st, r, super::radius(st, what, s.1), &st.paint(what));
+            render::glass(p, st, r, super::radius(st, what, s), &st.paint(what));
             render::view(p, st, ctx, what, r);
         });
         y += (s.1 + 16.0) * k;
@@ -142,6 +145,51 @@ fn glance(ui: &Ui, r: Rect, d: Design) {
                 p.circle(q.cx(), q.cy(), 1.6, c.text.alpha(0.6));
             }
         }
+    }
+}
+
+/// The pointers in the colors somebody has chosen.
+pub fn paint(st: &State, p: Pointer) -> Option<Paint> {
+    let (ink, accent) = (Color::parse("#17181C")?, st.accent_now);
+    Some(match p {
+        Pointer::Windows => return None,
+        Pointer::White => Paint { fill: Color::WHITE, edge: ink, mark: accent },
+        Pointer::Black => Paint { fill: ink, edge: Color::WHITE, mark: accent },
+        Pointer::Accent => Paint { fill: accent, edge: Color::WHITE, mark: Color::WHITE },
+    })
+}
+pub fn pointer(st: &State) -> Option<smooth_platform::cursors::Set> {
+    let l = &st.cfg.look;
+    let calm = !st.look.animations || l.style == MotionStyle::Calm;
+    paint(st, l.pointer).map(|paint| smooth_platform::cursors::Set { paint, size: l.pointer_size, sway: l.pointer_sway && !calm })
+}
+/// Four sets to choose from, each with what it looks like.
+pub const POINTERS: f32 = 92.0;
+pub fn pointers(ui: &mut Ui, r: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let all = [("Windows", Pointer::Windows), ("White", Pointer::White), ("Black", Pointer::Black), ("Accent", Pointer::Accent)];
+    for ((name, p), cell) in all.into_iter().zip(r.columns(all.len(), 8.0)) {
+        let mut a = cell;
+        let q = ui.round() * 0.88;
+        let foot = a.cut_bottom(24.0);
+        let on = st.cfg.look.pointer == p;
+        ui.plate(a, q, c.card);
+        if on {
+            ui.p.stroke(a.inset(1.0, 1.0), q - 1.0, 2.0, c.accent);
+        }
+        match paint(st, p) {
+            Some(paint) => {
+                for (k, x) in [(Shape::Arrow, -17.0), (Shape::Hand, 17.0)] {
+                    let mut d = picture(k, 96, &paint, 0.0, 1.0);
+                    d.bgra.as_chunks_mut::<4>().0.iter_mut().for_each(|v| (0..3).for_each(|i| v[i] = (v[i] as u32 * v[3] as u32 / 255) as u8));
+                    ui.p.image(&Bitmap::new(96, 96, d.bgra), rect(a.cx() + x - 17.0, a.cy() - 17.0, 34.0, 34.0), 0.0, 1.0);
+                }
+            }
+            None => ui.p.icon(g::MOUSE, a, 22.0, c.dim),
+        }
+        ui.center(name, foot.inset(0.0, 2.0), 12.5, if on { 600 } else { 400 }, if on { c.text } else { c.dim });
+        let s = ui.spot(cell, &format!("{name} pointer"), q, Act::Set(std::rc::Rc::new(move |c| c.look.pointer = p)));
+        (s.role, s.glow) = (Role::Radio(on), None);
     }
 }
 

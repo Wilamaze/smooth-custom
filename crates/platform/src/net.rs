@@ -1,5 +1,7 @@
 //! Connection, Wi-Fi networks, Bluetooth.
-use crate::Post;
+use crate::vpn::{self, Vpn};
+use crate::{hotspot, Post};
+use smooth_core::hush::{out, Hush};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -27,6 +29,8 @@ pub struct Bluetooth {
     pub name: String,
     pub connected: bool,
     pub battery: Option<u8>,
+    /// It says of itself that it is a phone.
+    pub phone: bool,
 }
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Net {
@@ -39,6 +43,16 @@ pub struct Net {
     /// `None`: this computer has no such radio.
     pub wifi: Option<bool>,
     pub bluetooth: Option<bool>,
+    /// Whether everything that sends is off. `None`: nothing here does.
+    pub airplane: Option<bool>,
+    /// Whether the connection is shared, as far as somebody wants to know.
+    pub hotspot: Option<bool>,
+    /// Also only when somebody wants to know.
+    pub vpns: Vec<Vpn>,
+    /// The one that is being connected, or let go.
+    pub dialing: Option<(String, bool)>,
+    /// How many times something was switched here. What was read before the last of them is out of date.
+    pub switched: u32,
     pub networks: Vec<Wifi>,
     pub scanning: bool,
     /// Windows wants the location permission before it lists networks.
@@ -46,6 +60,13 @@ pub struct Net {
     /// The network that could not be joined last time.
     pub failed: Option<String>,
     pub devices: Vec<Bluetooth>,
+}
+impl Net {
+    /// Leave the switches as they are shown, because this was read before one of them was used.
+    pub fn keep_switches(&mut self, shown: &Net) {
+        (self.wifi, self.bluetooth) = (shown.wifi, shown.bluetooth);
+        (self.airplane, self.hotspot) = (shown.airplane, shown.hotspot);
+    }
 }
 #[derive(Clone, Debug)]
 pub enum Cmd {
@@ -57,18 +78,37 @@ pub enum Cmd {
     Devices,
     WifiPower(bool),
     BluetoothPower(bool),
+    /// Switch off everything that sends, or bring back what was on.
+    Airplane(bool),
+    Hotspot(bool),
+    /// Connect a VPN, or let it go.
+    Vpn(String, bool),
+    /// Whether that worked.
+    Dialed(String, bool),
+    /// Somebody wants to know about the hotspot, and about the VPNs.
+    Watch(bool, bool),
     Connect(String, Option<String>),
     /// See whether joining this network has worked; so many looks are left, and whether to forget on failure.
     Check(String, u8, bool),
     Disconnect,
 }
 
-fn radio(kind: RadioKind) -> Option<Radio> {
-    Radio::GetRadiosAsync().ok()?.join().ok()?.into_iter().find(|r| r.Kind().is_ok_and(|k| k == kind))
+fn radios() -> Vec<Radio> {
+    Radio::GetRadiosAsync().and_then(|a| a.join()).map_or(vec![], |all| all.into_iter().collect())
 }
-fn power(kind: RadioKind, on: bool) {
+fn sends(r: &Radio) -> bool {
+    r.State().is_ok_and(|s| s == RadioState::On)
+}
+fn is(r: &Radio, kind: RadioKind) -> bool {
+    r.Kind().is_ok_and(|k| k == kind)
+}
+/// Each with whether it is off.
+fn resting(all: &[Radio]) -> Vec<(String, bool)> {
+    all.iter().map(|r| (r.Name().unwrap_or_default().to_string(), !sends(r))).collect()
+}
+fn power(on: bool, which: impl Fn(&Radio) -> bool) {
     let _ = Radio::RequestAccessAsync().and_then(|a| a.join());
-    if let Some(r) = radio(kind) {
+    for r in radios().iter().filter(|r| which(r)) {
         let _ = r.SetStateAsync(if on { RadioState::On } else { RadioState::Off }).and_then(|a| a.join());
     }
 }
@@ -286,22 +326,28 @@ fn profile_for(ssid: &str, password: &str, auth: DOT11_AUTH_ALGORITHM, cipher: D
 
 fn paired() -> Vec<Bluetooth> {
     const CONNECTED: &HSTRING = h!("System.Devices.Aep.IsConnected");
+    const KIND: &HSTRING = h!("System.Devices.Aep.Bluetooth.Cod.Major");
     const BATTERY: &HSTRING = h!("{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2");
     let ask = |selector: Result<HSTRING>| -> Result<Vec<Bluetooth>> {
-        let props: windows_collections::IIterable<HSTRING> = vec![CONNECTED.clone()].into();
+        let props: windows_collections::IIterable<HSTRING> = vec![CONNECTED.clone(), KIND.clone()].into();
         let all = DeviceInformation::FindAllAsyncAqsFilterAndAdditionalProperties(&selector?, &props)?.join()?;
         Ok(all
             .into_iter()
             .filter_map(|d| {
                 let on = d.Properties().ok()?.Lookup(CONNECTED).ok().and_then(|v| v.cast::<windows::Foundation::IReference<bool>>().ok()?.Value().ok()).unwrap_or(false);
-                Some(Bluetooth { name: d.Name().ok()?.to_string(), connected: on, battery: None })
+                // The kinds of devices are numbered; 2 is a phone.
+                let kind = d.Properties().ok()?.Lookup(KIND).ok().and_then(|v| v.cast::<windows::Foundation::IReference<u16>>().ok()?.Value().ok());
+                Some(Bluetooth { name: d.Name().ok()?.to_string(), connected: on, battery: None, phone: kind == Some(2) })
             })
             .collect())
     };
     let mut out = ask(BluetoothDevice::GetDeviceSelectorFromPairingState(true)).unwrap_or_default();
     for d in ask(BluetoothLEDevice::GetDeviceSelectorFromPairingState(true)).unwrap_or_default() {
         match out.iter_mut().find(|o| o.name == d.name) {
-            Some(o) => o.connected |= d.connected,
+            Some(o) => {
+                o.connected |= d.connected;
+                o.phone |= d.phone;
+            }
             None => out.push(d),
         }
     }
@@ -338,17 +384,17 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
             let _ = send.send(Cmd::Refresh);
             Ok(())
         }));
-        for kind in [RadioKind::WiFi, RadioKind::Bluetooth] {
-            if let Some(r) = radio(kind) {
-                let send = own.clone();
-                let _ = r.StateChanged(&windows::Foundation::TypedEventHandler::new(move |_, _| {
-                    let _ = send.send(Cmd::Refresh);
-                    Ok(())
-                }));
-                // Keep it: the event dies with the object.
-                std::mem::forget(r);
-            }
+        for r in radios() {
+            let send = own.clone();
+            let _ = r.StateChanged(&windows::Foundation::TypedEventHandler::new(move |_, _| {
+                let _ = send.send(Cmd::Refresh);
+                Ok(())
+            }));
+            // Keep it: the event dies with the object.
+            std::mem::forget(r);
         }
+        let mut hush = Hush::default();
+        let mut watch = (false, false);
         let mut net = Net::default();
         let mut pending: Option<Scan> = None;
         let mut last = None;
@@ -356,6 +402,7 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
         loop {
             let scan = matches!(cmd, Cmd::Scan);
             let devices = matches!(cmd, Cmd::Devices);
+            net.switched += matches!(cmd, Cmd::WifiPower(_) | Cmd::BluetoothPower(_) | Cmd::Airplane(_) | Cmd::Hotspot(_)) as u32;
             match cmd {
                 Cmd::Scanned(until) => {
                     // An answer can arrive just after its timeout, even during another scan.
@@ -363,8 +410,34 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
                         done.wlan.read(&mut net);
                     }
                 }
-                Cmd::WifiPower(on) => power(RadioKind::WiFi, on),
-                Cmd::BluetoothPower(on) => power(RadioKind::Bluetooth, on),
+                Cmd::WifiPower(on) => power(on, |r| is(r, RadioKind::WiFi)),
+                Cmd::BluetoothPower(on) => power(on, |r| is(r, RadioKind::Bluetooth)),
+                Cmd::Airplane(on) => {
+                    let list = hush.set(&resting(&radios()), on);
+                    power(!on, |r| r.Name().is_ok_and(|n| list.contains(&n.to_string())));
+                }
+                Cmd::Hotspot(on) => {
+                    if !hotspot::switch(on) {
+                        // There it says what is missing.
+                        crate::util::open(hotspot::PAGE);
+                    }
+                }
+                Cmd::Vpn(name, on) => {
+                    net.dialing = Some((name.clone(), on));
+                    let own = own.clone();
+                    crate::util::thread("vpn", move || {
+                        let done = vpn::switch(&name, on);
+                        let _ = own.send(Cmd::Dialed(name, done));
+                    });
+                }
+                Cmd::Dialed(name, done) => {
+                    net.dialing.take_if(|d| d.0 == name);
+                    if !done {
+                        // There Windows asks for the password, or says what is wrong.
+                        crate::util::open(vpn::PAGE);
+                    }
+                }
+                Cmd::Watch(shared, vpns) => watch = (shared, vpns),
                 Cmd::Connect(ssid, pw) => {
                     net.failed = None;
                     match Wlan::open().and_then(|w| w.connect(&ssid, pw.as_deref())) {
@@ -398,8 +471,15 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
                 _ => {}
             }
             status(&mut net);
-            let on = |k| radio(k).map(|r| r.State().is_ok_and(|s| s == RadioState::On));
-            (net.wifi, net.bluetooth) = (on(RadioKind::WiFi), on(RadioKind::Bluetooth));
+            let all = radios();
+            let on = |k| all.iter().find(|r| is(r, k)).map(sends);
+            (net.wifi, net.bluetooth, net.airplane) = (on(RadioKind::WiFi), on(RadioKind::Bluetooth), out(&resting(&all)));
+            if watch.0 {
+                net.hotspot = hotspot::get();
+            }
+            if watch.1 {
+                net.vpns = vpn::list();
+            }
             if net.wifi != Some(true) {
                 pending = None;
             } else if scan && pending.is_none() {

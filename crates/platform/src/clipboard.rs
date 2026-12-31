@@ -84,6 +84,24 @@ unsafe fn copy(g: HGLOBAL) -> Option<Vec<u8>> {
     }
 }
 
+/// The files on it, and whether they were cut and not copied. Unlike `read` this is somebody asking for them.
+pub fn files() -> Option<(Vec<String>, bool)> {
+    unsafe {
+        let _open = Open::new(0)?;
+        let f = dropped(HDROP(GetClipboardData(CF_HDROP.0 as u32).ok()?.0));
+        const MOVE: u8 = 2;
+        let cut = bytes(RegisterClipboardFormatW(w!("Preferred DropEffect"))).is_some_and(|b| b.first().is_some_and(|b| b & MOVE != 0));
+        (!f.is_empty()).then_some((f, cut))
+    }
+}
+/// Nothing is left on it. What was cut has gone to its place.
+pub fn clear() {
+    unsafe {
+        if let Some(_open) = Open::new(0) {
+            let _ = EmptyClipboard();
+        }
+    }
+}
 pub fn read(owner: isize) -> Option<Clip> {
     read_changed(owner, &mut 0)
 }

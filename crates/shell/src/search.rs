@@ -13,7 +13,7 @@ const PAGES: &[(&str, &str, char)] = &[
     ("Wi-Fi", "ms-settings:network-wifi", g::WIFI[4]),
     ("Network and internet", "ms-settings:network", g::NETWORK),
     ("Wallpaper", "ms-settings:personalization-background", g::PICTURE),
-    ("Colours", "ms-settings:personalization-colors", g::BRUSH),
+    ("Colors", "ms-settings:personalization-colors", g::BRUSH),
     ("Installed apps", "ms-settings:appsfeatures", g::APPS),
     ("Default apps", "ms-settings:defaultapps", g::APPS),
     ("Startup apps", "ms-settings:startupapps", g::APPS),
@@ -117,8 +117,23 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             v.push(app_hit(st, &a.id, s + known));
         }
     }
-    let commands: [(&'static str, char, Act); 18] = [
-        ("Look", g::BRUSH, Act::Open(What::Settings(Page::Look))),
+    if st.cfg.phone.on {
+        let book = &st.phone.book;
+        for m in book.find(q, smooth_platform::util::now()).into_iter().take(3) {
+            let Some((p, l)) = book.people.get(m.at).and_then(|p| Some((p, p.best()?))) else { continue };
+            let sub = [l.label.clone(), smooth_core::book::pretty(&l.number)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ");
+            let mut h = hit(&p.name, &sub, IconRef::Glyph(g::PERSON), "Contact", Act::PhoneOpen(p.name.clone()), 20 + (m.score * 0.6) as i32);
+            if st.cfg.phone.dial {
+                h.more.push((g::CALL, "Call", Act::PhoneCall(p.name.clone(), l.number.clone())));
+            }
+            if st.cfg.phone.chats {
+                h.more.push((g::CHAT, "Send a message", Act::PhoneSay(p.name.clone(), l.number.clone())));
+            }
+            v.push(h);
+        }
+    }
+    let commands: [(&'static str, char, Act); 19] = [
+        ("Appearance", g::BRUSH, Act::Open(What::Settings(Page::Look))),
         ("Notes", g::EDIT, Act::Open(What::Notes)),
         ("Calculator", g::CALC, Act::Open(What::Calc)),
         ("Spaces", g::WINDOW, Act::Open(What::Spaces)),
@@ -131,9 +146,10 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         ("Sign out", g::SIGN_OUT, Act::Session(Session::SignOut)),
         ("Focus", g::FOCUS, Act::Focus),
         ("Quick settings", g::SETTINGS, Act::Open(What::Quick(Quick::Main))),
+        ("Night light on or off", g::NIGHT, Act::NightLight),
         ("Screenshot", g::PICTURE, Act::Url("ms-screenclip:".into())),
         ("Clipboard", g::STASH, Act::Open(What::Clips)),
-        ("Colour picker", g::PICKER, Act::ColorPicker),
+        ("Color picker", g::PICKER, Act::ColorPicker),
         ("Task Manager", g::SPEED, Act::Url("taskmgr.exe".into())),
         ("Weather", g::SUN, Act::Open(What::Weather)),
     ];

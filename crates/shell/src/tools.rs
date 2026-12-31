@@ -275,7 +275,7 @@ impl App {
         let name = self.st.draft(Field::Space).trim().chars().take(30).collect::<String>();
         let seats = self.seats();
         if seats.is_empty() || self.st.spaces.len() >= MOST && !self.st.spaces.iter().any(|s| s.name == name) {
-            return self.say("There is nothing to save", "Open the windows first that belong to this space");
+            return self.say("Nothing to save", "Open the windows you want in this space first.");
         }
         let name = if name.is_empty() { format!("Space {}", self.st.spaces.len() + 1) } else { name };
         self.st.drafts.insert(Field::Space, TextBox::default());
@@ -291,9 +291,9 @@ impl App {
         if typed.trim().is_empty() {
             return;
         }
-        let Some(url) = site(&typed) else { return self.say("That is not a website", "An address looks like youtube.com") };
+        let Some(url) = site(&typed) else { return self.say("This is not a web address", "Use a format such as youtube.com.") };
         if s.sites.len() >= SITES {
-            return self.say("That is enough", "One space opens up to 12 websites");
+            return self.say("Limit reached", "A space can open up to 12 websites.");
         }
         if !s.sites.contains(&url) {
             s.sites.push(url);
@@ -309,7 +309,7 @@ impl App {
     pub fn space_open(&mut self, i: usize) {
         let Some(s) = (if i == usize::MAX { self.st.last.clone() } else { self.st.spaces.get(i).cloned() }) else {
             if i == usize::MAX {
-                self.say("Nothing to bring back", "Smooth remembers your windows from now on");
+                self.say("Nothing to reopen", "Gumdrop will remember your windows from now on.");
             }
             return;
         };
@@ -408,7 +408,7 @@ impl App {
     }
     pub fn ask_back(&mut self) {
         let Some(n) = self.st.last.as_ref().map(|s| s.apps().len()) else { return };
-        self.say("Pick up where you left off?", &format!("{} from last time. Click here, or press Win+Alt+0", if n == 1 { "1 app".into() } else { format!("{n} apps") }));
+        self.say("Reopen your last session?", &format!("{} from last time. Click here, or press Win+Alt+0", if n == 1 { "1 app".into() } else { format!("{n} apps") }));
         if let Some(t) = &mut self.st.toast {
             (t.to, t.until) = (To::Spaces, Instant::now() + Duration::from_secs(15));
         }
@@ -440,7 +440,7 @@ impl App {
 
     /// Whether what is open keeps that list up to date anyway.
     fn hears(&self) -> bool {
-        matches!(self.panel(), Some(What::Quick(Quick::Sound) | What::Home | What::Widget(Island::Call)))
+        matches!(self.panel(), Some(What::Quick(Quick::Sound) | What::Home | What::Music | What::Widget(Island::Call)))
     }
     /// Keep the list of who makes a sound up to date for a while.
     pub fn hear(&mut self) {
@@ -453,7 +453,7 @@ impl App {
             self.later(Tick::Unheard, 4_000);
         }
     }
-    /// The wheel was turned over an app: make only that one louder or quieter.
+    /// The wheel was turned over an app: make only that one louder or quieter, by so many percent.
     pub fn app_volume(&mut self, id: &str, by: i32, monitor: isize, at: Rect) {
         self.hear();
         let found = self.st.sounds_of(id);
@@ -482,10 +482,10 @@ impl App {
             }
         }
     }
-    /// Make these programs louder or quieter, all to the same level.
+    /// Make these programs louder or quieter by so many percent, all to the same level.
     fn turn(&mut self, exes: &[String], by: i32) -> Option<f32> {
         let s = self.st.sound.sessions.iter().find(|s| exes.contains(&s.exe))?;
-        let v = (if s.muted { 0.0 } else { s.volume } + by as f32 * 0.04).clamp(0.0, 1.0);
+        let v = (if s.muted { 0.0 } else { s.volume } + by as f32 / 100.0).clamp(0.0, 1.0);
         let mut done: Vec<String> = vec![];
         for exe in exes {
             if !done.contains(exe) {
@@ -525,7 +525,7 @@ impl App {
         match (exe, &self.st.call) {
             (Some(exe), None) => {
                 self.voice = Some(smooth_platform::discord::start(exe.clone(), self.link.post(crate::jobs::Msg::Voice)));
-                self.st.call = Some(Call { exe, since: Instant::now(), quiet: false, voice: None, deaf: false, muted: false });
+                self.st.call = Some(Call { exe, since: Instant::now(), quiet: false, voice: None, deaf: false, muted: false, leaving: false });
                 self.dirty |= topic::CALL;
             }
             (Some(_), Some(_)) => self.cancel(Tick::CallOver),
@@ -540,12 +540,23 @@ impl App {
     pub fn call_over(&mut self) {
         // Discord may let go of the microphone while it is muted. Then its own button to hang up says whether there is a call.
         let connected = self.st.call.as_ref().and_then(|c| c.voice).is_some_and(|v| v.connected);
+        if let Some(c) = self.st.call.as_mut().filter(|c| c.leaving) {
+            c.leaving = false;
+            self.dirty |= topic::CALL;
+        }
+        if self.st.cfg.bar.calls && self.st.in_use.microphone.iter().any(|p| smooth_core::tasks::discord(p)) {
+            return;
+        }
         let on = connected || self.st.call_sound().is_some_and(|s| s.playing);
         if self.st.cfg.bar.calls && on {
             // The others can still be heard.
             self.hear();
             return self.later(Tick::CallOver, 3_500);
         }
+        self.hung_up();
+    }
+    pub fn hung_up(&mut self) {
+        self.cancel(Tick::CallOver);
         self.hang_up();
         self.dirty |= topic::CALL;
         if self.panel() == Some(&What::Widget(Island::Call)) {
@@ -599,6 +610,28 @@ impl App {
         let _ = self.to.audio.send(audio::Cmd::SessionMute(exe, on));
         self.dirty |= topic::CALL | topic::SOUND;
     }
+    /// Hang up, with the button that Discord has for it.
+    pub fn call_leave(&mut self) {
+        let Some(c) = &mut self.st.call else { return };
+        if let (Some(_), Some(to)) = (c.voice, &self.voice) {
+            let _ = to.send(smooth_platform::discord::Cmd::Leave);
+            c.leaving = true;
+            // It does not want to? Then the button is there again.
+            self.later(Tick::CallOver, 9_000);
+            self.dirty |= topic::CALL;
+        }
+    }
+    /// The bar goes away with all it has to say, until the same key brings it back. Panels can still be opened.
+    pub fn tuck(&mut self) {
+        self.st.tucked ^= true;
+        self.revealed = None;
+        if self.st.tucked {
+            self.close(false);
+        }
+        self.reserve();
+        self.look_around();
+        self.dirty |= topic::VIEW;
+    }
     /// Win+Alt with that key.
     pub fn tool_key(&mut self, k: char) {
         let open = |a: &mut App, w: What| {
@@ -614,7 +647,24 @@ impl App {
             'C' => open(self, What::Calc),
             'L' => open(self, What::Settings(Page::Look)),
             'S' => open(self, What::Spaces),
+            'M' if self.st.cfg.mail.address.is_empty() => open(self, What::Settings(Page::Mail)),
+            'M' => open(self, What::Widget(smooth_core::config::Island::Mail)),
+            'P' if !self.st.cfg.phone.on => open(self, What::Settings(Page::Phone)),
+            // The box for a name has the caret, whatever was shown before.
+            'P' => {
+                if self.st.phone.call.is_none() {
+                    let p = &mut self.st.phone;
+                    (p.tab, p.writing, p.chat, p.answer) = (crate::phone::PhoneTab::Calls, false, None, None);
+                }
+                open(self, crate::views::phone::PANEL)
+            }
+            'A' | 'X' => {
+                if self.st.cfg.phone.on {
+                    self.phone_pick_up(k == 'A');
+                }
+            }
             'T' => self.tile(),
+            smooth_platform::keys::HIDE => self.tuck(),
             '0' => self.space_open(usize::MAX),
             _ => self.space_open(k as usize - '1' as usize),
         }

@@ -46,6 +46,8 @@ jobs:
       - run: cargo test --workspace --locked
       - name: The weather service answers the way the map needs it
         run: for i in 1 2 3; do cargo test --locked -p smooth-shell -- --ignored the_weather_service && exit; sleep 30; done; exit 1
+      - name: The mail servers answer over an encrypted connection
+        run: for i in 1 2 3; do cargo test --locked -p smooth-platform -- --ignored the_mail_servers && exit; sleep 30; done; exit 1
       - name: Live pictures of windows come in and go away on a real screen
         run: cargo test --locked -p smooth-compose -- --ignored --nocapture pictures_come_and_go
       - name: The buttons of another program are found and pressed
@@ -54,11 +56,20 @@ jobs:
       - name: A click on what plays goes to its tab
         timeout-minutes: 5
         run: cargo test --locked -p smooth-platform -- --ignored --nocapture goes_to_the_right_tab 2>&1 | tee tabs.txt || { grep -A3 panicked tabs.txt | head -8 | tr '\r\n' '  ' | sed 's/^/::error::/'; exit 1; }
+      - name: Chats are read and answered in a window that nobody sees
+        timeout-minutes: 6
+        run: cargo test --locked -p smooth-platform -- --ignored --nocapture reads_and_answers_a_chat 2>&1 | tee phone.txt || { grep -A3 panicked phone.txt | head -c 3000 | tr '\r\n' '  ' | sed 's/^/::error::/'; exit 1; }
       - name: Walk through every panel on a real screen
         timeout-minutes: 8
         env:
           SMOOTH_TEST: 1
         run: cargo test --locked -p smooth-shell -- --ignored --nocapture walks_through_everything 2>&1 | tee walk.txt || { grep -A3 panicked walk.txt | head -8 | tr '\r\n' '  ' | sed 's/^/::error::/'; exit 1; }
+      - name: How fast it is, just to know
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          SMOOTH_TEST: 1
+        run: cargo test --locked -p smooth-shell -- --ignored --nocapture tells_how_fast
       - run: cargo build --release --locked -p smooth-shell
       - name: It says what it should
         run: test "$(target/release/smooth.exe --version | tr -d '\r')" = "Smooth ${{ steps.version.outputs.version }}"
@@ -112,14 +123,14 @@ jobs:
         with:
           name: release
           path: out
-      - run: packaging/pack.sh out/smooth.exe "$VERSION" "$GITHUB_REPOSITORY" out/Smooth.zip
-      - run: sha256sum smooth.exe Smooth.zip > SHA256SUMS.txt
+      - run: packaging/pack.sh out/smooth.exe "$VERSION" "$GITHUB_REPOSITORY" out/Gumdrop.zip
+      - run: sha256sum smooth.exe Gumdrop.zip > SHA256SUMS.txt
         working-directory: out
       - name: Attest that these were built here
         uses: actions/attest@v4
         with:
           subject-path: |
             out/smooth.exe
-            out/Smooth.zip
+            out/Gumdrop.zip
       # Running copies look for a file called smooth.exe, and compare it with the sum GitHub keeps.
-      - run: gh release create "v$VERSION" out/Smooth.zip out/smooth.exe out/SHA256SUMS.txt --target "$GITHUB_SHA" --title "Smooth $VERSION" --notes-file out/notes.md
+      - run: gh release create "v$VERSION" out/Gumdrop.zip out/smooth.exe out/SHA256SUMS.txt --target "$GITHUB_SHA" --title "Gumdrop $VERSION" --notes-file out/notes.md

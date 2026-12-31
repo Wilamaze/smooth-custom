@@ -10,6 +10,12 @@ use std::rc::Rc;
 pub mod g {
     //! Glyphs of Segoe Fluent Icons.
     pub const SETTINGS: char = '\u{E713}';
+    pub const MOUSE: char = '\u{E962}';
+    pub const STAR: char = '\u{E734}';
+    pub const STARRED: char = '\u{E735}';
+    /// An open letter: it has been read.
+    pub const OPENED: char = '\u{E8C3}';
+    pub const LIST: char = '\u{E8CB}';
     pub const SEARCH: char = '\u{E721}';
     pub const REFRESH: char = '\u{E72C}';
     pub const WIFI: [char; 5] = ['\u{EB5E}', '\u{E872}', '\u{E873}', '\u{E874}', '\u{E701}'];
@@ -57,6 +63,8 @@ pub mod g {
     pub const MEMORY: char = '\u{EEA0}';
     pub const DISK: char = '\u{EDA2}';
     pub const NETWORK: char = '\u{E968}';
+    pub const STORY: char = '\u{E81C}';
+    pub const HANG_UP: char = '\u{E778}';
     pub const HEADPHONES: char = '\u{E7F6}';
     pub const SPEAKER: char = '\u{E7F5}';
     pub const KEYBOARD: char = '\u{E765}';
@@ -65,6 +73,13 @@ pub mod g {
     pub const APPS: char = '\u{E71D}';
     pub const INFO: char = '\u{E946}';
     pub const LINK: char = '\u{E71B}';
+    pub const MAIL: char = '\u{E715}';
+    pub const REPLY: char = '\u{E8CA}';
+    pub const PHONE: char = '\u{E8EA}';
+    pub const CALL: char = '\u{E717}';
+    pub const CHAT: char = '\u{E8BD}';
+    pub const ERASE: char = '\u{E750}';
+    pub const ARCHIVE: char = '\u{E7B8}';
     pub const SHIELD: char = '\u{EA18}';
     pub const PICTURE: char = '\u{E8B9}';
     pub const TEXT: char = '\u{E8D2}';
@@ -89,6 +104,10 @@ pub mod g {
     pub const EDIT: char = '\u{E70F}';
     pub const KEY: char = '\u{E8D7}';
     pub const STOP: char = '\u{E71A}';
+    pub const TASKS: char = '\u{E7C4}';
+    pub const HOTSPOT: char = '\u{E704}';
+    pub const VPN: char = '\u{E705}';
+    pub const PLANE: char = '\u{E709}';
     pub const BATTERY: [char; 11] = ['\u{E850}', '\u{E851}', '\u{E852}', '\u{E853}', '\u{E854}', '\u{E855}', '\u{E856}', '\u{E857}', '\u{E858}', '\u{E859}', '\u{E83F}'];
     pub const CHARGING: [char; 11] = ['\u{E85A}', '\u{E85B}', '\u{E85C}', '\u{E85D}', '\u{E85E}', '\u{E85F}', '\u{E860}', '\u{E861}', '\u{E862}', '\u{E83E}', '\u{EA93}'];
 }
@@ -137,19 +156,71 @@ pub struct Sprite {
     pub key: String,
     pub r: Rect,
     pub draw: Drawn,
+    /// On its corner.
+    pub badge: Option<Badge>,
     /// Grows when the pointer comes near.
     pub magnify: bool,
 }
+/// What an app wants to say on its icon.
+#[derive(Clone)]
+pub enum Badge {
+    /// Painted by the program.
+    Picture(Rc<Bitmap>),
+    /// To be painted by us; empty for a plain dot.
+    Number(String),
+}
+impl PartialEq for Badge {
+    fn eq(&self, o: &Self) -> bool {
+        match (self, o) {
+            (Badge::Picture(a), Badge::Picture(b)) => Rc::ptr_eq(a, b),
+            (Badge::Number(a), Badge::Number(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+impl Badge {
+    /// Where it goes on an icon: over the upper right corner and a little beyond, large enough to read a number, small
+    /// enough to leave the icon recognisable.
+    pub fn place(&self, icon: Rect) -> Rect {
+        let n = (icon.w * 0.62).round();
+        let (w, h) = match self {
+            Badge::Number(t) if t.is_empty() => (n * 0.65, n * 0.65),
+            Badge::Number(t) => (n * [1.0, 1.0, 1.25, 1.6][t.len().min(3)], n),
+            Badge::Picture(_) => (n, n),
+        };
+        rect((icon.right() + icon.w * 0.2 - w).round(), (icon.y - icon.w * 0.16).round(), w.round(), h.round())
+    }
+    pub fn draw(&self, p: &Painter, r: Rect) {
+        match self {
+            Badge::Picture(b) => p.image_fit(b, r, 1.0),
+            Badge::Number(t) => {
+                p.fill(r, r.h / 2.0, BADGE);
+                p.text(t, r, Ui::style(r.h * 0.68, 700, Color::WHITE, Align::Center));
+            }
+        }
+    }
+}
+/// The red that programs use for theirs, dark enough for white letters.
+const BADGE: Color = smooth_core::color::rgb(0xd92d3a);
+
 #[derive(Clone)]
 pub enum Drawn {
     Icon(Rc<Bitmap>, f32),
     /// Name to take a letter from while there is no icon.
     Letter(String),
     Dot(Color),
+    /// A thin upright line in the middle of its place.
+    Rule(Color),
     /// The mark of Start.
     Mark,
+    /// A folder with the first of what is in it, and how round it is.
+    Folder(Vec<Rc<Bitmap>>, f32),
     /// A letter in a round of its own.
     Bubble(char),
+    /// One of the symbols, as large as the icons next to it.
+    Sign(char, Color),
+    /// A ring that runs out: how much of it is left, its colour, and that of the rest.
+    Fuse(f32, Color, Color),
 }
 impl PartialEq for Drawn {
     fn eq(&self, o: &Self) -> bool {
@@ -157,7 +228,11 @@ impl PartialEq for Drawn {
             (Drawn::Icon(a, x), Drawn::Icon(b, y)) => Rc::ptr_eq(a, b) && x == y,
             (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
             (Drawn::Dot(a), Drawn::Dot(b)) => a == b,
+            (Drawn::Rule(a), Drawn::Rule(b)) => a == b,
+            (Drawn::Sign(a, x), Drawn::Sign(b, y)) => a == b && x == y,
+            (Drawn::Fuse(a, b, c), Drawn::Fuse(x, y, z)) => a == x && b == y && c == z,
             (Drawn::Mark, Drawn::Mark) => true,
+            (Drawn::Folder(a, x), Drawn::Folder(b, y)) => x == y && a.len() == b.len() && a.iter().zip(b).all(|(a, b)| Rc::ptr_eq(a, b)),
             (Drawn::Bubble(a), Drawn::Bubble(b)) => a == b,
             _ => false,
         }
@@ -171,15 +246,39 @@ pub struct Out {
     /// Where the scrolled part goes and how tall it is.
     pub body: Option<(Rect, f32)>,
     pub caret: Option<Rect>,
+    /// The sprite that is chosen: it hops when it becomes that.
+    pub chosen: Option<String>,
     /// The selection frame; it glides between places.
     pub ring: Option<(Rect, f32)>,
     pub sprites: Vec<Sprite>,
     pub wave: Option<(Rect, Color)>,
+    /// The same for a call: how loud you are, and everybody else.
+    pub talk: [Option<(Rect, Color)>; 2],
     pub thumbs: Vec<(isize, Rect)>,
     /// Text too long for its place: it scrolls by.
     pub marquee: Option<(Rect, String, TextStyle)>,
     /// Text fields: where the text starts, how wide it is, its size.
     pub edits: Vec<(Field, Rect, f32)>,
+}
+
+impl Out {
+    /// All of it stands somewhere else.
+    pub fn shift(&mut self, x: f32, y: f32) {
+        let go = |r: &mut Rect| *r = r.offset(x, y);
+        for s in &mut self.spots {
+            go(&mut s.r);
+            s.lit.as_mut().map_or((), go);
+        }
+        self.body.as_mut().map_or((), |b| go(&mut b.0));
+        self.caret.as_mut().map_or((), go);
+        self.ring.as_mut().map_or((), |r| go(&mut r.0));
+        self.sprites.iter_mut().for_each(|s| go(&mut s.r));
+        self.wave.as_mut().map_or((), |w| go(&mut w.0));
+        self.talk.iter_mut().flatten().for_each(|w| go(&mut w.0));
+        self.thumbs.iter_mut().for_each(|t| go(&mut t.1));
+        self.marquee.as_mut().map_or((), |m| go(&mut m.0));
+        self.edits.iter_mut().for_each(|e| go(&mut e.1));
+    }
 }
 
 pub struct Ui<'a, 'p> {
@@ -193,6 +292,30 @@ pub struct Ui<'a, 'p> {
     pub k: f32,
     /// With lines around everything.
     pub lines: bool,
+}
+
+/// How the text of a field with more than one line lies.
+pub struct Paper {
+    pub lines: Vec<(usize, usize)>,
+    /// The line with the caret, and the first one that can be seen.
+    pub line: usize,
+    pub first: usize,
+    /// How many can be, and how high each is.
+    pub fit: usize,
+    pub h: f32,
+    caret: usize,
+}
+fn line_height(size: f32) -> f32 {
+    (size * 1.45).round()
+}
+impl Paper {
+    pub fn new(sh: &smooth_compose::painter::Shared, text: &str, caret: usize, a: Rect, size: f32) -> Paper {
+        let lines = smooth_core::edit::wrap(text, a.w, |s| sh.measure(s, size, 400, None).0);
+        let line = smooth_core::edit::line_of(&lines, caret);
+        let h = line_height(size);
+        let fit = ((a.h / h).floor() as usize).max(1);
+        Paper { line, first: (line + 1).saturating_sub(fit), fit, h, lines, caret }
+    }
 }
 
 /// What depends on the screen the view is on.
@@ -263,7 +386,8 @@ impl<'a, 'p> Ui<'a, 'p> {
             Design::Bubble => 40.0,
             Design::Mosaic => 0.0,
             Design::Equalizer | Design::List => 7.0,
-            _ => 14.0,
+            // A third of its height: small things have small corners, and nothing looks like a pill unless the style is like that.
+            _ => (h * 0.32).min(14.0),
         };
         (q * if self.k > 0.0 { self.k.max(0.4) } else { 0.0 }).min(h / 2.0)
     }
@@ -271,13 +395,19 @@ impl<'a, 'p> Ui<'a, 'p> {
     pub fn on_text(&self) -> Color {
         self.c.solid.alpha(1.0)
     }
+    /// How far from the side something on a card of this height begins: never less than `least`, and further in the
+    /// rounder the card is.
+    pub fn side(&self, h: f32, least: f32) -> f32 {
+        least.max((self.round().min(h / 2.0) * 0.62).round())
+    }
     /// Corners of what is highlighted: as round as the view says, unless the style is not round at all.
     pub fn lit_round(&self, q: f32) -> f32 {
+        // The less round somebody wants it, the less round this is, too.
+        let k = self.k.clamp(0.0, 1.0);
         match self.d {
             Design::Mosaic => 0.0,
-            _ if self.k <= 0.02 => 0.0,
-            Design::Equalizer | Design::List => q.min(9.0),
-            _ => q,
+            Design::Equalizer | Design::List => q.min(9.0) * k,
+            _ => q * k,
         }
     }
     /// Make an area clickable.
@@ -463,6 +593,9 @@ impl<'a, 'p> Ui<'a, 'p> {
     /// A tall one, filled from the bottom in steps.
     pub fn tall_slider(&mut self, r: Rect, v: f32, glyph: char, label: &str, slide: Slide) {
         let v = v.clamp(0.0, 1.0);
+        if self.d != Design::Equalizer {
+            return self.column(r, v, glyph, label, slide);
+        }
         self.plate(r, self.round(), self.c.card);
         let a = r.inset(9.0, 9.0);
         let n = (a.h / 11.0).floor();
@@ -478,6 +611,30 @@ impl<'a, 'p> Ui<'a, 'p> {
         self.p.fill(top, 8.0, self.on_text().alpha(0.82));
         self.center(&format!("{:.0}", v * 100.0), top, 13.0, 600, self.c.text);
         let s = self.spot(r, label, self.round(), Act::Slide(slide));
+        s.role = Role::Slider;
+        s.glow = None;
+        s.value = v;
+    }
+    /// A column that fills from below. The number is at its head and what it is for at its foot.
+    fn column(&mut self, r: Rect, v: f32, glyph: char, label: &str, slide: Slide) {
+        let c = self.c;
+        let q = if self.d == Design::Bubble { r.w / 2.0 } else { self.lit_round(24.0) };
+        // The same colours as those of the sliders that lie down.
+        let (fill, ink) = if self.d == Design::Classic { (c.text, self.on_text()) } else { (c.accent, c.on_accent) };
+        self.p.fill(r, q, c.track);
+        // The symbol stands on the full part, so there is always some of it.
+        let least = r.w.min(56.0);
+        let h = least + (r.h - least) * v;
+        self.p.clip(rect(r.x, r.bottom() - h, r.w, h));
+        self.p.fill(r, q, fill);
+        self.p.unclip();
+        if self.lines {
+            self.p.stroke(r.inset(0.5, 0.5), q, 1.0, c.line);
+        }
+        self.p.icon(glyph, rect(r.x, r.bottom() - least, r.w, least), 19.0, ink);
+        let head = rect(r.x, r.y + 13.0, r.w, 22.0);
+        self.center(&format!("{:.0}", v * 100.0), head, 15.0, if self.d == Design::Poster { 700 } else { 600 }, if h > r.h - 28.0 { ink } else { c.text });
+        let s = self.spot(r, label, q, Act::Slide(slide));
         s.role = Role::Slider;
         s.glow = None;
         s.value = v;
@@ -500,12 +657,8 @@ impl<'a, 'p> Ui<'a, 'p> {
     pub fn segments(&mut self, r: Rect, items: &[(String, bool, Act)]) {
         let c = self.c;
         let (list, full) = (self.d == Design::List, matches!(self.d, Design::Poster | Design::Mosaic));
-        let q = match self.d {
-            Design::Bubble => r.h / 2.0,
-            Design::Mosaic => 0.0,
-            Design::Equalizer => 7.0,
-            _ => 12.0,
-        };
+        // As round as buttons and fields, and what is chosen as much less as it lies further in.
+        let q = self.small_round(r.h);
         if list {
             self.p.fill(rect(r.x, r.bottom() - 1.0, r.w, 1.0), 0.0, c.line);
         } else {
@@ -523,7 +676,7 @@ impl<'a, 'p> Ui<'a, 'p> {
             let ink = if *on && full { c.on_accent } else if *on { c.text } else { c.dim };
             self.center(label, cell.inset(4.0, 0.0), 12.5, if *on { 600 } else { 400 }, ink);
             let s = self.spot(cell, label, q, act.clone());
-            s.role = Role::Radio(*on);
+            (s.role, s.glow) = (Role::Radio(*on), Some(q));
         }
     }
     pub fn field(&mut self, r: Rect, f: Field, placeholder: &str, glyph: Option<char>, size: f32) {
@@ -545,7 +698,7 @@ impl<'a, 'p> Ui<'a, 'p> {
         let empty = Default::default();
         let t = self.st.drafts.get(&f).unwrap_or(&empty);
         let on = self.st.field == Some(f);
-        let secret = f == Field::WifiPassword;
+        let secret = f.secret();
         let mask = |s: String| if secret { "•".repeat(s.chars().count()) } else { s };
         let shown = mask(if on { t.display_text() } else { t.text.clone() });
         if shown.is_empty() {
@@ -580,6 +733,46 @@ impl<'a, 'p> Ui<'a, 'p> {
         self.p.unclip();
         if on {
             self.out.caret = Some(rect(a.x + caret - shift, a.cy() - size * 0.7, 1.6, size * 1.4));
+        }
+    }
+    /// A field with more than one line. It scrolls by itself so that the caret can be seen.
+    pub fn paper(&mut self, r: Rect, f: Field, placeholder: &str, size: f32) {
+        let on = self.st.field == Some(f);
+        let q = self.small_round(40.0);
+        self.plate(r, q, if on { self.c.raised } else { self.c.well });
+        let s = self.spot(r, placeholder, q, Act::Field(f));
+        s.role = Role::Field;
+        s.glow = None;
+        let a = r.inset(13.0, 10.0);
+        let empty = Default::default();
+        let t = self.st.drafts.get(&f).unwrap_or(&empty);
+        let shown = if on { t.display_text() } else { t.text.clone() };
+        if shown.is_empty() {
+            self.text(placeholder, rect(a.x, a.y, a.w, line_height(size)), size, 400, self.c.faint);
+        }
+        let sh = self.p.shared();
+        let letters: Vec<char> = shown.chars().collect();
+        let part = |from: usize, to: usize| letters[from.min(letters.len())..to.min(letters.len())].iter().collect::<String>();
+        let p = Paper::new(&sh, &shown, if on { t.display_caret() } else { t.caret }, a, size);
+        self.out.edits.push((f, a, size));
+        let x = |from: usize, to: usize| if to > from { sh.measure(&(part(from, to) + "."), size, 400, None).0 - sh.measure(".", size, 400, None).0 } else { 0.0 };
+        let marked = Some(t.selection()).filter(|m| on && m.0 != m.1 && t.preedit_range().is_none());
+        let wet = if on { t.preedit_range() } else { None };
+        self.p.clip(a.inset(-1.0, -1.0));
+        for (i, l) in p.lines.iter().enumerate().skip(p.first).take(p.fit + 1) {
+            let y = a.y + (i - p.first) as f32 * p.h;
+            if let Some((m, n)) = marked.map(|m| (m.0.max(l.0), m.1.min(l.1))).filter(|m| m.0 < m.1) {
+                self.p.fill(rect(a.x + x(l.0, m), y, x(m, n).max(3.0), p.h), 3.0, self.c.accent.alpha(0.35));
+            }
+            self.text(&part(l.0, l.1), rect(a.x, y, a.w + 40.0, p.h), size, 400, self.c.text);
+            if let Some((m, n)) = wet.map(|m| (m.0.max(l.0), m.1.min(l.1))).filter(|m| m.0 < m.1) {
+                self.p.fill(rect(a.x + x(l.0, m), y + p.h - 2.0, x(m, n), 1.5), 0.75, self.c.accent.alpha(0.85));
+            }
+        }
+        self.p.unclip();
+        if on {
+            let at = p.lines[p.line];
+            self.out.caret = Some(rect(a.x + x(at.0, p.caret.min(at.1)).min(a.w), a.y + (p.line - p.first) as f32 * p.h + 1.0, 1.6, p.h - 2.0));
         }
     }
     /// Draw an app or file picture, or its first letter until it arrives.
@@ -624,26 +817,43 @@ pub fn letter(p: &Painter, c: &Palette, name: &str, r: Rect) {
     p.text(&l, r, Ui::style(r.h * 0.5, 600, c.dim, Align::Center));
 }
 
+/// Where the four small pictures on a folder go.
+pub fn folder_places(r: Rect) -> [Rect; 4] {
+    let (edge, small) = (r.w * 0.115, r.w * 0.36);
+    let step = r.w - 2.0 * edge - small;
+    [0, 1, 2, 3].map(|k| rect(r.x + edge + (k % 2) as f32 * step, r.y + edge + (k / 2) as f32 * step, small, small))
+}
 pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
     match d {
         Drawn::Icon(b, o) => p.image_fit(b, r, *o),
         Drawn::Letter(n) => letter(p, c, n, r),
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
+        Drawn::Rule(col) => p.fill(r.center(1.6, r.h), 0.8, *col),
+        Drawn::Fuse(v, col, rest) => p.ring(r.cx(), r.cy(), r.h / 2.0 - 2.0, 2.2, *v, *col, *rest),
+        Drawn::Sign(glyph, col) => p.icon(*glyph, r, r.h * 0.74, *col),
         Drawn::Bubble(l) => {
             p.fill(r, r.h / 2.0, c.accent);
             p.text(&l.to_string(), r, Ui::style(24.0, 600, c.on_accent, Align::Center));
         }
+        Drawn::Folder(all, q) => {
+            p.fill(r, *q, c.solid.mix(c.text, 0.16));
+            for (b, a) in all.iter().zip(folder_places(r)) {
+                p.image_fit(b, a, 1.0);
+            }
+        }
         // Four drops around a point.
         Drawn::Mark => {
-            for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
-                let s = r.h * 0.285;
-                let q = rect(r.cx() + if dx < 0.0 { -s - 1.0 } else { 1.0 }, r.cy() + if dy < 0.0 { -s - 1.0 } else { 1.0 }, s, s);
-                p.fill(q, s * 0.38, if dx * dy > 0.0 { c.accent } else { c.accent.mix(c.text, 0.55) });
-            }
+            let s = r.h * 0.74;
+            gumdrop(p, r.center(s, s), c.accent);
         }
     }
 }
 
+/// The mark, colored in.
+pub fn gumdrop(p: &Painter, r: Rect, col: Color) {
+    let at = smooth_core::mark::gumdrop().into_iter().map(|(x, y)| (r.x + x * r.w, r.y + y * r.h)).collect();
+    p.areas(&[at], col);
+}
 /// `1,5 GB` style, short.
 pub fn bytes(n: u64) -> String {
     let n = n as f64;

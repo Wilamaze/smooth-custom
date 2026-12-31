@@ -60,9 +60,9 @@ impl Carrier {
     }
 }
 
-/// Leave the ground and land again, `up` pixels high, squashed a little on both occasions.
+/// Leave the ground and land again, so many pixels to the side or up, squashed a little on both occasions.
 /// The centre point of the visual is where it stands.
-pub fn hop(v: &Visual, up: f32, time: Duration) -> Result<()> {
+pub fn hop(v: &Visual, to: (f32, f32), time: Duration) -> Result<()> {
     if time.is_zero() {
         return Ok(());
     }
@@ -77,19 +77,22 @@ pub fn hop(v: &Visual, up: f32, time: Duration) -> Result<()> {
         a.SetDuration(span(time))?;
         v.StartAnimation(name, &a)
     };
-    move_through(h!("Offset.Y"), &[(0.08, 0.0, &fall), (0.36, -up, &rise), (0.64, 0.0, &fall), (0.80, -up * 0.16, &rise), (1.0, 0.0, &fall)])?;
-    move_through(h!("Scale.X"), &[(0.08, 1.08, &fall), (0.24, 0.95, &rise), (0.60, 0.98, &fall), (0.70, 1.10, &rise), (1.0, 1.0, &rise)])?;
-    move_through(h!("Scale.Y"), &[(0.08, 0.88, &fall), (0.24, 1.07, &rise), (0.60, 1.02, &fall), (0.70, 0.88, &rise), (1.0, 1.0, &rise)])
+    let (side, to) = (to.0 != 0.0, if to.0 != 0.0 { to.0 } else { to.1 });
+    let (offset, wide, high) = if side { (h!("Offset.X"), h!("Scale.Y"), h!("Scale.X")) } else { (h!("Offset.Y"), h!("Scale.X"), h!("Scale.Y")) };
+    move_through(offset, &[(0.08, 0.0, &fall), (0.36, to, &rise), (0.64, 0.0, &fall), (0.80, to * 0.16, &rise), (1.0, 0.0, &fall)])?;
+    move_through(wide, &[(0.08, 1.08, &fall), (0.24, 0.95, &rise), (0.60, 0.98, &fall), (0.70, 1.10, &rise), (1.0, 1.0, &rise)])?;
+    move_through(high, &[(0.08, 0.88, &fall), (0.24, 1.07, &rise), (0.60, 1.02, &fall), (0.70, 0.88, &rise), (1.0, 1.0, &rise)])
 }
-/// Sink by about `down` pixels and come back up: what it stands for went away.
-pub fn dip(v: &Visual, down: f32, on: Option<Spring>) -> Result<()> {
+/// Sink by about so many pixels to the side or down and come back: what it stands for went away.
+pub fn dip(v: &Visual, by: (f32, f32), on: Option<Spring>) -> Result<()> {
     let Some(s) = on else { return Ok(()) };
     let a = v.Compositor()?.CreateSpringScalarAnimation()?;
     a.SetDampingRatio(s.zeta)?;
     a.SetPeriod(span(s.period()))?;
     a.SetFinalValue(&single(0.0)?)?;
-    a.SetInitialVelocity(down * s.omega * 1.7)?;
-    v.StartAnimation(h!("Offset.Y"), &a)?;
+    let side = by.0 != 0.0;
+    a.SetInitialVelocity(if side { by.0 } else { by.1 } * s.omega * 1.7)?;
+    v.StartAnimation(if side { h!("Offset.X") } else { h!("Offset.Y") }, &a)?;
     scale(v, None, 1.0, on, Duration::ZERO)
 }
 
@@ -217,6 +220,30 @@ pub fn bloom(gfx: &Gfx, r: Rect, radius: f32, at: (f32, f32), col: Color, time: 
     crate::glass::zoom(&v, Some(0.12), 1.0, time)?;
     shine(&v, &[(0.0, 0.7), (0.15, 1.0), (0.4, 0.75), (1.0, 0.0)], time)?;
     Ok(spot)
+}
+/// A small cloud where something has just gone. It drifts apart around `at` and is as wide as `size` at the end.
+pub fn puff(gfx: &Gfx, at: (f32, f32), size: f32, col: Color, time: Duration) -> Result<ContainerVisual> {
+    let c = &gfx.compositor;
+    let cloud = c.CreateContainerVisual()?;
+    cloud.SetOffset(Vector3 { X: at.0, Y: at.1, Z: 0.0 })?;
+    let brush = light(c, col)?;
+    for (turn, far, big) in [(0.2f32, 0.30, 0.50), (1.3, 0.34, 0.42), (2.4, 0.28, 0.52), (3.5, 0.34, 0.44), (4.5, 0.30, 0.50), (5.5, 0.34, 0.40)] {
+        let (d, r) = (size * big, size * far);
+        let v = c.CreateSpriteVisual()?;
+        v.SetSize(Vector2 { X: d, Y: d })?;
+        v.SetCenterPoint(Vector3 { X: d / 2.0, Y: d / 2.0, Z: 0.0 })?;
+        v.SetBrush(&brush)?;
+        cloud.Children()?.InsertAtTop(&v)?;
+        let way = c.CreateVector3KeyFrameAnimation()?;
+        for (t, k) in [(0.0, 0.25), (0.5, 0.85), (1.0, 1.0)] {
+            way.InsertKeyFrame(t, Vector3 { X: turn.cos() * r * k - d / 2.0, Y: turn.sin() * r * k - d / 2.0, Z: 0.0 })?;
+        }
+        way.SetDuration(span(time))?;
+        v.StartAnimation(h!("Offset"), &way)?;
+        crate::glass::zoom(&v, Some(0.6), 1.25, time)?;
+        shine(&v, &[(0.0, 0.0), (0.12, 1.0), (0.45, 0.7), (1.0, 0.0)], time)?;
+    }
+    Ok(cloud)
 }
 /// Brightness over time.
 fn shine(v: &SpriteVisual, keys: &[(f32, f32)], time: Duration) -> Result<()> {

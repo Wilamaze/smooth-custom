@@ -10,6 +10,7 @@ use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
+use smooth_core::tasks::{extra, Extra};
 use smooth_core::{quickadd, Rect};
 use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
 use std::time::{Duration, Instant};
@@ -36,12 +37,15 @@ impl App {
     pub fn show_desktop(&mut self) {
         self.close(false);
         if !taskbar::toggle_desktop() {
-            self.say(tr("Show desktop"), tr("That did not work"));
+            self.say(tr("Show desktop"), tr("Something went wrong"));
         }
     }
-    pub fn act(&mut self, a: Act, at: At) {
-        // A menu is gone once something was chosen from it.
+    pub fn act(&mut self, a: Act, mut at: At) {
+        // A menu is gone once something was chosen from it. The next one takes its place.
         if at.slot == Slot::Menu {
+            if let (Act::Open(What::Menu(_)), Some(p)) = (&a, &self.shown.menu) {
+                (at.x, at.y) = (p.from.x, p.from.y);
+            }
             self.close_menu();
         }
         // From one page of a panel to the next it stays where it is.
@@ -87,6 +91,33 @@ impl App {
             Act::Close if matches!(self.panel(), Some(What::Settings(_))) => self.shut(true),
             Act::Close => self.close(true),
 
+            // What is no app cannot be started, only opened.
+            Act::App(id) | Act::Launch(id) | Act::NewWindow(id) | Act::Admin(id) if extra(&id).is_some() => match extra(&id) {
+                Some(Extra::Bin) => self.act(Act::Url(smooth_platform::shelf::BIN.into()), at),
+                Some(Extra::Folder(p)) => self.act(Act::Toggle(What::Files(p.into())), at),
+                _ => {}
+            },
+            Act::CloseApp(id) if extra(&id).is_some() => {}
+            Act::FolderPin => jobs::choose_folder(&self.link),
+            Act::LinePin => {
+                let line = smooth_core::tasks::new_line(self.st.pins());
+                self.act(Act::Pin(line), at)
+            }
+            Act::SpacePin => {
+                let space = smooth_core::tasks::new_space(self.st.pins());
+                self.act(Act::Pin(space), at)
+            }
+            Act::Group => {
+                self.set(|c| c.bar.grouped ^= true);
+                // Its place is at the end, so it is there. Taken off again, it stays away.
+                if self.st.cfg.bar.grouped {
+                    self.act(Act::Pin(smooth_core::tasks::BIN.into()), at);
+                }
+            }
+            Act::BinEmpty => {
+                self.close(false);
+                smooth_platform::shelf::empty_bin(self.link.post(crate::jobs::Msg::Moved));
+            }
             Act::App(id) => self.app(&id, at.monitor),
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),
             Act::Launch(id) => self.launch(id, false),
@@ -161,12 +192,12 @@ impl App {
                 pids.dedup();
                 let failed = pids.into_iter().filter(|p| !wins::end_task(*p)).count();
                 if failed > 0 {
-                    self.say(tr("Windows did not allow it"), &self.st.app_name(&id));
+                    self.say(tr("Blocked by Windows"), &self.st.app_name(&id));
                 }
             }
             Act::EndProcess(pid) => {
                 if !wins::end_task(pid) {
-                    self.say(tr("Windows did not allow it"), "");
+                    self.say(tr("Blocked by Windows"), "");
                 }
             }
             Act::Window(h) => {
@@ -240,6 +271,10 @@ impl App {
             Act::Paste(id) => self.paste(id),
             Act::StashCopy(id) => self.copy_item(id),
             Act::Sort(s) => self.sort_clips(s),
+            Act::Words(p) => {
+                self.close(true);
+                jobs::words(&self.link, p);
+            }
             Act::Edit(p) => self.draw_on(p),
             Act::StashPin(id) => {
                 if let Some(i) = self.st.stash.items.iter_mut().find(|i| i.id == id) {
@@ -280,7 +315,8 @@ impl App {
                 let note = self.st.notes.iter().find(|n| n.id == id).or(self.st.toast.as_ref().map(|t| &t.note)).cloned();
                 self.dismiss(id);
                 match note {
-                    Some(notify::Note { link: Some(l), .. }) => self.act(Act::Url(l), at),
+                    Some(notify::Note { click: Some(notify::Click::Open(l)), .. }) => self.act(Act::Url(l), at),
+                    Some(n) if n.click.is_some() && !n.aumid.is_empty() && !self.run.hands_off => self.tell(n),
                     Some(n) if !n.aumid.is_empty() => self.show(&self.st.sender(&n)),
                     _ => {}
                 }
@@ -308,6 +344,12 @@ impl App {
             Act::Month => {
                 self.st.month ^= true;
                 self.dirty |= topic::VIEW;
+            }
+            // From the small player next to the pill there is nothing to grow into, so the home panel opens with it.
+            Act::BigMusic if self.panel() == Some(&What::Player) => {
+                let to = crate::views::home::song_opens(&self.st);
+                self.st.big_music = to == What::Home;
+                self.open(to, Some(at.monitor), None);
             }
             Act::BigMusic => {
                 self.st.big_music ^= true;
@@ -337,6 +379,7 @@ impl App {
                 match s {
                     Session::Lock => util::session::lock(),
                     Session::Sleep => util::session::sleep(),
+                    Session::Hibernate => util::session::hibernate(),
                     Session::SignOut => util::session::sign_out(),
                     Session::Restart => util::session::restart(),
                     Session::ShutDown => util::session::shut_down(),
@@ -345,16 +388,34 @@ impl App {
 
             Act::Wifi(on) => {
                 self.st.net.wifi = Some(on);
-                let _ = self.to.net.send(net::Cmd::WifiPower(on));
+                self.switch(net::Cmd::WifiPower(on));
                 if on {
                     self.after(Tick::Rescan, 0);
                 }
                 self.dirty |= topic::NET;
             }
+            Act::Airplane(on) => {
+                self.st.net.airplane = Some(on);
+                if on {
+                    for x in [&mut self.st.net.wifi, &mut self.st.net.bluetooth] {
+                        *x = x.map(|_| false);
+                    }
+                }
+                self.switch(net::Cmd::Airplane(on));
+                self.dirty |= topic::NET;
+            }
+            Act::Hotspot(on) => {
+                self.st.net.hotspot = Some(on);
+                self.switch(net::Cmd::Hotspot(on));
+                self.dirty |= topic::NET;
+            }
+            Act::Vpn(name, on) => {
+                let _ = self.to.net.send(net::Cmd::Vpn(name, on));
+            }
             Act::RefreshWifi => self.after(Tick::Rescan, 0),
             Act::Bluetooth(on) => {
                 self.st.net.bluetooth = Some(on);
-                let _ = self.to.net.send(net::Cmd::BluetoothPower(on));
+                self.switch(net::Cmd::BluetoothPower(on));
                 self.dirty |= topic::NET;
             }
             Act::Connect(ssid, ask) => {
@@ -387,6 +448,7 @@ impl App {
             }
             Act::CallMic => self.call_mic(),
             Act::CallSound => self.call_sound(),
+            Act::CallLeave => self.call_leave(),
             Act::Mixer => {
                 self.st.mixer ^= true;
                 let _ = self.to.audio.send(audio::Cmd::Watch(self.st.mixer));
@@ -539,7 +601,26 @@ impl App {
                     self.spaces_changed();
                 }
             }
+            Act::Jump(exe, args) => {
+                self.expect();
+                self.close(false);
+                if !self.run.hands_off {
+                    util::thread("launch", move || {
+                        util::run(&exe, &args, false);
+                    });
+                }
+            }
+            Act::Document(id, file) => {
+                self.close(false);
+                self.hand_over(&id, vec![file])
+            }
             Act::Tile => self.tile(),
+            Act::TaskView => {
+                self.close(false);
+                if !self.run.hands_off {
+                    smooth_platform::keys::task_view();
+                }
+            }
             Act::MapZoom(by) => self.zoom_map(by),
             Act::MapPlay => {
                 let m = &mut self.st.map;
@@ -562,7 +643,7 @@ impl App {
             Act::Set(f) => self.set(|c| f(c)),
             Act::Autostart(on) => {
                 if let Err(e) = crate::install::set_autostart(on) {
-                    self.say(tr("That did not work"), &e.message());
+                    self.say(tr("Something went wrong"), &e.message());
                 }
                 self.st.autostart = crate::install::autostart();
                 self.dirty |= topic::VIEW;
@@ -572,7 +653,7 @@ impl App {
                 match &done {
                     Ok(()) if to == Claude::Code => self.say("Claude Code", tr("Connected. The limits appear after its next answer.")),
                     Ok(()) => {}
-                    Err(e) => self.say(tr("That did not work"), e),
+                    Err(e) => self.say(tr("Something went wrong"), e),
                 }
                 if done.is_ok() || to == Claude::Off {
                     self.set(|c| c.ai.claude = to != Claude::Off);
@@ -631,6 +712,14 @@ impl App {
                 }
                 self.dress(|_, a| *a = hex.into());
             }
+            Act::AccentWith => {
+                self.set_field(None);
+                if self.st.mix == Some(Mix::Accent) {
+                    self.st.mix = None;
+                }
+                let hex = self.st.cfg.look.accent_with(self.st.part, self.st.dark);
+                self.dress(|_, a| *a = hex);
+            }
             Act::Dress(f) => {
                 self.dress(|c, _| f(c));
                 if self.st.cfg.look.colors_of(self.st.part).clear && self.st.cfg.look.glass == smooth_core::config::Glass::Solid {
@@ -642,13 +731,17 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Act::Export => {
-                let to = smooth_platform::util::downloads_dir().join("Smooth settings.toml");
-                match self.st.cfg.save(&to) {
+                let to = smooth_platform::util::downloads_dir().join("Gumdrop settings.toml");
+                // Whose mail it is nobody else has to know.
+                let mut c = self.st.cfg.clone();
+                c.mail.address.clear();
+                (c.phone.device, c.phone.muted) = Default::default();
+                match c.save(&to) {
                     Ok(()) => {
-                        self.say("Saved in your Downloads", "Smooth settings.toml");
+                        self.say("Saved to Downloads", "Gumdrop settings.toml");
                         util::thread("open", move || util::reveal(&to.to_string_lossy()));
                     }
-                    Err(e) => self.say("That did not work", &e.to_string()),
+                    Err(e) => self.say("Something went wrong", &e.to_string()),
                 }
             }
             Act::Import => jobs::choose_settings(&self.link),
@@ -665,6 +758,95 @@ impl App {
                 self.st.awake ^= true;
                 util::keep_awake(self.st.awake);
                 self.dirty |= topic::VIEW;
+            }
+            Act::NightLight => {
+                let on = smooth_platform::night::on();
+                if on.is_some_and(|on| self.run.hands_off || smooth_platform::night::switch(!on)) {
+                    self.st.night = on.map(|on| !on);
+                    // What Windows makes of it.
+                    self.later(Tick::Night, 1800);
+                } else {
+                    util::open("ms-settings:nightlight");
+                    self.say("Turn it on there once", "After that, you can control it from Gumdrop.");
+                }
+                self.dirty |= topic::VIEW;
+            }
+            Act::Seek(p, row) => {
+                // It would only show what is being looked for.
+                self.st.drafts.remove(&Field::Settings);
+                self.act(Act::Open(What::Settings(p)), at);
+                if row == "Animate panel content" {
+                    self.st.finer = true;
+                }
+                (self.st.led_to, self.reveal) = (Some(row).filter(|r| !r.is_empty()), true);
+                self.dirty |= topic::VIEW;
+                self.cancel(Tick::Sought);
+                self.after(Tick::Sought, 2600);
+            }
+            Act::MailOpen(_) | Act::MailSeen(..) | Act::MailStar(..) | Act::MailAll | Act::MailAway(..) | Act::MailBrowse(_) | Act::MailReply(_) | Act::MailOut | Act::MailLook | Act::MailMore | Act::MailFind | Act::MailUnfind => self.mail_act(a, at),
+            Act::MailLeave => self.mail_leave(),
+            Act::Piece(i) => {
+                self.st.piece = Some(i);
+                self.dirty |= topic::VIEW;
+            }
+            Act::Desk(d) => {
+                smooth_platform::desk::act(d);
+                self.st.desk = None;
+            }
+            Act::PieceStep(right) => {
+                if let Some(i) = self.st.piece {
+                    let mut b = self.st.cfg.bar.clone();
+                    b.take_apart();
+                    // Only those at the same edge are neighbours.
+                    let seen: Vec<_> = b.order.iter().copied().filter(|x| crate::layout::there(&self.st, *x) && b.edge_of(*x) == b.edge_of(i)).collect();
+                    b.step(i, right, |x| seen.contains(&x));
+                    self.set(|c| c.bar = b);
+                    self.dirty |= topic::VIEW;
+                }
+            }
+            Act::PieceEdge(e) => {
+                if let Some(i) = self.st.piece {
+                    self.set(|c| {
+                        c.bar.take_apart();
+                        c.bar.send(i, e);
+                    });
+                    self.dirty |= topic::VIEW;
+                }
+            }
+            Act::PieceSide(s) => {
+                if let Some(i) = self.st.piece {
+                    self.set(|c| {
+                        c.bar.take_apart();
+                        for x in c.bar.bubbles().into_iter().find(|b| b.contains(&i)).unwrap_or_default() {
+                            c.bar.sides.insert(x, s);
+                        }
+                    });
+                    self.dirty |= topic::VIEW;
+                }
+            }
+            Act::PhoneTab(_) | Act::PhoneAnswer(_) | Act::PhoneSend | Act::PhonePress(..) | Act::PhoneChat(_) | Act::PhoneNew | Act::PhoneSay(..) | Act::PhoneOpen(_) | Act::PhoneLine(..) | Act::PhoneStar(_) | Act::PhoneContacts | Act::PhoneGo | Act::PhoneCall(..) | Act::PhoneHold(_) | Act::PhoneKeys | Act::PhoneKey(_) | Act::PhoneClear | Act::PhoneMute(_) | Act::PhoneShow | Act::PhoneLook | Act::PhoneCheck => self.phone_act(a, at),
+            Act::Unfold(i) => {
+                let v = &mut self.st.unfolded;
+                match v.iter().position(|x| *x == i) {
+                    Some(at) => drop(v.remove(at)),
+                    None => v.push(i),
+                }
+                self.dirty |= topic::VIEW;
+            }
+            Act::LookCopy => {
+                let code = smooth_core::share::code(&self.st.cfg.look, self.st.dark, self.st.accent_now);
+                if self.copy(&code) {
+                    self.st.look_copied = true;
+                    self.cancel(Tick::Copied);
+                    self.after(Tick::Copied, 2200);
+                    self.dirty |= topic::VIEW;
+                }
+            }
+            Act::LookBack => {
+                if let Some(l) = self.st.look_before.take() {
+                    (self.st.mix, self.st.look_said) = (None, None);
+                    self.set(|c| c.look = *l);
+                }
             }
             Act::InkClear => self.dye(None),
             Act::InkPick => {
@@ -778,8 +960,14 @@ impl App {
             }
         }
     }
+    pub fn switch(&mut self, c: net::Cmd) {
+        self.switched += 1;
+        if !self.run.hands_off {
+            let _ = self.to.net.send(c);
+        }
+    }
     /// A click on something an app said: bring it forward. Unlike a click on its icon, this never puts it away.
-    fn show(&mut self, id: &str) {
+    pub fn show(&mut self, id: &str) {
         // On whatever screen it is.
         let all: Vec<isize> = self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd).is_some_and(|o| o == id)).map(|w| w.hwnd).collect();
         let Some(w) = smooth_core::tasks::to_show(&all, self.st.active) else {
@@ -788,6 +976,61 @@ impl App {
         self.close(false);
         self.poke(id, Poke::Hop(STEP));
         wins::activate(w);
+    }
+    /// A click on a notification leads where its program wants it to, such as to the chat it is about.
+    fn tell(&mut self, n: notify::Note) {
+        let (id, front) = (self.st.sender(&n), wins::foreground());
+        self.expect();
+        self.close(false);
+        // A window that stays where it is has to be brought. A program that is only starting would open two.
+        if self.st.wins.iter().any(|w| self.st.owner.get(&w.hwnd).is_some_and(|o| *o == id)) {
+            self.unanswered = Some((id.clone(), front));
+            self.later(Tick::Answer, 1000);
+        }
+        let link = self.link.clone();
+        util::thread("click", move || {
+            if !n.click.as_ref().is_some_and(|c| notify::clicked(&n.aumid, c)) {
+                link.send(crate::jobs::Msg::Unheard(id));
+            }
+        });
+    }
+    /// Files were let go over something on the bar.
+    pub fn hand_over(&mut self, id: &str, files: Vec<String>) {
+        use smooth_platform::shelf;
+        // Automatic checks do nothing to files.
+        if self.run.hands_off {
+            return;
+        }
+        let done = self.link.post(crate::jobs::Msg::Moved);
+        match extra(id) {
+            Some(Extra::Bin) => {
+                self.poke(id, Poke::Hop(STEP));
+                shelf::throw_away(files, done)
+            }
+            Some(Extra::Folder(to)) => {
+                // What is there already would only get a second copy.
+                let there = |f: &String| std::path::Path::new(f).parent().is_some_and(|p| p.as_os_str().eq_ignore_ascii_case(to.trim_end_matches('\\')));
+                let files: Vec<String> = files.into_iter().filter(|f| !there(f)).collect();
+                if !files.is_empty() {
+                    self.poke(id, Poke::Hop(STEP));
+                    shelf::copy_into(files, to.into(), done);
+                }
+            }
+            Some(Extra::Line | Extra::Space) => {}
+            None if id.eq_ignore_ascii_case(smooth_core::tasks::EXPLORER) => files.iter().take(1).for_each(|f| util::reveal(f)),
+            None => {
+                let exe = self.st.wins.iter().find(|w| self.st.owner.get(&w.hwnd).is_some_and(|o| o == id)).map(|w| w.exe.clone());
+                let exe = exe.or_else(|| self.st.app(id).map(|a| a.target.clone())).unwrap_or_default();
+                self.expect();
+                self.starts(id);
+                let (link, id) = (self.link.clone(), id.to_string());
+                util::thread("hand over", move || {
+                    if !shelf::open_with(&id, &exe, &files) {
+                        link.send(crate::jobs::Msg::Refused(id));
+                    }
+                });
+            }
+        }
     }
     fn launch(&mut self, id: String, admin: bool) {
         self.expect();
@@ -857,6 +1100,7 @@ impl App {
             Field::Search | Field::Filter | Field::Clips | Field::Settings | Field::NoteFind | Field::Line => {}
             Field::Calc => self.calc_done(),
             Field::Space => self.space_save(),
+            Field::Look => self.wear_code(&text),
             Field::Site => self.site_add(),
             Field::Book => {
                 let name = smooth_core::notes::book_name(&text);
@@ -920,9 +1164,15 @@ impl App {
                         }
                     });
                 } else if !text.is_empty() {
-                    self.say("That is not a calendar link", "It starts with webcal:// or https://");
+                    self.say("This is not a calendar link", "Calendar links start with webcal:// or https://.");
                 }
             }
+            Field::MailAddress => self.set_field(Some(Field::MailPassword)),
+            Field::MailPassword => self.mail_sign_in(),
+            Field::Reply => {}
+            Field::PhoneReply => self.act(Act::PhoneSend, self.keyboard()),
+            Field::PhoneFind => self.act(Act::PhoneGo, self.keyboard()),
+            Field::MailFind => self.act(Act::MailFind, self.keyboard()),
             Field::Limits => {
                 // Explorer copies paths in quotes.
                 let from = text.trim().trim_matches('"').to_string();
@@ -937,10 +1187,10 @@ impl App {
                         }
                     });
                 } else if !from.is_empty() {
-                    self.say(tr("There is no such file"), &from);
+                    self.say(tr("File not found"), &from);
                 }
             }
-            Field::Name | Field::Font | Field::Github | Field::CallKeys | Field::Hex | Field::Theme => self.set_field(None),
+            Field::Name | Field::Font | Field::Github | Field::CallKeys | Field::MailSign | Field::Hex | Field::Theme => self.set_field(None),
             Field::Folder => self.set_field(Some(Field::Search)),
         }
     }
@@ -950,6 +1200,7 @@ impl App {
         let t = self.st.draft(f).trim().to_string();
         match f {
             Field::Name => self.set(|c| c.general.name = t),
+            Field::MailSign => self.set(|c| c.mail.signature = t.chars().take(200).collect()),
             Field::Theme => {
                 if let (Some(Mix::Theme(i)), false) = (self.st.mix, t.is_empty()) {
                     self.set(|c| {
@@ -975,7 +1226,7 @@ impl App {
                 } else {
                     let old = self.st.cfg.bar.call_keys.clone();
                     self.st.drafts.insert(f, TextBox::new(&old));
-                    self.say("Those keys do not work here", "Write them like Ctrl+Shift+M or F13");
+                    self.say("This shortcut can't be used", "Use a format such as Ctrl+Shift+M or F13.");
                 }
             }
             Field::Folder => {
@@ -1031,12 +1282,37 @@ impl App {
         });
         self.dirty |= topic::VIEW;
     }
+    /// Put on the look in a code from somebody else. There is a way back.
+    pub fn wear_code(&mut self, text: &str) {
+        use smooth_core::share::{read, Wrong};
+        match read(text) {
+            Ok(l) => {
+                self.set_field(None);
+                self.st.mix = None;
+                if self.st.look_before.is_none() {
+                    self.st.look_before = Some(Box::new(self.st.cfg.look.clone()));
+                }
+                self.set(|c| l.wear(&mut c.look));
+                self.st.drafts.remove(&Field::Look);
+                self.st.look_said = Some(Ok(()));
+            }
+            Err(e) => {
+                self.st.look_said = Some(Err(match e {
+                    Wrong::Nothing if text.trim().is_empty() => "Paste a code first.",
+                    Wrong::Nothing => "This is not a valid code. Codes start with GUMDROP-.",
+                    Wrong::Damaged => "The code is incomplete. Copy the entire code.",
+                    Wrong::Newer => "This code requires a newer version of Gumdrop.",
+                }))
+            }
+        }
+        self.dirty |= topic::VIEW;
+    }
     /// Settings from a file, or the usual ones.
     pub fn adopt(&mut self, new: smooth_core::config::Config) {
         self.st.mix = None;
         self.set(|c| *c = new);
         let c = &self.st.cfg;
-        for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::CallKeys, &c.bar.call_keys)] {
+        for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::CallKeys, &c.bar.call_keys), (Field::MailSign, &c.mail.signature)] {
             self.st.drafts.insert(f, TextBox::new(t));
         }
         self.dirty |= topic::ALL;

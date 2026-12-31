@@ -52,8 +52,9 @@ fn tiles_height(st: &State) -> f32 {
     (rows * (high + between) - between).max(0.0) + PAGER
 }
 /// The switches and the sliders above them.
-fn top_height(d: Design, sliders: f32) -> f32 {
+fn top_height(d: Design, upright: bool, sliders: f32) -> f32 {
     match d {
+        _ if upright => TALL + 12.0,
         Design::Classic => 2.0 * 62.0 + 8.0 + 12.0 + sliders * 48.0,
         Design::Bubble => ROUND + 10.0 + sliders * 56.0 + 4.0,
         Design::Equalizer => TALL + 12.0,
@@ -115,7 +116,7 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
             let sliders = 1.0 + brightness(st, ctx).is_some() as u8 as f32;
             let n = tray(st).len().div_ceil(TRAY_COLS) as f32;
             let tiles = if st.mixer { mixer_height(st) } else { tiles_height(st) };
-            PAD * 2.0 + top_height(d, sliders) + tiles + if n > 0.0 { 28.0 + n * 42.0 + 8.0 } else { 0.0 } + 36.0
+            PAD * 2.0 + top_height(d, st.cfg.bar.upright, sliders) + tiles + if n > 0.0 { 28.0 + n * 42.0 + 8.0 } else { 0.0 } + 36.0
         }
         Quick::Wifi | Quick::Bluetooth => 440.0,
         Quick::Tray => (PAD * 2.0 + 48.0 + tray(st).len().max(1) as f32 * 46.0).min(500.0),
@@ -306,8 +307,9 @@ fn small(ui: &mut Ui, r: Rect, glyph: char, label: &str, on: Option<bool>, act: 
         }
     }
     let tip = (ui.d == Design::Compact).then(|| label.to_string());
+    let circle = (ui.d == Design::Bubble).then(|| rect(r.cx() - 24.0, r.y, 48.0, 48.0));
     let s = ui.spot(r, label, q, act);
-    s.tip = tip;
+    (s.tip, s.lit) = (tip, circle);
     if let Some(v) = on {
         s.role = Role::Toggle(v);
     }
@@ -421,11 +423,14 @@ fn main(ui: &mut Ui, mut a: Rect) {
         ui.slider(r, volume, Some(volume_glyph(st)), tr("Volume"), Slide::Volume);
         a.cut_top(gap);
     };
-    match ui.d {
+    let upright = st.cfg.bar.upright;
+    let d = ui.d;
+    match if upright { Design::Equalizer } else { d } {
         Design::Equalizer => {
             let mut r = a.cut_top(TALL);
             let n = 1 + light.is_some() as usize;
-            let mut tall = r.cut_right(76.0 * n as f32 + 8.0 * (n - 1) as f32).columns(n, 8.0).into_iter();
+            let one = if d == Design::Compact { 50.0 } else { 76.0 };
+            let mut tall = r.cut_right(one * n as f32 + 8.0 * (n - 1) as f32).columns(n, 8.0).into_iter();
             r.cut_right(8.0);
             if let (Some((v, s)), Some(q)) = (light, (n > 1).then(|| tall.next()).flatten()) {
                 ui.tall_slider(q, v, g::SUN, tr("Brightness"), s);
@@ -434,7 +439,8 @@ fn main(ui: &mut Ui, mut a: Rect) {
                 ui.tall_slider(q, volume, volume_glyph(st), tr("Volume"), Slide::Volume);
             }
             for l in &all {
-                wide(ui, r.cut_top(50.0), l);
+                let q = r.cut_top(50.0);
+                wide(ui, q, l);
                 r.cut_top(8.0);
             }
             a.cut_top(12.0);
@@ -519,7 +525,7 @@ fn main(ui: &mut Ui, mut a: Rect) {
         }
     }
     // Whatever was drawn above, the rest begins where the size of the panel says so.
-    a = rect(full.x, full.y + top_height(ui.d, 1.0 + brightness(st, ui.ctx).is_some() as u8 as f32), full.w, 0.0);
+    a = rect(full.x, full.y + top_height(ui.d, st.cfg.bar.upright, 1.0 + brightness(st, ui.ctx).is_some() as u8 as f32), full.w, 0.0);
     a.h = full.bottom() - a.y;
 
     let label = tr("Volume mixer");
@@ -551,7 +557,7 @@ fn main(ui: &mut Ui, mut a: Rect) {
     ui.icon_button(foot.cut_right(36.0), g::POWER, tr("Power"), Act::Open(What::Menu(Menu::Power)));
     ui.icon_button(foot.cut_right(36.0), g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General)));
     ui.icon_button(foot.cut_right(36.0), g::LOCK, tr("Lock"), Act::Session(Session::Lock));
-    if matches!(ui.d, Design::Equalizer | Design::Poster) {
+    if upright || matches!(ui.d, Design::Equalizer | Design::Poster) {
         mixer(ui, foot.cut_right(36.0));
     }
     if let Some(b) = &st.battery {
@@ -566,6 +572,33 @@ fn main(ui: &mut Ui, mut a: Rect) {
     }
 }
 
+const HOTSPOT: &str = smooth_platform::hotspot::PAGE;
+const VPN: &str = smooth_platform::vpn::PAGE;
+const AIRPLANE: &str = "ms-settings:network-airplanemode";
+/// Lets go of the VPN that is connected, or connects the only one there is. Of several, Windows has the list.
+fn dial(n: &smooth_platform::net::Net) -> (char, &'static str, Option<bool>, Act) {
+    if let Some((_, on)) = &n.dialing {
+        return (g::VPN, "VPN …", Some(*on), Act::None);
+    }
+    let on = n.vpns.iter().find(|v| v.connected);
+    let act = match (on, &n.vpns[..]) {
+        (Some(v), _) => Act::Vpn(v.name.clone(), false),
+        (None, [v]) => Act::Vpn(v.name.clone(), true),
+        _ => Act::Url(VPN.into()),
+    };
+    (g::VPN, "VPN", (!n.vpns.is_empty()).then_some(on.is_some()), act)
+}
+/// The page of Windows about it, on a right click.
+fn behind(t: Tile) -> Option<&'static str> {
+    Some(match t {
+        // How warm it is and when it comes by itself.
+        Tile::NightLight => "ms-settings:nightlight",
+        Tile::Vpn => VPN,
+        Tile::Hotspot => HOTSPOT,
+        Tile::Airplane => AIRPLANE,
+        _ => return None,
+    })
+}
 /// A small button: its picture, its name, whether it is on, and what it does.
 fn shortcut(ui: &Ui, t: Tile) -> (char, &'static str, Option<bool>, Act) {
     let (st, c) = (ui.st, ui.c);
@@ -579,11 +612,11 @@ fn shortcut(ui: &Ui, t: Tile) -> (char, &'static str, Option<bool>, Act) {
             Act::Set(Rc::new(move |c| c.look.flip(dark)))
         }),
         Tile::Screenshot => (g::PICTURE, tr("Screenshot"), None, url("ms-screenclip:")),
-        Tile::Picker => (g::PICKER, tr("Colour picker"), None, Act::ColorPicker),
-        Tile::NightLight => (g::NIGHT, tr("Night light"), None, url("ms-settings:nightlight")),
+        Tile::Picker => (g::PICKER, tr("Color picker"), None, Act::ColorPicker),
+        Tile::NightLight => (g::NIGHT, tr("Night light"), st.night, Act::NightLight),
         Tile::Cast => (g::CAST, tr("Cast"), None, url("ms-settings-connectabledevices:devicediscovery")),
         Tile::Access => (g::ACCESS, tr("Accessibility"), None, url("ms-settings:easeofaccess")),
-        Tile::Look => (g::BRUSH, "Look", None, Act::Open(What::Settings(Page::Look))),
+        Tile::Look => (g::BRUSH, "Appearance", None, Act::Open(What::Settings(Page::Look))),
         Tile::Notes => (g::EDIT, "Notes", None, Act::Open(What::Notes)),
         Tile::Calculator => (g::CALC, "Calculator", None, Act::Open(What::Calc)),
         Tile::Spaces => (g::WINDOW, "Spaces", None, Act::Open(What::Spaces)),
@@ -597,6 +630,11 @@ fn shortcut(ui: &Ui, t: Tile) -> (char, &'static str, Option<bool>, Act) {
         Tile::Explorer => (g::FOLDER, "Files", None, url("explorer.exe")),
         Tile::Weather => (g::SUN, tr("Weather"), None, if st.weather.is_some() { Act::Open(What::Weather) } else { Act::Open(What::Settings(Page::Feeds)) }),
         Tile::Sleep => (g::MOON, tr("Sleep"), None, Act::Session(Session::Sleep)),
+        // Where there is nothing to switch, these lead to the page Windows has for it.
+        Tile::Vpn => dial(&st.net),
+        Tile::Hotspot => (g::HOTSPOT, "Hotspot", st.net.hotspot, st.net.hotspot.map_or(url(HOTSPOT), |on| Act::Hotspot(!on))),
+        Tile::Airplane => (g::PLANE, "Airplane mode", st.net.airplane, st.net.airplane.map_or(url(AIRPLANE), |on| Act::Airplane(!on))),
+        Tile::Displays => (g::SCREEN, "Displays", None, url("ms-settings:display")),
     }
 }
 
@@ -609,10 +647,10 @@ fn shortcuts(ui: &mut Ui, mut a: Rect) {
     // To the left what changes them, to the right the way on. With a single page there is no way on.
     let pen = rect(foot.x, foot.y - 2.0, 24.0, 22.0);
     ui.p.icon(g::EDIT, pen, 10.5, c.faint);
-    ui.spot(pen, "Choose these buttons", 8.0, Act::Choosing).tip = Some("Choose these buttons".into());
+    ui.spot(pen, "Edit buttons", 8.0, Act::Choosing).tip = Some("Edit buttons".into());
     if all.is_empty() {
-        ui.text("Add small buttons", rect(foot.x + 30.0, foot.y, 200.0, foot.h), 12.0, 400, c.dim);
-        ui.spot(rect(foot.x + 26.0, foot.y - 2.0, 130.0, 22.0), "Add small buttons", 8.0, Act::Choosing);
+        ui.text("Add buttons", rect(foot.x + 30.0, foot.y, 200.0, foot.h), 12.0, 400, c.dim);
+        ui.spot(rect(foot.x + 26.0, foot.y - 2.0, 130.0, 22.0), "Add buttons", 8.0, Act::Choosing);
     }
     if n > 1 {
         let wide = 18.0 + (n - 1) as f32 * 11.0;
@@ -636,6 +674,9 @@ fn shortcuts(ui: &mut Ui, mut a: Rect) {
             let Some(t) = it.next() else { break 'all };
             let (gl, l, on, act) = shortcut(ui, *t);
             small(ui, r, gl, l, on, act);
+            if let (Some(page), Some(s)) = (behind(*t), ui.out.spots.last_mut()) {
+                s.alt = Act::Url(page.into());
+            }
         }
         a.cut_top(between);
     }
@@ -655,7 +696,7 @@ fn choose(ui: &mut Ui, mut a: Rect) {
             ui.text("Add more", a.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
         }
         if there && list.is_empty() {
-            ui.text("None. Add some below", a.cut_top(CELL).inset(4.0, 0.0), 12.5, 400, c.dim);
+            ui.text("No buttons. Add some below.", a.cut_top(CELL).inset(4.0, 0.0), 12.5, 400, c.dim);
         }
         for row in list.chunks(4) {
             for (t, r) in row.iter().zip(a.cut_top(CELL).columns(4, gap)) {
@@ -697,7 +738,7 @@ fn wifi(ui: &mut Ui, mut a: Rect) {
         ui.empty(rect(a.x, a.y, a.w, a.h - 40.0), g::PLACE, tr("Windows hides the network list"), tr("Allow location access for desktop apps"));
         ui.button(rect(a.cx() - 90.0, a.bottom() - 110.0, 180.0, 34.0), None, tr("Open settings"), Kind::Normal, Act::Url("ms-settings:privacy-location".into()));
     } else if st.net.networks.is_empty() {
-        ui.empty(a, g::WIFI[4], tr("Looking for networks…"), "");
+        ui.empty(a, g::WIFI[4], tr("Searching for networks…"), "");
     } else {
         let ask = st.wifi_ask.is_some() as u8 as f32 * 46.0;
         ui.out.body = Some((a, st.net.networks.len() as f32 * 48.0 + ask));
@@ -727,7 +768,7 @@ fn power(ui: &mut Ui, mut a: Rect) {
         let mut r = a.cut_top(64.0);
         a.cut_top(12.0);
         ui.card(r);
-        r = r.inset(16.0, 0.0);
+        r = r.inset(ui.side(r.h, 16.0), 0.0);
         let ring = r.cut_left(44.0);
         let col = if b.percent <= 15 && !b.plugged { c.bad } else { c.good };
         ui.p.ring(ring.cx(), ring.cy(), 18.0, 4.5, b.percent as f32 / 100.0, col, c.track);
@@ -851,12 +892,21 @@ fn mixer_height(st: &State) -> f32 {
     28.0 + session_height(st) + 12.0
 }
 
-fn sessions(ui: &mut Ui, mut a: Rect) {
-    let (st, c) = (ui.st, ui.c);
-    if st.sound.sessions.is_empty() {
+type Heard = (smooth_platform::audio::Session, String, String);
+/// All but the player whose volume is above them already.
+pub(super) fn beside_player(st: &State) -> Vec<Heard> {
+    let own = st.track.as_ref().and_then(|_| st.player_sound()).map(|s| st.family(&s.exe)).unwrap_or_default();
+    st.mixer().into_iter().filter(|m| !own.contains(&m.0.exe)).collect()
+}
+fn sessions(ui: &mut Ui, a: Rect) {
+    volumes(ui, a, ui.st.mixer())
+}
+pub(super) fn volumes(ui: &mut Ui, mut a: Rect, all: Vec<Heard>) {
+    let c = ui.c;
+    if all.is_empty() {
         ui.text(tr("Nothing is playing"), a.cut_top(40.0).inset(4.0, 0.0), 13.0, 400, c.faint);
     }
-    for (s, name, icon) in st.mixer() {
+    for (s, name, icon) in all {
         let mut r = a.cut_top(50.0).inset(4.0, 2.0);
         let i = r.cut_left(32.0).center(28.0, 28.0);
         if icon.is_empty() {

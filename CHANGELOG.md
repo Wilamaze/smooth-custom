@@ -1,7 +1,266 @@
 # Changes
 
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
-those who use Smooth: what they will notice, in plain words.
+those who use Gumdrop: what they will notice, in plain words.
+
+## 5.0.0
+
+Smooth is now Gumdrop, with a new name and a new logo. You can place every part of the bar where you want it, call and text from your iPhone by name, and find settings faster. Your existing settings do not change.
+
+### New
+
+- **Bubbles on any side.** Put some parts at the top, some at the bottom, and some at the sides. Drag a bubble across the screen, or select it in the small screen under Arrange. Find it under Settings › Bar › Arrange.
+- **One bar.** Shows everything on one connected bar instead of separate bubbles. Find it under Settings › Bar › Style.
+- **Movable parts.** Move the weather, clock, settings button, power button, and quick settings icons into any bubble, or give each one its own. Find it under Settings › Bar › Arrange.
+- **Desktop menu.** Right-click the desktop for icon size, sorting, new folders, and display settings. Hold Shift for the Windows menu. Find it under Settings › General › Desktop menu.
+- **Pointer.** Rounded pointers in white, black, or your accent color, in three sizes. The springy pointer leans as you move it. It is off until you choose one, and your Windows pointer returns when Gumdrop closes. Find it under Settings › Appearance › Pointer.
+- **Call by name.** Press Win+Alt+P, type part of a name, and press Enter. It finds contacts even with a small typo and remembers which number you use. Find it under Settings › iPhone › Calls.
+- **Call controls.** See the caller and the time, and mute, use the keypad, move the call to your iPhone, or hang up. Win+Alt+A answers a call, and Win+Alt+X declines or ends it.
+- **Favorites and recent calls.** Select the star next to a contact to keep it at the top. Contacts also appear when you search in Start.
+- **New message.** Search for a contact and write to them, even without an earlier chat. Find it under Settings › iPhone › Messages.
+- **Unread filter and stars.** Show only unread mail, mark all messages as read, and star the important ones.
+- **Quick buttons.** Choose up to three buttons for each message: archive, delete, read, or star. Find it under Settings › Mail › Quick buttons.
+- **Mark as read.** Choose when a message counts as read: when you open it, after 3 seconds, or only when you say so. Find it under Settings › Mail › Mark as read.
+- **Compact list and signature.** Fit more messages in the mail panel, and add a signature to your replies. Find both under Settings › Mail.
+
+### Improved
+
+- **Simpler settings.** Related settings now share one row, and pages are shorter. Everything is still there.
+- **Faster response.** Clicks, menus, and panels react sooner. The Alt+Tab pictures move on springs, and the selected window stands out more.
+- **Phone Link stays hidden.** Its window never appears by itself, and its banners and sounds are off while Gumdrop is running. They return when you close Gumdrop. Find it under Settings › iPhone › Silence Phone Link.
+- **Clear iPhone messages.** If something does not work, the panel names the cause and has a button to fix it. A call or message is never sent twice.
+- **Rounder corners.** Text and buttons keep the right distance from the edge, however round your panels are.
+- **New installations.** Apps are grouped like in a dock and codes from email are on from the start. If you update, turn them on yourself under Settings › Apps & Widgets › Group apps and Settings › Mail › Codes from email.
+
+### Removed
+
+- **Number pad for new calls.** Calls now start with a name or number in the search field. The keypad appears during a call.
+
+### Good to know
+
+- The iPhone features work through Phone Link, which you pair with your iPhone once. They need English as the Windows language and are still new. If something does not work, run Settings › iPhone › Test the connection.
+- The program file is still called smooth.exe and your settings stay in the same place, so updates keep working.
+
+## 4.0.0
+
+Use your iPhone from the bar through Phone Link, and find, refresh, and search your mail more easily. The iPhone panel and codes from email are off until you turn them on. Your existing settings do not change.
+
+### New
+
+- **iPhone panel.** Shows the notifications of your iPhone grouped by app, with a button on the bar for the connection and battery. Phone Link keeps running in the background. Install Phone Link and pair your iPhone there once, then turn it on. Find it under Settings › iPhone › Use iPhone.
+- **Replies and calls on the bar.** When Phone Link offers a reply field for a message, you can answer it in Smooth. Incoming calls show the Accept and Decline buttons of Phone Link. Find it under Settings › iPhone › Replies and actions.
+- **Messages.** An early version that shows recent chats and sends messages through the Phone Link window while it stays out of sight. It says "Sent" only when the message appears in the chat, and never sends twice. Requires Phone Link in English and is off until you turn it on. Find it under Settings › iPhone › Messages.
+- **Dialer.** Enter a number and start the call. The call itself opens in Phone Link, where you can mute and hang up. Find it under Settings › iPhone › Dialer.
+- **Recent photos.** Opens your newest photos if iCloud for Windows saves them on this PC. Find it under Settings › iPhone › Recent photos.
+- **Muted apps and hidden previews.** Mute an iPhone app with the bell next to its name, or show only app names on the bar. Find it under Settings › iPhone › Hide previews.
+- **Phone Link check.** Saves a report that shows which features work on your PC. It contains no names, numbers, or messages. Find it under Settings › iPhone › Check Phone Link.
+- **Codes from email.** Shows a sign-in code from a new message on the bar, so you can copy it with one click. It checks the whole inbox, on this PC only. Find it under Settings › Mail › Codes from email.
+- **Search all mail.** The search field in the mail panel finds messages in your whole mailbox, including archived ones.
+
+### Improved
+
+- **Refresh mail.** A button at the top of the mail panel checks for new messages and shows when the list was last updated.
+- **More messages.** The mail panel loads older messages when you scroll to the end. It was limited to the newest 40.
+- **Primary and All mail.** Switch between them directly in the mail panel. Find it under Settings › Mail › Show.
+
+## 3.4.0
+
+Read and answer your Gmail from the bar, arrange apps in groups like in a dock, and open settings directly from the patch notes. Mail and app groups are off until you turn them on. Your existing settings do not change.
+
+### New
+
+- **Mail.** Shows your Gmail inbox. Read, reply, archive, delete, or mark messages as read without opening a browser. A button on the bar shows the number of unread messages, and Win+Alt+M opens the panel. You sign in with a Google app password, which requires 2-Step Verification. Find it under Settings › Mail.
+- **New mail notifications.** Shows the sender and subject for a moment when new mail arrives. Find it under Settings › Mail.
+- **Private by design.** Smooth connects directly to Gmail, and only after you add an account. Pictures in messages are never loaded, so senders can't tell that you opened them. Your app password is encrypted by Windows, and messages are not saved to the disk.
+- **App groups.** Pinned apps come first, then other open apps, then folders and the Recycle Bin, with a line between each group. Drag an open app over the line to pin or unpin it. Find it under Settings › Apps & Widgets › Group apps.
+- **Spacers.** Add empty space between apps to form your own groups. Find it under Settings › Apps & Widgets › Spacer.
+- **Open buttons in the patch notes.** Select Open next to a change to go straight to its setting. The option is highlighted for a moment.
+
+### Improved
+
+- **App shortcuts.** Win+1 to Win+9 no longer count dividers between apps.
+
+## 3.3.0
+
+The bar can now be placed on any side of the screen. All settings and the patch notes were rewritten to be easier to understand. Your existing settings do not change.
+
+### New
+
+- **Left and right position.** The bar can stand on the left or right edge of the screen. Apps, clock, and widgets switch to a narrow layout, and panels open next to the bar. Find it under Settings › Bar › Position on screen.
+
+### Improved
+
+- **Clearer settings.** Every option has a short name and, where needed, one sentence that says what it does. Options that belong together are grouped.
+- **Detailed patch notes.** Each change now has a name, an explanation, and the place where you can find it. Every version shows its release date. Find it under Settings › Patch Notes.
+- **Privacy page.** Lists what stays on your PC and what goes online. Find it under Settings › Privacy.
+- **Messages and menus.** Notifications, menus, and the welcome screen use the same plain wording as the settings.
+
+## 3.2.0
+
+Your choices stay as they are. Apart from the fuller menus, what is new is off until you switch it on.
+
+### New
+
+- A right-click on an app on the bar shows what the app offers itself: a private window in browsers, your folders in the file explorer, and
+  the files it opened last. What you seldom need is behind "More…". It can be switched off under Apps and widgets.
+- The music can have a panel of its own, with a large cover, what else plays and how loud each app is. A click on the song opens it, and
+  the home panel then has no player. Choose "Music" at "A click on the song opens", under Start and home.
+- Icons can wear badges, such as the number of unread messages, and show how far a copy or a download is. Under Apps and widgets.
+- The banners of Windows can stay away while Smooth shows your notifications. Calls, alarms and reminders keep theirs. Under Notifications.
+- Notifications can stay quiet while your screen is shared or recorded, or on a projector. Under Notifications.
+- A finished download can wait in the pill for a moment, to be opened or dragged where you need it. Under Notifications.
+- Copy the text in a screenshot or another picture. Windows reads it on your PC, and nothing is sent anywhere.
+- The small buttons for airplane mode, the hotspot and the VPN switch these now. Before, they only opened the settings of Windows.
+- Hibernate is in the power menu, on PCs where Windows can do it.
+
+### Fixed
+
+- Smooth no longer keeps Windows writing to the disk while there are notifications. That could be a lot within minutes.
+- Notifications that have run out, or were only meant until the last restart, are no longer listed.
+- A click on a notification of Discord, and of many other programs, leads to the chat it is about. Until now it only brought the window.
+- Sleep works on PCs with Modern Standby.
+- Alt+Tab goes by which window you used last. One that stays on top no longer comes first, and one you just minimized comes back first.
+- Store games in full screen are on the bar and in Alt+Tab, and some overlays no longer make the bar go away.
+
+## 3.1.1
+
+### New
+
+- A power button next to the clock, to lock the PC, let it sleep, sign out, restart or shut down. Off until you switch it on under Apps and widgets.
+
+### Changed
+
+- The Recycle Bin on the bar always takes files that are dropped on it. Until now that needed "Drop files on apps", and without it they went to the stash.
+
+## 3.1.0
+
+More to choose from. Nobody's settings change, and everything new is off until you switch it on.
+
+### New
+
+- Panels can fill in a wave: the panel opens first, and what is on it follows from the edge of the screen. Under Appearance, Fine-tuning.
+- The home panel in tiles: a ring for the timer, your to-dos, rings for memory, processor, disk and AI limits, and your week.
+- Notifications can slide in at the corner of the screen, with a ring that shows how long they stay. They wait while you point at them.
+- A part of the bar for notifications: who has sent something and how many there are. A click lists them.
+- The clock can be a part of its own, apart from the quick settings, so that each goes where you like.
+- Buttons for the search and for the Task View of Windows next to Start.
+- Tall, upright sliders for volume and brightness in quick settings, in every style.
+- The large player in the colour of the album cover.
+- During a call in Discord, small bars that move while you or the others speak.
+- Four more small buttons for quick settings: VPN, hotspot, airplane mode and displays. They open the page of Windows.
+
+## 3.0.0
+
+This version is about making the bar your own. Nobody's settings change, and everything new is off until you switch it on.
+
+### Changed
+
+- The settings are tidier: what belongs together is on one card, pages are in groups, small words are easier to read, and nothing is there twice. "Bar" is where it is and when it hides, "Apps and widgets" is what is on it, and "Start and home" are one page.
+- Buttons, fields and choices have corners that fit their size, in all panels. Styles that are square or round stay that way, and so do the corners you chose.
+
+### New
+
+- Parts of the bar can each go to the left, the middle or the right, or stay anywhere you drag them. When the apps grow, the others stay where they are.
+- The space between parts can be changed, with thin lines in it if you like.
+- Folders on the bar: a click shows the newest files, to open or to drag somewhere.
+- The Recycle Bin on the bar, which shows whether there is something in it, and dividers between groups of apps.
+- Drop files on an app to open them there, on a folder to copy them, on the Recycle Bin to delete them.
+- Drag an app off the bar to remove it.
+- When the bar hides by itself it can wait before it goes and before it comes back.
+- Win+Alt+H takes the bar away, notifications included, and brings it back.
+- Four ways for icons next to the pointer to grow along.
+- The weather next to the clock can be switched off.
+
+## 2.6.2
+
+### Changed
+
+- Sharing a look is clearer. The code of your own look stands in a box with a Copy button. For the code of a friend there is a second box: paste it, press Apply, and Smooth says whether it worked. Back to mine is still there.
+- When Windows has its transparency effects switched off, all panels stay solid. Appearance says so now, with a button to that page in Windows.
+
+### Fixed
+
+- An open version in the patch notes has some room between its title and what is below.
+
+## 2.6.1
+
+### New
+
+- Patch notes in the settings, above About: every version with the main things it brought, some with a picture. Each one opens and closes with a click, and at the top there is a short overview for anybody who is new to Smooth.
+
+## 2.6.0
+
+### New
+
+- The Night light button in quick settings turns it on and off, and shows whether it is on. A right-click opens the page in Windows settings, where you choose how warm it is.
+- Share your look: in Settings, Appearance you can copy a short code with your style and colours and send it to a friend. They copy it and press Paste code. Nothing else is in it, and one click brings your own look back.
+- Drag the folders in Start into any order. The others make room while you move one.
+
+## 2.5.1
+
+### Changed
+
+- The emoji, kaomoji and GIFs that came with 2.5.0 are gone again, and Win+. opens the panel of Windows as before. Everything is as it was in 2.4.4, but for the volume.
+
+### Fixed
+
+- One notch of the wheel changes the volume by what the settings say: over the clock, over music and over the icon of an app.
+
+## 2.5.0
+
+### New
+
+- Emoji, kaomoji and GIFs, under Win+. or behind the new button next to the clipboard search. Type what you look for, press Enter or click, and it lands where you were writing. A right-click collects several. What you used last comes first, and the hand at the end of the row changes the skin tone.
+- GIFs come from KLIPY, which wants a key. It is free, takes a minute, and you enter it once. Until you do, nothing is asked there. In Settings, Shortcuts you can give Win+. back to Windows.
+
+### Fixed
+
+- One notch of the wheel changes the volume by what the settings say. Over music and over apps it was always 8 percent.
+
+## 2.4.4
+
+### New
+
+- Leave a call from the bar: a red button next to the microphone and the headphones, and a larger one in the panel of the call. It presses the button of Discord itself, also while that is minimized. Discord has to be in English for it.
+- The settings can be pulled to another screen, also to one without a bar.
+
+### Better
+
+- Pointing at the song opens the pill itself into the player instead of a window above it. A click on the song makes it the whole home panel. With Floating panels switched on it floats like the others.
+
+## 2.4.3
+
+### Fixed
+
+- What lights up on the bar has the corners of the bar, however round or square you made it.
+- The play button, the days of the calendar and the round buttons in quick settings no longer get a square behind them.
+
+## 2.4.2
+
+### Fixed
+
+- What lights up under the pointer always has the shape of what it lies on: round on a round cover, square where you made everything square.
+- With square corners the small choices in the settings are square, too.
+- The shadow of a window has the same corners as the window.
+- The button to enlarge the music works in the small player above the bar as well. It opens the home panel with the large cover.
+- In the player the icons line up with the time below them.
+
+## 2.4.1
+
+### Better
+
+- Icons grow under the pointer the way they did in 1.3, right with your hand. The bar grows around them, so no icon ever sticks out of it, and there is no box behind them any more. Settings, under Bar, has one switch for each instead of three sizes. If you had them off, they are on again after this update.
+- The bar is lighter to move over: going from app to app no longer paints it again, and every panel has fewer layers to draw.
+- Appearance is simpler. Colours are pictures with plain names, "Same as Windows" is one of them, and each brings its accent along. Auto takes you back to that accent. Solid, Frosted and Liquid are one choice now.
+- Liquid glass is clearer and has no outline.
+
+### New
+
+- Start shows the picture of your Windows account instead of a letter, if you have one.
+
+### Fixed
+
+- The song that plays is no longer listed a second time in the player and the home panel.
 
 ## 2.4.0
 

@@ -56,6 +56,15 @@ pub struct Release {
     pub page: String,
 }
 
+/// The project may be called by its old or its new name: once it is renamed, GitHub answers with the new one.
+fn names(repo: &str) -> Vec<String> {
+    const BOTH: [&str; 2] = ["smooth-custom", "gumdrop"];
+    match repo.split_once('/') {
+        Some((who, name)) if BOTH.contains(&name) => BOTH.map(|n| format!("{who}/{n}")).to_vec(),
+        _ => vec![repo.to_string()],
+    }
+}
+
 /// The answer of `/repos/…/releases/latest`. A release that lacks anything needed to check the file is none.
 pub fn read(json: &str) -> Option<Release> {
     read_from(json, REPO)
@@ -80,9 +89,11 @@ pub fn read_from(json: &str, repo: &str) -> Option<Release> {
         sum: digest.strip_prefix("sha256:")?.into(),
         page: text(&v, "html_url"),
     };
-    let ours = r.url.starts_with(&format!("https://github.com/{repo}/releases/download/"))
-        && r.api.starts_with(&format!("https://api.github.com/repos/{repo}/releases/assets/"))
-        && r.page.starts_with(&format!("https://github.com/{repo}/releases/"));
+    let ours = names(repo).iter().any(|repo| {
+        r.url.starts_with(&format!("https://github.com/{repo}/releases/download/"))
+            && r.api.starts_with(&format!("https://api.github.com/repos/{repo}/releases/assets/"))
+            && r.page.starts_with(&format!("https://github.com/{repo}/releases/"))
+    });
     let whole = r.sum.len() == 64 && r.sum.bytes().all(|b| b.is_ascii_hexdigit()) && (1..=LARGEST).contains(&r.size);
     (ours && whole).then_some(r)
 }
@@ -211,6 +222,25 @@ mod tests {
         for repo in ["someone/smooth", ""] {
             assert_eq!(read_from(&serde_json::json!({"tag_name": "v9.9.9", "assets": []}).to_string(), repo), None);
         }
+    }
+    #[test]
+    fn a_new_name_is_still_ours() {
+        let from = |name: &str, repo: &str| {
+            let v = serde_json::json!({
+                "tag_name": "v5.0.1", "html_url": format!("https://github.com/{name}/releases/tag/v5.0.1"), "body": "",
+                "assets": [{
+                    "name": "smooth.exe", "size": 3000000, "digest": format!("sha256:{}", "a".repeat(64)),
+                    "url": format!("https://api.github.com/repos/{name}/releases/assets/1"),
+                    "browser_download_url": format!("https://github.com/{name}/releases/download/v5.0.1/smooth.exe"),
+                }],
+            });
+            read_from(&v.to_string(), repo).is_some()
+        };
+        for (a, b) in [("me/smooth-custom", "me/gumdrop"), ("me/gumdrop", "me/smooth-custom"), ("me/gumdrop", "me/gumdrop")] {
+            assert!(from(a, b), "{a} for {b}");
+        }
+        // The same name with somebody else, or another project of the same person.
+        assert!(!from("you/gumdrop", "me/gumdrop") && !from("me/gumdrop-2", "me/gumdrop") && !from("me/smooth", "me/smooth-custom"));
     }
     #[test]
     fn told_once() {

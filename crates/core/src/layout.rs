@@ -1,6 +1,69 @@
 //! Where the islands go: side by side, the whole row in the middle of the screen.
 
+use crate::config::Edge;
 use crate::{rect, Rect};
+
+/// A place as the bar sees it: where along the bar it begins and how long it is, how far from the edge of the screen it
+/// begins and how deep it reaches into it. For a bar that lies those are a width and a height, for an upright one the
+/// other way round.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Seat {
+    pub at: f32,
+    pub len: f32,
+    pub off: f32,
+    pub deep: f32,
+}
+impl Seat {
+    pub fn end(self) -> f32 {
+        self.at + self.len
+    }
+    pub fn middle(self) -> f32 {
+        self.at + self.len / 2.0
+    }
+    /// How far from the edge it ends.
+    pub fn far(self) -> f32 {
+        self.off + self.deep
+    }
+}
+impl Edge {
+    pub fn upright(self) -> bool {
+        matches!(self, Edge::Left | Edge::Right)
+    }
+    /// Is the edge at the end of the way across, where the numbers are large?
+    fn last(self) -> bool {
+        matches!(self, Edge::Bottom | Edge::Right)
+    }
+    /// A point or a size as `(along, across)`, and such a pair as a point or a size again.
+    pub fn turn(self, (x, y): (f32, f32)) -> (f32, f32) {
+        if self.upright() {
+            (y, x)
+        } else {
+            (x, y)
+        }
+    }
+    /// So far away from the edge, into the screen.
+    pub fn inward(self, by: f32) -> (f32, f32) {
+        self.turn((0.0, if self.last() { -by } else { by }))
+    }
+    /// The same place, but it begins there along the bar.
+    pub fn slide(self, r: Rect, at: f32) -> Rect {
+        let (x, y) = self.turn((at, self.turn((r.x, r.y)).1));
+        rect(x, y, r.w, r.h)
+    }
+    /// The middle of the side towards the edge, as a part of a width and a height.
+    pub fn anchor(self) -> (f32, f32) {
+        self.turn((0.5, if self.last() { 1.0 } else { 0.0 }))
+    }
+    pub fn seat(self, screen: (f32, f32), r: Rect) -> Seat {
+        let ((at, y), (len, deep)) = (self.turn((r.x, r.y)), self.turn((r.w, r.h)));
+        Seat { at, len, off: if self.last() { self.turn(screen).1 - y - deep } else { y }, deep }
+    }
+    pub fn place(self, screen: (f32, f32), s: Seat) -> Rect {
+        let y = if self.last() { self.turn(screen).1 - s.off - s.deep } else { s.off };
+        let ((x, y), (w, h)) = (self.turn((s.at, y)), self.turn((s.len, s.deep)));
+        rect(x, y, w, h)
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Item<K> {
@@ -51,6 +114,74 @@ pub fn grow<K: Copy + PartialEq>(row: &[Placed<K>], who: K, w: f32, hold: f32, w
         x += p.w + gap;
     }
     out
+}
+
+/// Everything as close to where it is wanted as it gets without lying on something else. `items` are what it is, how wide
+/// it is and where its left edge would like to be. The sum of the squares of the ways they have to give is as small as can be.
+pub fn spread<K: Copy>(items: &[(K, f32, f32)], width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
+    let mut v = items.to_vec();
+    // What wants to be right at an edge gets there before what is only near it, however wide it is.
+    let along = |i: &(K, f32, f32)| (i.2 - margin) / (width - 2.0 * margin - i.1).max(1.0);
+    v.sort_by(|a, b| along(a).total_cmp(&along(b)));
+    // Without the widths of those before them, everybody only has to be no further left than the one before.
+    let mut before = 0.0;
+    let mut offs = vec![];
+    let mut runs: Vec<(f32, usize)> = vec![];
+    for (_, w, x) in &v {
+        offs.push(before);
+        runs.push((x - before, 1));
+        before += w + gap;
+        while let [.., a, b] = runs[..] {
+            if a.0 <= b.0 {
+                break;
+            }
+            runs.truncate(runs.len() - 2);
+            runs.push(((a.0 * a.1 as f32 + b.0 * b.1 as f32) / (a.1 + b.1) as f32, a.1 + b.1));
+        }
+    }
+    let last = (width - margin - (before - gap)).max(margin);
+    let all = runs.iter().flat_map(|r| std::iter::repeat_n(r.0, r.1));
+    v.iter().zip(offs).zip(all).map(|((i, off), x)| Placed { kind: i.0, x: (x.clamp(margin, last) + off).round(), w: i.1 }).collect()
+}
+/// Like `grow`, but the others stay where they are as long as there is room.
+pub fn grow_apart<K: Copy + PartialEq>(row: &[Placed<K>], who: K, w: f32, hold: f32, width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
+    let Some(at) = row.iter().position(|p| p.kind == who) else { return row.to_vec() };
+    let (old, last) = (row[at], (width - margin - w).max(margin));
+    let new = Placed { x: (old.x + (old.w - w) * hold).round().clamp(margin, last), w, ..old };
+    let mut out = vec![new];
+    let mut end = new.x;
+    for p in row[..at].iter().rev() {
+        let x = p.x.min(end - gap - p.w);
+        if x < margin {
+            break;
+        }
+        out.insert(0, Placed { x, ..*p });
+        end = x;
+    }
+    let mut end = new.x + new.w;
+    for p in &row[at + 1..] {
+        let x = p.x.max(end + gap);
+        if x + p.w > width - margin {
+            break;
+        }
+        out.push(Placed { x, ..*p });
+        end = x + p.w;
+    }
+    out
+}
+/// Where between the edges something is, 0–1, and the other way around.
+pub fn share_of(x: f32, w: f32, width: f32, margin: f32) -> f32 {
+    ((x - margin) / (width - 2.0 * margin - w).max(1.0)).clamp(0.0, 1.0)
+}
+pub fn place_of(t: f32, w: f32, width: f32, margin: f32) -> f32 {
+    margin + (width - 2.0 * margin - w).max(0.0) * t
+}
+/// Where something lands that is let go with its left edge at `x`: at an edge, in the middle or next to `others` (left edge
+/// and width) when that is close.
+pub fn snap(x: f32, w: f32, others: &[(f32, f32)], width: f32, gap: f32, margin: f32) -> f32 {
+    const NEAR: f32 = 14.0;
+    let to = [margin, width - margin - w, (width - w) / 2.0].into_iter().chain(others.iter().flat_map(|o| [o.0 + o.1 + gap, o.0 - gap - w]));
+    to.filter(|t| (t - x).abs() <= NEAR && *t >= margin - 0.5 && *t <= width - margin - w + 0.5).min_by(|a, b| (a - x).abs().total_cmp(&(b - x).abs())).unwrap_or(x)
 }
 
 /// How many apps fit. With overflow one slot goes to the "more" button.
@@ -149,6 +280,59 @@ pub fn input_bounds(boxes: &[(i32, i32, i32, i32, i32)], w: i32, h: i32) -> (i32
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_place_is_the_same_seen_from_every_edge() {
+        let screen = (1920.0, 1080.0);
+        let seat = Seat { at: 100.0, len: 42.0, off: 8.0, deep: 46.0 };
+        for (edge, r, anchor, inward) in [
+            (Edge::Bottom, rect(100.0, 1026.0, 42.0, 46.0), (0.5, 1.0), (0.0, -3.0)),
+            (Edge::Top, rect(100.0, 8.0, 42.0, 46.0), (0.5, 0.0), (0.0, 3.0)),
+            (Edge::Left, rect(8.0, 100.0, 46.0, 42.0), (0.0, 0.5), (3.0, 0.0)),
+            (Edge::Right, rect(1866.0, 100.0, 46.0, 42.0), (1.0, 0.5), (-3.0, 0.0)),
+        ] {
+            assert_eq!((edge.place(screen, seat), edge.seat(screen, r)), (r, seat), "{edge:?}");
+            assert_eq!((edge.anchor(), edge.inward(3.0)), (anchor, inward), "{edge:?}");
+            assert_eq!(edge.turn(edge.turn((3.0, 4.0))), (3.0, 4.0));
+            assert_eq!(edge.slide(r, 7.0), edge.place(screen, Seat { at: 7.0, ..seat }));
+        }
+        assert_eq!((seat.end(), seat.middle(), seat.far()), (142.0, 121.0, 54.0));
+    }
+    #[test]
+    fn things_that_were_put_somewhere_stay_there() {
+        let at = |v: Vec<Placed<char>>| v.iter().map(|p| (p.kind, p.x)).collect::<Vec<_>>();
+        // With room for all of them everybody is where it wants to be, whatever the order.
+        assert_eq!(at(spread(&[('b', 100.0, 700.0), ('a', 50.0, 8.0)], 1000.0, 8.0, 8.0)), [('a', 8.0), ('b', 700.0)]);
+        // Two on top of each other give way by the same.
+        assert_eq!(at(spread(&[('a', 100.0, 400.0), ('b', 100.0, 410.0)], 1000.0, 10.0, 8.0)), [('a', 350.0), ('b', 460.0)]);
+        // At an edge there is nowhere to go but in.
+        assert_eq!(at(spread(&[('a', 100.0, 8.0), ('b', 100.0, 20.0)], 1000.0, 10.0, 8.0)), [('a', 8.0), ('b', 118.0)]);
+        assert_eq!(at(spread(&[('a', 100.0, 892.0), ('b', 100.0, 899.0)], 1000.0, 10.0, 8.0)), [('a', 782.0), ('b', 892.0)]);
+        for n in 1..9 {
+            let items: Vec<_> = (0..n).map(|i| (i, 60.0 + i as f32 * 7.0, (i * i * 137 % 900) as f32)).collect();
+            let v = spread(&items, 1000.0, 8.0, 8.0);
+            assert!(v.len() == n && v.windows(2).all(|p| p[0].x + p[0].w + 7.0 <= p[1].x) && v[0].x >= 8.0 && v[n - 1].x + v[n - 1].w <= 992.0, "{v:?}");
+        }
+        // Something wide at the very edge comes before something narrow close to it.
+        assert_eq!(at(spread(&[('a', 60.0, 38.0), ('b', 300.0, 8.0), ('c', 60.0, 900.0), ('d', 300.0, 692.0)], 1000.0, 8.0, 8.0)), [('b', 8.0), ('a', 316.0), ('c', 624.0), ('d', 692.0)]);
+        assert!(spread::<char>(&[], 1000.0, 8.0, 8.0).is_empty());
+    }
+    #[test]
+    fn a_panel_only_pushes_what_is_in_its_way() {
+        let row = [('a', 8.0, 100.0), ('b', 400.0, 100.0), ('c', 520.0, 80.0), ('d', 900.0, 92.0)].map(|p| Placed { kind: p.0, x: p.1, w: p.2 });
+        let v = grow_apart(&row, 'b', 300.0, 0.5, 1000.0, 8.0, 8.0);
+        assert_eq!(v.iter().map(|p| (p.kind, p.x)).collect::<Vec<_>>(), [('a', 8.0), ('b', 300.0), ('c', 608.0), ('d', 900.0)]);
+        // Who has no room left leaves.
+        let v = grow_apart(&row, 'b', 700.0, 0.0, 1000.0, 8.0, 8.0);
+        assert_eq!(v.iter().map(|p| (p.kind, p.x)).collect::<Vec<_>>(), [('a', 8.0), ('b', 292.0)]);
+    }
+    #[test]
+    fn letting_go_near_something_goes_next_to_it() {
+        let to = |x| snap(x, 100.0, &[(300.0, 50.0)], 1000.0, 8.0, 8.0);
+        assert_eq!((to(12.0), to(885.0), to(455.0), to(365.0), to(185.0), to(620.0)), (8.0, 892.0, 450.0, 358.0, 192.0, 620.0));
+        for t in [0.0, 0.3, 0.5, 1.0] {
+            assert!((share_of(place_of(t, 120.0, 1900.0, 8.0), 120.0, 1900.0, 8.0) - t).abs() < 1e-4);
+        }
+    }
     #[test]
     fn every_letter_gets_its_turn() {
         for (n, h, view) in [(26, 118.0, 420.0), (26, 26.0, 420.0), (4, 300.0, 400.0), (2, 210.0, 400.0)] {

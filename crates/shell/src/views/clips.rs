@@ -40,13 +40,13 @@ pub fn draw(ui: &mut Ui) {
         let b = top.cut_left(TOP);
         top.cut_left(10.0);
         // The shape of the field it stands next to.
-        ui.p.fill(b, 14.0, c.well);
+        ui.p.fill(b, ui.small_round(b.h), c.well);
         ui.p.icon(g::DELETE, b, 16.0, c.dim);
         let clear = tr("Clear everything");
         // Without words on it, it says them when pointed at.
         ui.spot(b, clear, 14.0, Act::StashClear).tip = Some(clear.to_string());
     }
-    ui.field(top, Field::Clips, tr("Search what you copied"), Some(g::SEARCH), 15.0);
+    ui.field(top, Field::Clips, tr("Search clipboard history"), Some(g::SEARCH), 15.0);
     a.cut_top(12.0);
 
     let mut foot = a.cut_bottom(20.0);
@@ -68,11 +68,11 @@ pub fn draw(ui: &mut Ui) {
             return ui.empty(a, g::SEARCH, tr("Nothing found"), st.draft(Field::Clips));
         }
         if !st.cfg.feeds.clipboard {
-            ui.empty(rect(a.x, a.y, a.w, a.h - 40.0), g::STASH, tr("What you copy is not remembered"), tr("You decide that in the settings, under Privacy"));
+            ui.empty(rect(a.x, a.y, a.w, a.h - 40.0), g::STASH, tr("Clipboard history is off"), tr("Turn it on in Settings under Privacy."));
             ui.button(rect(a.cx() - 80.0, a.cy() + 26.0, 160.0, 32.0), None, tr("Open settings"), Kind::Normal, Act::Open(What::Settings(Page::Privacy)));
             return;
         }
-        return ui.empty(a, g::STASH, tr("Nothing here yet"), tr("What you copy waits here for you"));
+        return ui.empty(a, g::STASH, tr("Nothing here yet"), tr("Items you copy appear here."));
     }
     if grid(st) {
         ui.out.body = Some((a, st.clips.len().div_ceil(COLS) as f32 * CELL));
@@ -272,11 +272,12 @@ pub fn tile(ui: &Ui, i: &StashItem, r: Rect, radius: f32) {
 fn closer(ui: &mut Ui, i: &StashItem, a: Rect) {
     let (st, c) = (ui.st, ui.c);
     ui.card(a);
-    let mut a = a.inset(12.0, 12.0);
+    let s = ui.side(a.h, 12.0).min(20.0);
+    let mut a = a.inset(s, s);
     let mut row = a.cut_bottom(36.0);
     let mut more = vec![(g::COPY, tr("Only copy"), Act::StashCopy(i.id))];
     match &i.kind {
-        StashKind::Image(p) => more.extend([(g::EDIT, tr("Draw on it"), Act::Edit(p.clone())), (g::FOLDER, tr("Show in folder"), Act::Reveal(p.clone()))]),
+        StashKind::Image(p) => more.extend([(g::EDIT, tr("Mark up"), Act::Edit(p.clone())), (g::FOLDER, tr("Show in folder"), Act::Reveal(p.clone()))]),
         StashKind::Files(f) => more.extend(f.first().map(|f| (g::FOLDER, tr("Show in folder"), Act::Reveal(f.clone())))),
         StashKind::Text(_) => more.extend(i.link().map(|l| (g::GLOBE, tr("Open link"), Act::Url(l.into())))),
         StashKind::Code { .. } => {}
@@ -394,22 +395,26 @@ pub fn shot(ui: &mut Ui) {
         let r = a.center(w * k, h * k);
         ui.p.image(&b, r, if r.h > a.h - 2.0 && r.w > a.w - 2.0 { 18.0 } else { 6.0 }, 1.0);
     }
-    let s = ui.spot(a, &format!("{}: {}", tr("Screenshot"), tr("Draw on it")), 18.0, Act::Edit(p.into()));
+    let s = ui.spot(a, &format!("{}: {}", tr("Screenshot"), tr("Mark up")), 18.0, Act::Edit(p.into()));
     s.alt = Act::Open(What::Menu(Menu::Stash(i.id)));
     s.take = Some(i.id);
     // Light over it would only dull the picture.
     s.glow = None;
     let keep = if i.pinned { (g::UNPIN, tr("Unpin")) } else { (g::PIN, tr("Keep")) };
+    let read = (st.reads == Some(true)).then(|| (g::TEXT, "Copy text", Act::Words(p.into())));
     for (glyph, label, act) in [
         (g::DELETE, tr("Delete"), Act::StashDelete(i.id)),
         (keep.0, keep.1, Act::StashPin(i.id)),
         (g::FOLDER, tr("Show in folder"), Act::Reveal(p.into())),
-        (g::EDIT, tr("Draw on it"), Act::Edit(p.into())),
-    ] {
+        (g::EDIT, tr("Mark up"), Act::Edit(p.into())),
+    ]
+    .into_iter()
+    .chain(read)
+    {
         ui.icon_button(foot.cut_right(36.0).center(34.0, 34.0), glyph, label, act);
     }
     foot.cut_left(8.0);
     foot.cut_right(4.0);
-    ui.text(tr("Drag it anywhere"), rect(foot.x, foot.y + 3.0, foot.w, 19.0), 13.0, 600, c.text);
+    ui.text(tr("Drag into any app"), rect(foot.x, foot.y + 3.0, foot.w, 19.0), 13.0, 600, c.text);
     ui.text(&about(i), rect(foot.x, foot.y + 21.0, foot.w, 16.0), 11.5, 400, c.dim);
 }

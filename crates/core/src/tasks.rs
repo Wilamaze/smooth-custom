@@ -3,6 +3,90 @@
 /// The app that is also the desktop.
 pub const EXPLORER: &str = "Microsoft.Windows.Explorer";
 
+/// What stands among the apps without being one. Each has an id like an app, so it is pinned, moved and taken off the same way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Extra<'a> {
+    /// The Recycle Bin.
+    Bin,
+    /// A thin line between two groups of apps.
+    Line,
+    /// Room between two groups of apps, with nothing in it.
+    Space,
+    Folder(&'a str),
+}
+pub const BIN: &str = "smooth:bin";
+const LINE: &str = "smooth:line:";
+const SPACE: &str = "smooth:space:";
+/// The lines that are there by themselves when the apps are in groups: after the pins, and before the folders.
+pub const AFTER_PINS: &str = "smooth:line:after-pins";
+pub const BEFORE_FOLDERS: &str = "smooth:line:before-folders";
+const FOLDER: &str = "folder:";
+pub fn extra(id: &str) -> Option<Extra<'_>> {
+    match id.strip_prefix(FOLDER) {
+        Some(p) if !p.is_empty() => Some(Extra::Folder(p)),
+        _ if id == BIN => Some(Extra::Bin),
+        _ if id.starts_with(LINE) => Some(Extra::Line),
+        _ if id.starts_with(SPACE) => Some(Extra::Space),
+        _ => None,
+    }
+}
+pub fn folder_id(path: &str) -> String {
+    format!("{FOLDER}{path}")
+}
+/// A line that is not among these yet.
+pub fn new_line(pins: &[String]) -> String {
+    (1..).map(|i| format!("{LINE}{i}")).find(|l| !pins.contains(l)).unwrap_or_default()
+}
+/// The same for an empty space.
+pub fn new_space(pins: &[String]) -> String {
+    (1..).map(|i| format!("{SPACE}{i}")).find(|l| !pins.contains(l)).unwrap_or_default()
+}
+
+/// The group something is in, from the start of the bar: pinned apps, others that are open, folders, the Recycle Bin.
+pub fn group(id: &str, pinned: bool) -> u8 {
+    match extra(id) {
+        Some(Extra::Bin) => 3,
+        Some(Extra::Folder(_)) => 2,
+        _ => !pinned as u8,
+    }
+}
+/// Everything in its group. Within one the order stays.
+pub fn sort_groups(order: &mut [String], pins: &[String]) {
+    order.sort_by_key(|id| group(id, pins.contains(id)));
+}
+/// With the lines between the groups. `room`: there is a line after the pins also when nothing follows them, so that
+/// something can be dragged over it.
+pub fn with_lines(tasks: Vec<Task>, room: bool) -> Vec<Task> {
+    let line = |id: &str| Task { id: id.into(), ..Default::default() };
+    let of = |t: &Task| group(&t.id, t.pinned);
+    let drawn = |out: &Vec<Task>| out.last().is_none_or(|t| extra(&t.id) == Some(Extra::Line));
+    // It takes the place of a line that somebody has put there.
+    let after_pins = |out: &mut Vec<Task>| {
+        out.pop_if(|t| extra(&t.id) == Some(Extra::Line));
+        if !out.is_empty() {
+            out.push(line(AFTER_PINS));
+        }
+    };
+    let mut out: Vec<Task> = vec![];
+    let open = tasks.iter().any(|t| of(t) == 1);
+    let mut before = 0;
+    for t in tasks {
+        let now = of(&t);
+        if before == 0 && now > 0 && (open || room) {
+            after_pins(&mut out);
+        }
+        if before < 2 && now >= 2 && !drawn(&out) {
+            out.push(line(BEFORE_FOLDERS));
+        }
+        before = now;
+        out.push(t);
+    }
+    if room && before == 0 {
+        after_pins(&mut out);
+    }
+    out
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Task {
     pub id: String,
@@ -35,6 +119,36 @@ pub fn arrange(order: &mut Vec<String>, pins: &[String], windows: &[(isize, Stri
 /// Apps that had no window and have one now.
 pub fn opened<'a>(before: &'a [Task], now: &'a [Task]) -> impl Iterator<Item = &'a Task> {
     now.iter().filter(|t| !t.windows.is_empty() && !before.iter().any(|b| b.id == t.id && !b.windows.is_empty()))
+}
+
+/// Window `h` is in use now. `recent` are the windows by when they were used, the last one first.
+pub fn used(recent: &mut Vec<isize>, h: isize) {
+    if recent.first() != Some(&h) {
+        recent.retain(|w| *w != h);
+        recent.insert(0, h);
+    }
+}
+
+/// The windows for Alt+Tab, the last used first. Stacking alone does not tell: a window that stays on top, such as a
+/// video in a small window, is in front of the ones in use. `windows` are front to back, and those that were never used
+/// keep that order at the end.
+pub fn by_use(windows: &[isize], recent: &[isize]) -> Vec<isize> {
+    let mut out = windows.to_vec();
+    out.sort_by_key(|w| recent.iter().position(|r| r == w).unwrap_or(recent.len()));
+    out
+}
+
+/// Which of the windows of `by_use` Alt+Tab begins with: the one that was in use before this one. The last one itself
+/// if it is not what is in front, because it was minimized or something without a place in the list is there, such as
+/// the desktop.
+pub fn begin(windows: &[isize], recent: &[isize], minimized: bool, back: bool) -> usize {
+    let n = windows.len().max(1);
+    let away = minimized || windows.first() != recent.first();
+    match (back, away) {
+        (true, _) => n - 1,
+        (false, true) => 0,
+        (false, false) => 1 % n,
+    }
 }
 
 /// The window of an app to bring forward when one of its messages is clicked: the one in use, or else the
@@ -194,6 +308,11 @@ pub fn packaged(id: &str, exe: &str) -> bool {
 pub fn mend(pins: &[String], shortcuts: &[Shortcut], apps: &[(&str, &str)]) -> Vec<String> {
     let mut out: Vec<String> = vec![];
     for p in pins {
+        // They stand for themselves.
+        if extra(p).is_some() {
+            out.push(p.clone());
+            continue;
+        }
         let known = apps.iter().any(|a| a.0 == p);
         let shortcut = shortcuts.iter().find(|s| s.id == *p);
         let exe = if p.contains(":\\") { p } else { shortcut.map_or("", |s| &s.program) };
@@ -227,6 +346,54 @@ mod tests {
     }
     fn ids(t: &[Task]) -> String {
         t.iter().map(|t| t.id.as_str()).collect()
+    }
+    #[test]
+    fn alt_tab_goes_back_to_a_window_that_is_out_of_sight() {
+        let windows = [1, 2, 3];
+        let first = |recent: &[isize], minimized| windows[begin(&windows, recent, minimized, false)];
+        assert_eq!(first(&[1, 2, 3], false), 2, "the one before");
+        assert_eq!(first(&[1, 2, 3], true), 1, "it was minimized, and nothing else is in front");
+        assert_eq!(first(&[9, 1, 2, 3], false), 1, "the desktop is in front");
+        assert_eq!(windows[begin(&windows, &[1], false, true)], 3, "backwards");
+        assert_eq!((begin(&[1], &[1], false, false), begin(&[], &[], false, false)), (0, 0));
+    }
+    #[test]
+    fn a_window_on_top_does_not_take_the_place_of_the_last_used_one() {
+        let (video, browser, game, notes) = (1, 2, 3, 4);
+        let mut recent = vec![];
+        for h in [notes, game, browser] {
+            used(&mut recent, h);
+        }
+        // The video stays in front of everything, but nobody went to it.
+        assert_eq!(by_use(&[video, browser, game, notes], &recent), [browser, game, notes, video]);
+        // Back and forth between two windows.
+        used(&mut recent, game);
+        assert_eq!(by_use(&[video, game, browser, notes], &recent), [game, browser, notes, video]);
+        // Once it was clicked it counts like any other.
+        used(&mut recent, video);
+        used(&mut recent, game);
+        assert_eq!(by_use(&[video, game, browser, notes], &recent), [game, video, browser, notes]);
+    }
+    #[test]
+    fn windows_that_were_never_used_keep_their_order() {
+        assert_eq!(by_use(&[5, 6, 7], &[]), [5, 6, 7]);
+        // One that is not in the list, such as the desktop, or a window on another virtual desktop, changes nothing.
+        assert_eq!(by_use(&[5, 6, 7], &[9, 7]), [7, 5, 6]);
+        assert_eq!(by_use(&[], &[9]), [0; 0]);
+    }
+    #[test]
+    fn what_is_no_app_is_told_apart() {
+        assert_eq!((extra(BIN), extra(&folder_id(r"C:\Users\a\Downloads"))), (Some(Extra::Bin), Some(Extra::Folder(r"C:\Users\a\Downloads"))));
+        for app in ["Notes", r"C:\x\a.exe", "folder:", "steam://rungameid/1", "smooth"] {
+            assert_eq!(extra(app), None, "{app}");
+        }
+        let mut pins = vec!["a".to_string()];
+        for _ in 0..3 {
+            pins.push(new_line(&pins));
+        }
+        assert!(pins[1..].iter().all(|p| extra(p) == Some(Extra::Line)) && pins[1] != pins[2] && pins[2] != pins[3]);
+        pins.remove(1);
+        assert!(!pins.contains(&new_line(&pins)));
     }
     #[test]
     fn finds_who_makes_the_sound() {
@@ -382,5 +549,25 @@ mod tests {
         assert_eq!(match_app("", r"C:\L\Discord\app-1.0\Tool.exe", &apps), None);
         assert_eq!(match_app("Unknown", r"C:\L\tool.exe", &apps), None);
         assert_eq!(match_app("", "", &[("a", "")]), None);
+    }
+    #[test]
+    fn apps_stand_in_groups() {
+        let t = |id: &str, open: bool, pinned| Task { id: id.into(), windows: if open { vec![1] } else { vec![] }, pinned };
+        let pins = s(&["a", BIN, "b", "folder:C:\\x", "smooth:space:1", "c"]);
+        let mut order = s(&["a", BIN, "x", "b", "folder:C:\\x", "y", "smooth:space:1", "c"]);
+        sort_groups(&mut order, &pins);
+        assert_eq!(order, s(&["a", "b", "smooth:space:1", "c", "x", "y", "folder:C:\\x", BIN]));
+        let all = |v: Vec<Task>, room| with_lines(v, room).iter().map(|t| t.id.clone()).collect::<Vec<_>>().join(" ");
+        let (l, f) = (AFTER_PINS, BEFORE_FOLDERS);
+        assert_eq!(all(vec![t("a", true, true), t("x", true, false), t(BIN, false, true)], false), format!("a {l} x {f} {BIN}"));
+        // No line without something on both sides of it, unless somebody is about to put something there.
+        assert_eq!(all(vec![t("a", true, true)], false), "a");
+        assert_eq!(all(vec![t("a", true, true)], true), format!("a {l}"));
+        assert_eq!(all(vec![t("x", true, false)], false), "x");
+        assert_eq!(all(vec![t("a", true, true), t(BIN, false, true)], false), format!("a {f} {BIN}"));
+        assert_eq!(all(vec![t("a", true, true), t(BIN, false, true)], true), format!("a {l} {BIN}"));
+        // Nor two next to each other.
+        assert_eq!(all(vec![t("a", true, true), t("smooth:line:1", false, true), t("x", true, false)], false), format!("a {l} x"));
+        assert_eq!(all(vec![], true), "");
     }
 }

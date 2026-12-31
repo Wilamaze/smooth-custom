@@ -24,9 +24,25 @@ use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 /// Everything that arrives from other threads.
 pub enum Msg {
     Key(os::keys::Key),
+    /// A right click on an empty part of the desktop.
+    Desk(os::desk::Click),
     Track(Option<os::media::Track>),
+    /// The file with the picture of the account, and the picture.
+    Face(Option<String>, Option<Pixels>),
     Players(Vec<os::media::Player>),
     Levels([f32; os::audio::BANDS]),
+    /// This one did not want to hear of a click on its notification.
+    Unheard(String),
+    /// Whether Windows can read the words in a picture here.
+    Reads(bool),
+    /// What it has read in one.
+    Words(Option<String>),
+    /// The numbers of apps from the Store.
+    Numbers(smooth_platform::badges::Numbers),
+    /// What an app has opened last, or where Explorer has been. The number tells for which menu that was asked.
+    Jumps(u32, smooth_core::jumps::Group),
+    /// How loud you are in a call, and the others.
+    Talk([f32; 2]),
     Sound(os::audio::Sound),
     Net(os::net::Net),
     Screens(Vec<os::power::Screen>),
@@ -53,6 +69,15 @@ pub enum Msg {
     Pins(Vec<smooth_core::tasks::Shortcut>),
     Name(String, String),
     Recent(Vec<(String, String)>),
+    /// What is in the Recycle Bin, if Windows says so.
+    Bin(Option<os::shelf::Bin>),
+    /// What is in a folder.
+    Shelf(String, crate::state::Shelf),
+    ChosenFolder(String),
+    /// Files were copied or thrown away.
+    Moved(()),
+    /// An app did not take the files it was given.
+    Refused(String),
     Files(String, Vec<os::files::Hit>),
     Weather(Option<Weather>),
     /// The forecast for a piece of the map, if it came.
@@ -65,6 +90,9 @@ pub enum Msg {
     /// It is in place, or what went wrong.
     Updated(Result<(), String>),
     Github(Vec<(Date, u8, u32)>),
+    /// From the server of the mail account, and which attempt it belongs to.
+    Mail(u32, crate::post::News),
+    Phone(crate::phone::News),
     Limits(Vec<Plan>, Found),
     /// The threads of T3 Code, if they could be read.
     Agents(Option<Vec<Agent>>),
@@ -301,6 +329,26 @@ pub fn recent(link: &Link) {
     let link = link.clone();
     thread("recent", move || link.send(Msg::Recent(os::apps::recent(6))));
 }
+pub fn bin(link: &Link) {
+    let link = link.clone();
+    thread("bin", move || link.send(Msg::Bin(os::shelf::bin())));
+}
+/// Look into a folder. It may be on a network that takes its time.
+pub fn shelf(link: &Link, folder: String) {
+    let link = link.clone();
+    thread("shelf", move || {
+        let v = os::shelf::newest(&folder, crate::views::widgets::SHELF);
+        link.send(Msg::Shelf(folder, v));
+    });
+}
+pub fn choose_folder(link: &Link) {
+    let link = link.clone();
+    thread("folder", move || {
+        if let Some(p) = crate::pick::folder() {
+            link.send(Msg::ChosenFolder(p));
+        }
+    });
+}
 pub fn wallpapers(link: &Link) {
     let link = link.clone();
     thread("wallpapers", move || link.send(Msg::Wallpapers(os::wallpaper::choices(60))));
@@ -346,6 +394,17 @@ pub fn picture(link: &Link, path: &str) {
         link.send(Msg::Picture(path, p));
     });
 }
+/// The picture of the account, unless it is the one that is there already.
+pub fn face(link: &Link, known: Option<String>) {
+    let link = link.clone();
+    thread("face", move || {
+        let now = os::util::user_picture();
+        if now != known {
+            let p = now.as_ref().and_then(|p| os::image::load(p, 192).ok());
+            link.send(Msg::Face(now, p));
+        }
+    });
+}
 pub fn choose_picture(link: &Link) {
     let link = link.clone();
     thread("picture", move || {
@@ -358,7 +417,7 @@ pub fn choose_picture(link: &Link) {
 pub fn choose_settings(link: &Link) {
     let link = link.clone();
     thread("settings", move || {
-        if let Some(p) = crate::pick::file("Settings of Smooth", "*.toml") {
+        if let Some(p) = crate::pick::file("Settings of Gumdrop", "*.toml") {
             // Anything else would only bring back the usual ones.
             let new = std::fs::read_to_string(p).ok().filter(|t| t.contains("[look]") && t.contains("[bar]")).map(|t| Box::new(smooth_core::config::Config::parse(&t)));
             link.send(Msg::Settings(new));
@@ -596,6 +655,16 @@ pub fn choose_icon(link: &Link, id: String) {
             link.send(Msg::ChosenIcon(id, p));
         }
     });
+}
+
+/// Reading is part of Windows and stays on this computer.
+pub fn reads(link: &Link) {
+    let link = link.clone();
+    thread("reads", move || link.send(Msg::Reads(os::ocr::ready())));
+}
+pub fn words(link: &Link, path: String) {
+    let link = link.clone();
+    thread("words", move || link.send(Msg::Words(os::ocr::read(&path).ok().map(|l| smooth_core::stash::read_text(&l)))));
 }
 
 #[cfg(test)]

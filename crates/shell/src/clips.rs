@@ -15,7 +15,7 @@ use smooth_core::config::Island;
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::rect;
-use smooth_core::stash::{is_shot, Picture, Sort, StashKind};
+use smooth_core::stash::{is_shot, Picture, Sort, StashItem, StashKind};
 use smooth_platform::image::Pixels;
 use smooth_platform::{apps, clipboard, keys, util, wins};
 use std::rc::Rc;
@@ -239,7 +239,7 @@ impl App {
         match clip {
             Some(c) => clipboard::write(self.link_host(), &c),
             None => {
-                self.say(tr("It is no longer there"), tr("The file was moved or deleted"));
+                self.say(tr("File not found"), tr("It may have been moved or deleted."));
                 false
             }
         }
@@ -278,7 +278,7 @@ impl App {
             wins::activate(p.to);
         }
         if p.since.elapsed() > Duration::from_secs(3) || !wins::exists(p.to) {
-            return self.say(tr("Copied"), tr("Ctrl+V puts it where you want it"));
+            return self.say(tr("Copied"), tr("Press Ctrl+V to paste it."));
         }
         if wins::foreground() != p.to {
             p.there = None;
@@ -384,7 +384,16 @@ impl App {
     // Dragging it into another program.
 
     pub fn take_out(&mut self, id: u64, scale: f32) {
-        let Some(item) = self.st.stash.get(id).cloned() else { return };
+        use crate::views::widgets::{FROM_DOWNLOADS, FROM_SHELF, FROM_TOAST};
+        let file = |p: &String| Some(StashItem { id, at: 0, pinned: false, kind: StashKind::Files(vec![p.clone()]), picture: None });
+        let found = match (id, &self.st.toast) {
+            (FROM_TOAST, Some(crate::state::Toast { to: crate::state::To::File(f), .. })) => file(f),
+            (FROM_TOAST, _) => None,
+            (FROM_DOWNLOADS.., _) => self.st.downloads.get((id - FROM_DOWNLOADS) as usize).and_then(|d| file(d.file.as_ref()?)),
+            (FROM_SHELF.., _) => || -> Option<StashItem> { file(&self.st.shelf.as_ref()?.1.as_ref()?.as_ref()?.0.get((id - FROM_SHELF) as usize)?.path) }(),
+            _ => self.st.stash.get(id).cloned(),
+        };
+        let Some(item) = found else { return };
         let load = match &item.kind {
             StashKind::Text(t) | StashKind::Code { code: t, .. } => Load::Text(t.clone()),
             StashKind::Files(f) => Load::Files(f.clone()),

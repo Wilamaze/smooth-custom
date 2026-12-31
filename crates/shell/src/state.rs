@@ -1,4 +1,5 @@
 //! Everything the interface can show, and everything it can ask for.
+use crate::ui::Badge;
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
@@ -13,7 +14,7 @@ use smooth_core::spaces::{Space, Tiling};
 use smooth_core::release::{Release, Version};
 use smooth_core::stash::{Sort, Stash};
 use smooth_core::store::{OwnEvent, ScreenTime, Todo};
-use smooth_core::tasks::Task;
+use smooth_core::tasks::{extra, Extra, Task};
 use smooth_core::usage::Plan;
 use smooth_platform as os;
 use smooth_platform::image::Pixels;
@@ -50,10 +51,16 @@ pub enum What {
     Windows(String),
     /// What plays, with its buttons, next to the pill.
     Player,
+    /// The newest things in a folder on the bar.
+    Files(String),
     /// One of them, taken from there by the pointer.
     Carried(isize),
     Menu(Menu),
     Tip(String),
+    /// The song and everything else that can be heard.
+    Music,
+    /// What somebody has sent, at the corner of the screen.
+    Note,
     Settings(Page),
     Welcome(u8),
 }
@@ -71,6 +78,8 @@ pub enum Quick {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Menu {
     App(String),
+    /// What is needed less often.
+    More(String),
     StartApp(String),
     /// The folders an app can go to.
     AddTo(String),
@@ -79,14 +88,23 @@ pub enum Menu {
     Uninstall(String),
     File(String),
     Bar,
+    /// An empty part of the desktop: everything, or how icons are shown or sorted.
+    Desk(Option<DeskPage>),
     Power,
     /// The languages to choose from.
     Language,
     /// The panels that can look different.
     Part,
     Stash(u64),
+    Mail(u32),
     /// A program that may have nothing but its icon in the notification area.
     Tray(Option<u32>, String),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeskPage {
+    View,
+    Sort,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,17 +112,32 @@ pub enum Page {
     General,
     Look,
     Bar,
+    /// The apps and what else is on it.
+    Items,
+    /// Start and the home panel.
     Home,
-    Search,
     Alerts,
     Keys,
     Ai,
     Feeds,
+    Mail,
+    Phone,
     Privacy,
+    /// What each version brought.
+    Story,
     About,
 }
 impl Page {
-    pub const ALL: [Page; 11] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    /// With which ones a new group begins in the list.
+    pub const GROUPS: [Page; 3] = [Page::Bar, Page::Alerts, Page::Privacy];
+    pub const ALL: [Page; 14] = [Page::General, Page::Look, Page::Bar, Page::Items, Page::Home, Page::Alerts, Page::Keys, Page::Feeds, Page::Mail, Page::Phone, Page::Ai, Page::Privacy, Page::Story, Page::About];
+}
+
+impl Field {
+    /// What is typed here is not shown, copied or read out.
+    pub fn secret(self) -> bool {
+        matches!(self, Field::WifiPassword | Field::MailPassword)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -122,6 +155,16 @@ pub enum Field {
     Agenda,
     Timer,
     WifiPassword,
+    /// The account whose mail is shown, its password, and an answer that is being written.
+    MailAddress,
+    /// What goes below an answer.
+    MailSign,
+    MailPassword,
+    Reply,
+    MailFind,
+    /// An answer to somebody on the phone, and a number to call.
+    PhoneReply,
+    PhoneFind,
     Town,
     Github,
     Calendar,
@@ -135,6 +178,8 @@ pub enum Field {
     Hex,
     /// What a theme of one's own is called.
     Theme,
+    /// The code of a look from somebody else.
+    Look,
     Filter,
     /// The search in what was copied.
     Clips,
@@ -166,7 +211,6 @@ pub enum Slide {
     Round,
     IconSize,
     /// How large icons get under the pointer.
-    Magnify,
     /// The time on the weather map.
     Hour,
     /// How much of the picture behind the panels shows.
@@ -177,6 +221,7 @@ pub enum Slide {
 pub enum Session {
     Lock,
     Sleep,
+    Hibernate,
     SignOut,
     Restart,
     ShutDown,
@@ -207,6 +252,13 @@ pub enum Act {
     NewWindow(String),
     Pin(String),
     Unpin(String),
+    /// Choose a folder for the bar; a line between two apps; and what is in the Recycle Bin goes.
+    FolderPin,
+    LinePin,
+    SpacePin,
+    /// Whether the apps are in groups.
+    Group,
+    BinEmpty,
     /// Open a folder in Start, or go back to all of them.
     Folder(Option<usize>),
     /// A new folder, perhaps with an app in it.
@@ -247,6 +299,8 @@ pub enum Act {
     Sort(Sort),
     /// Draw on a picture.
     Edit(String),
+    /// Copy the text in a picture.
+    Words(String),
     TodoDone(usize),
     TodoDelete(usize),
     NoteOpen(u32),
@@ -269,6 +323,10 @@ pub enum Act {
     Session(Session),
     Wifi(bool),
     RefreshWifi,
+    Airplane(bool),
+    Hotspot(bool),
+    /// Connect the one called so, or let it go.
+    Vpn(String, bool),
     Bluetooth(bool),
     Connect(String, bool),
     Disconnect,
@@ -304,7 +362,13 @@ pub enum Act {
     SpaceOpen(usize),
     SpaceDelete(usize),
     SpaceQuiet(usize),
+    /// Start something with these words behind it.
+    Jump(String, String),
+    /// Open a file with an app.
+    Document(String, String),
     Tile,
+    /// All windows and desktops, as Windows shows them.
+    TaskView,
     /// Closer or further away.
     MapZoom(isize),
     MapPlay,
@@ -313,6 +377,7 @@ pub enum Act {
     CallMic,
     /// Everything one hears from it, on or off.
     CallSound,
+    CallLeave,
     /// Another microphone.
     /// All the notifications in the home panel, or only the last ones.
     AllNotes,
@@ -346,6 +411,8 @@ pub enum Act {
     Mix(Option<Mix>),
     MixNew,
     Accent(&'static str),
+    /// Back to the one that comes with the colours.
+    AccentWith,
     /// Change something about the look that goes with the colours.
     Dress(fn(&mut Colors)),
     Finer,
@@ -354,6 +421,70 @@ pub enum Act {
     Import,
     Usual,
     Awake,
+    NightLight,
+    /// Open one of the versions in the patch notes, or close it.
+    Unfold(usize),
+    /// Show an e-mail, or the list again.
+    MailOpen(Option<u32>),
+    MailSeen(u32, bool),
+    MailStar(u32, bool),
+    /// All of them are read.
+    MailAll,
+    /// Archive it, or delete it.
+    MailAway(u32, bool),
+    /// In the browser: one, or the inbox.
+    MailBrowse(Option<u32>),
+    MailReply(bool),
+    /// See what is new, show older ones, and search all mail.
+    MailLook,
+    MailMore,
+    MailFind,
+    MailUnfind,
+    /// Choose a part of the bar, and move it one step to the right or to the left.
+    Piece(smooth_core::config::Island),
+    /// Something on the desktop itself.
+    Desk(smooth_platform::desk::Do),
+    PieceStep(bool),
+    PieceEdge(smooth_core::config::Edge),
+    PieceSide(smooth_core::config::Side),
+    PhoneTab(crate::phone::PhoneTab),
+    /// Show a notification of the phone and write an answer, if it takes one.
+    PhoneAnswer(Option<u32>),
+    PhoneSend,
+    /// Press this button of a notification.
+    PhonePress(u32, usize),
+    PhoneChat(Option<String>),
+    /// Begin a new message: first to whom.
+    PhoneNew,
+    /// Write to somebody: the name, if there is one, and the number.
+    PhoneSay(String, String),
+    /// Find somebody in the panel.
+    PhoneOpen(String),
+    /// Take this number from now on.
+    PhoneLine(String, String),
+    PhoneStar(String),
+    /// Read all contacts again.
+    PhoneContacts,
+    PhoneGo,
+    PhoneCall(String, String),
+    /// A button of the call that is there.
+    PhoneHold(smooth_core::phone::Part),
+    /// The small keypad of a call, and a key on it.
+    PhoneKeys,
+    PhoneKey(char),
+    /// Dismiss all notifications of the phone.
+    PhoneClear,
+    PhoneMute(String),
+    PhoneShow,
+    PhoneLook,
+    PhoneCheck,
+    MailLeave,
+    MailOut,
+    /// To a page of the settings, and to the row there that is called so.
+    Seek(Page, &'static str),
+    /// The look as a code, one from somebody else, and back to one's own.
+    LookCopy,
+    LookBack,
     InkClear,
     InkPick,
     Quit,
@@ -392,13 +523,42 @@ impl Timer {
     }
 }
 
-/// Something the pill says for a few seconds.
+/// Something the pill says for a few seconds, or a corner of the screen.
 #[derive(Clone, Debug)]
 pub struct Toast {
     pub note: os::notify::Note,
     pub until: Instant,
+    /// For how long in all, and what was left when somebody pointed at it: until the pointer is gone it stays.
+    pub all: Duration,
+    pub held: Option<Duration>,
     /// Where a click leads.
     pub to: To,
+}
+impl Toast {
+    pub fn new(note: os::notify::Note, secs: u64) -> Toast {
+        let all = Duration::from_secs(secs);
+        Toast { note, until: Instant::now() + all, all, held: None, to: To::Sender }
+    }
+    /// How much of its time is left, from 1 to 0.
+    pub fn left(&self) -> f32 {
+        let left = self.held.unwrap_or_else(|| self.until.saturating_duration_since(Instant::now()));
+        (left.as_secs_f32() / self.all.as_secs_f32().max(0.1)).clamp(0.0, 1.0)
+    }
+    /// Somebody points at it, or no longer does. It does not go from under the pointer, and stays for a moment after.
+    pub fn hold(&mut self, on: bool) {
+        let now = Instant::now();
+        match self.held {
+            None if on => {
+                self.held = Some(self.until.saturating_duration_since(now));
+                self.until = now + Duration::from_secs(86_400);
+            }
+            Some(left) if !on => {
+                self.held = None;
+                self.until = now + left.max(Duration::from_millis(1500));
+            }
+            _ => {}
+        }
+    }
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum To {
@@ -409,6 +569,12 @@ pub enum To {
     Update,
     /// Bring back what was open.
     Spaces,
+    /// A file that has just come.
+    File(String),
+    /// An e-mail, or all of them.
+    Mail(Option<u32>),
+    /// A notification of the iPhone.
+    Phone,
 }
 
 /// What a colour can be chosen for.
@@ -436,6 +602,8 @@ pub struct Call {
     pub quiet: bool,
     /// How its own buttons stand, once they have been found.
     pub voice: Option<os::discord::Voice>,
+    /// Somebody has hung up here.
+    pub leaving: bool,
     /// We have muted what comes from Discord, or the microphone. Both are undone when the call is over.
     pub deaf: bool,
     pub muted: bool,
@@ -536,6 +704,9 @@ pub enum Pill {
     Idle,
 }
 
+/// The newest things in a folder, and how many there are in all.
+pub type Shelf = Option<(Vec<os::shelf::Entry>, usize)>;
+
 pub struct State {
     pub cfg: Config,
     pub look: os::util::SystemLook,
@@ -555,7 +726,24 @@ pub struct State {
     pub all_notes: bool,
     /// Asked once whether everything should be as it was at first.
     pub sure: bool,
+    /// The row of the settings that somebody was brought to.
+    pub led_to: Option<&'static str>,
+    /// The part of the bar that was chosen in the settings.
+    /// Where the desktop was clicked, and how it looked then.
+    pub desk: Option<smooth_platform::desk::Click>,
+    pub piece: Option<smooth_core::config::Island>,
+    pub mail: crate::post::Mail,
+    pub phone: crate::phone::Phone,
     pub awake: bool,
+    /// Whether the night light of Windows is on, if it can be switched from here.
+    pub night: Option<bool>,
+    /// The versions that are open in the patch notes.
+    pub unfolded: Vec<usize>,
+    /// The look there was before one from somebody else was put on.
+    pub look_before: Option<Box<smooth_core::config::Look>>,
+    /// How it went with the code from somebody else, until something else happens. And whether one's own was just copied.
+    pub look_said: Option<Result<(), &'static str>>,
+    pub look_copied: bool,
     pub hsv: (f32, f32, f32),
     pub wheel: std::cell::OnceCell<Rc<Bitmap>>,
     /// A colour is being taken from the screen for this.
@@ -565,6 +753,8 @@ pub struct State {
     /// Local time in seconds.
     pub now: i64,
     pub user: String,
+    /// The picture that goes with the account in Windows.
+    pub face: Option<Rc<Bitmap>>,
 
     pub apps: Vec<os::apps::App>,
     pub wins: Vec<os::wins::Win>,
@@ -578,6 +768,14 @@ pub struct State {
     pub taskbar_pins: Vec<String>,
     /// The same pins as Windows keeps them.
     pub shortcuts: Vec<smooth_core::tasks::Shortcut>,
+    /// What is in the Recycle Bin, while it is on the bar.
+    pub bin: Option<os::shelf::Bin>,
+    /// The folder that is being looked into, and what is in it: nothing yet, or `None` inside when it cannot be read.
+    pub shelf: Option<(String, Option<Shelf>)>,
+    /// What a file from elsewhere is held over on the bar.
+    pub aim: Option<String>,
+    /// The bar was taken away with a key.
+    pub tucked: bool,
     pub icons: RefCell<HashMap<String, Option<Rc<Bitmap>>>>,
     pub wanted: RefCell<HashSet<String>>,
 
@@ -629,6 +827,20 @@ pub struct State {
     pub own: Vec<OwnEvent>,
     pub todos: Vec<Todo>,
     pub stash: Stash,
+    /// The pictures programs put on their taskbar buttons, by window.
+    pub badges: HashMap<isize, Rc<Bitmap>>,
+    /// How far they are with something, by window.
+    pub progress: HashMap<isize, os::tray::Progress>,
+    /// What apps from the Store have to say, by their id in small letters.
+    pub numbers: os::badges::Numbers,
+    /// Can Windows read the words in a picture? Unknown until somebody looks at one.
+    pub reads: Option<bool>,
+    /// A panel is open next to the bar.
+    pub crowded: bool,
+    /// Can this computer write itself to the disk and switch off?
+    pub hibernates: bool,
+    /// What the app offers whose menu is open.
+    pub jumps: Vec<smooth_core::jumps::Group>,
     pub screen: ScreenTime,
     pub accounts: Vec<Plan>,
     pub found: crate::jobs::Found,
@@ -648,8 +860,6 @@ pub struct State {
     pub choosing: bool,
     /// The pointer goes along the letters of Start.
     pub sliding: bool,
-    /// The screen on which the pointer is over the apps, and the app it is on, if any.
-    pub over: Option<(isize, Option<String>)>,
     /// Sums and what they came to.
     pub tape: Vec<(String, String)>,
     pub notes_kept: Vec<Note>,
@@ -680,6 +890,10 @@ pub struct State {
     pub letter: usize,
     /// An app on the pointer, and where on the page that is.
     pub lift: Option<(String, f32, f32)>,
+    /// An open app that is pinned is being dragged, so there is a line it can go over.
+    pub over_line: bool,
+    /// So is an empty space, which can be seen as long as that takes.
+    pub over_space: bool,
     /// What became of the calendars, by address.
     pub calendars: HashMap<String, crate::jobs::Fetched>,
     pub field: Option<Field>,
@@ -703,14 +917,14 @@ impl What {
     /// Which kind of panel it is, for its look.
     pub fn part(&self) -> Part {
         match self {
-            What::Island(_) | What::Tip(_) => Part::Bar,
+            What::Island(_) | What::Tip(_) | What::Note => Part::Bar,
             What::Quick(_) => Part::Quick,
-            What::Home | What::Player | What::Code | What::Shot | What::Update => Part::Home,
+            What::Home | What::Player | What::Music | What::Code | What::Shot | What::Update => Part::Home,
             What::Start => Part::Start,
             What::Weather | What::Map => Part::Weather,
             What::Switcher => Part::Switcher,
             What::Clips | What::Calc | What::Notes | What::Spaces => Part::Tools,
-            What::Widget(_) | What::Windows(_) | What::Carried(_) => Part::Widgets,
+            What::Widget(_) | What::Windows(_) | What::Files(_) | What::Carried(_) => Part::Widgets,
             What::Settings(_) | What::Welcome(_) | What::Menu(_) => Part::Settings,
         }
     }
@@ -772,7 +986,17 @@ impl State {
             finer: false,
             all_notes: false,
             sure: false,
+            led_to: None,
+            desk: None,
+            piece: None,
+            mail: Default::default(),
+            phone: Default::default(),
             awake: false,
+            night: None,
+            unfolded: vec![1],
+            look_before: None,
+            look_said: None,
+            look_copied: false,
             hsv: (0.0, 0.0, 0.0),
             wheel: Default::default(),
             pick_for: None,
@@ -781,6 +1005,7 @@ impl State {
             accent,
             now,
             user: String::new(),
+            face: None,
             apps: vec![],
             wins: vec![],
             owner: Default::default(),
@@ -792,6 +1017,10 @@ impl State {
             order: vec![],
             taskbar_pins: vec![],
             shortcuts: vec![],
+            bin: None,
+            shelf: None,
+            aim: None,
+            tucked: false,
             icons: Default::default(),
             wanted: Default::default(),
             track: None,
@@ -831,6 +1060,13 @@ impl State {
             events: vec![],
             own: vec![],
             todos: vec![],
+            jumps: vec![],
+            badges: Default::default(),
+            progress: Default::default(),
+            numbers: Default::default(),
+            reads: None,
+            crowded: false,
+            hibernates: os::util::session::can_hibernate(),
             stash: Default::default(),
             screen: Default::default(),
             accounts: vec![],
@@ -844,7 +1080,6 @@ impl State {
             part: None,
             tiles: 0,
             choosing: false,
-            over: None,
             sliding: false,
             tape: vec![],
             notes_kept: vec![],
@@ -866,6 +1101,8 @@ impl State {
             hidden_open: false,
             letter: 0,
             lift: None,
+            over_line: false,
+            over_space: false,
             calendars: Default::default(),
             field: None,
             results: vec![],
@@ -923,6 +1160,13 @@ impl State {
         app.or_else(|| self.apps.iter().find(|a| !name.is_empty() && a.name == *name)).map_or(id, |a| &a.id).clone()
     }
     pub fn app_name(&self, id: &str) -> String {
+        match extra(id) {
+            Some(Extra::Bin) => return "Recycle Bin".into(),
+            Some(Extra::Line) => return "Divider".into(),
+            Some(Extra::Space) => return "Spacer".into(),
+            Some(Extra::Folder(p)) => return p.trim_end_matches('\\').rsplit('\\').next().unwrap_or(p).into(),
+            None => {}
+        }
         if let Some(a) = self.app(id) {
             return a.name.clone();
         }
@@ -941,6 +1185,24 @@ impl State {
     }
     /// The app buttons of one screen.
     pub fn tasks_on(&self, monitor: isize) -> Vec<Task> {
+        let v = self.apps_on(monitor);
+        if self.cfg.bar.grouped { smooth_core::tasks::with_lines(v, self.over_line) } else { v }
+    }
+    /// Those with a place on the bar, those without one, and those that come after them. There is always room for the
+    /// Recycle Bin and the folders when the apps are in groups.
+    pub fn split(&self, ctx: crate::ui::Ctx) -> [Vec<Task>; 3] {
+        let mut all = self.tasks_on(ctx.monitor);
+        if all.len() <= ctx.apps {
+            return [all, vec![], vec![]];
+        }
+        let last = if self.cfg.bar.grouped { all.iter().position(|t| smooth_core::tasks::group(&t.id, true) > 1).unwrap_or(all.len()) } else { all.len() };
+        // The line in front of them comes along, but not all of a screen full of folders.
+        let last = last.saturating_sub((last > 0 && last < all.len()) as usize).max(all.len().saturating_sub(ctx.apps / 2));
+        let tail = all.split_off(last);
+        let rest = all.split_off((ctx.apps - tail.len()).min(all.len()));
+        [all, rest, tail]
+    }
+    fn apps_on(&self, monitor: isize) -> Vec<Task> {
         if !self.own_only(monitor) {
             return self.tasks.clone();
         }
@@ -962,6 +1224,10 @@ impl State {
             return v.muted;
         }
         if self.cfg.bar.call_keys.is_empty() { self.sound.mic_muted } else { self.call.as_ref().is_some_and(|c| c.quiet) }
+    }
+    /// Whether its own button to hang up is there to be pressed.
+    pub fn can_leave(&self) -> bool {
+        self.call.as_ref().is_some_and(|c| !c.leaving && c.voice.is_some_and(|v| v.connected))
     }
     /// Whether nothing is to be heard from it.
     pub fn call_deaf(&self) -> bool {
@@ -1060,9 +1326,14 @@ impl State {
             None => (helper.unwrap_or_else(|| self.app_name(exe)), exe.into()),
         }
     }
+    /// Does the pill lie down over the windows next to an upright bar? It does for what takes words and is soon over, unless
+    /// something is open there.
+    pub fn pill_lies(&self) -> bool {
+        self.cfg.bar.edge_of(Island::Pill).upright() && !self.crowded && matches!(self.pill(), Pill::Volume | Pill::Shot | Pill::Toast | Pill::Code)
+    }
     pub fn pill(&self) -> Pill {
         let now = Instant::now();
-        let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now);
+        let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now && !self.cfg.alerts.corner);
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
         if self.volume_until.is_some_and(|t| t > now) {
             Pill::Volume
@@ -1073,7 +1344,13 @@ impl State {
             Pill::Toast
         } else if self.code.as_ref().is_some_and(|c| c.until > now) {
             Pill::Code
-        } else if self.timer.is_some() {
+        } else {
+            self.pill_rest()
+        }
+    }
+    /// What it shows for as long as nothing comes in between.
+    pub fn pill_rest(&self) -> Pill {
+        if self.timer.is_some() {
             Pill::Timer
         } else if self.track.as_ref().is_some_and(|t| t.playing) {
             Pill::Media
@@ -1101,6 +1378,20 @@ impl State {
             waiting
         }
     }
+    /// What an app wears on its icon: the picture of its first window that has one, or else its number.
+    pub fn badge(&self, t: &Task) -> Option<Badge> {
+        if !self.cfg.bar.badges {
+            return None;
+        }
+        let number = |id: &str| self.numbers.get(&id.to_lowercase()).cloned();
+        let of_window = || self.wins.iter().filter(|w| t.windows.contains(&w.hwnd)).find_map(|w| number(&w.aumid));
+        let picture = t.windows.iter().find_map(|w| self.badges.get(w)).cloned();
+        picture.map(Badge::Picture).or_else(|| number(&t.id).or_else(of_window).map(Badge::Number))
+    }
+    /// How far an app is with something; of several windows the one that will take longest.
+    pub fn progress(&self, t: &Task) -> Option<os::tray::Progress> {
+        t.windows.iter().filter_map(|w| self.progress.get(w)).filter(|_| self.cfg.bar.badges).min_by_key(|p| p.percent).copied()
+    }
     /// Does a program want the user?
     pub fn alert(&self, t: &Task) -> bool {
         t.windows.iter().any(|w| self.attention.contains(w)) || !t.windows.is_empty() && self.t3().is_some_and(|a| a.id == t.id) && self.agents.iter().flatten().any(|a| a.phase.waits())
@@ -1124,6 +1415,14 @@ impl State {
         v.extend(self.own.iter().enumerate().filter(|(_, e)| e.start >= a && e.start < b).map(|(i, e)| (e.start, e.start, e.title.clone(), String::new(), Some(i))));
         v.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.cmp(&b.2)));
         v
+    }
+    /// Something is to be said at the corner of the screen.
+    pub fn in_corner(&self) -> bool {
+        self.cfg.alerts.corner && self.toast.as_ref().is_some_and(|t| t.until > Instant::now())
+    }
+    /// Nobody wants to be told anything now.
+    pub fn quiet(&self) -> bool {
+        self.cfg.alerts.do_not_disturb || self.timer.as_ref().is_some_and(|t| t.focus && t.paused.is_none())
     }
     pub fn unread(&self) -> usize {
         self.notes.len()
@@ -1161,6 +1460,7 @@ mod tests {
     #[test]
     fn a_second_screen_shows_what_is_on_it() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        st.cfg.bar.grouped = false;
         st.main = 1;
         for (hwnd, id, monitor) in [(10, "a", 1), (11, "a", 2), (12, "b", 1)] {
             st.wins.push(os::wins::Win { hwnd, title: "x".into(), aumid: id.into(), exe: String::new(), pid: 1, minimized: false, monitor });

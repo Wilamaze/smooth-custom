@@ -107,6 +107,10 @@ impl Animated {
         let far = |i: &u32| (self.spring.sample(self.from, self.velocity, self.target, gone + *i as f32 * STEP).0 - self.target).abs() > eps;
         (0..=steps).rev().find(far).map_or(Duration::ZERO, |i| Duration::from_secs_f32((i + 1) as f32 * STEP))
     }
+    /// How long until it sets out; nothing if it has.
+    pub fn starts_in(&self, now: Instant) -> Duration {
+        self.start.saturating_duration_since(now)
+    }
     pub fn settled(&self, now: Instant) -> bool {
         self.instant || now.saturating_duration_since(self.start).as_secs_f32() > self.spring.settle(0.0005)
     }
@@ -120,6 +124,7 @@ impl Animated {
             return 0.0;
         };
         let (x, v) = self.at(now);
+        let v = if now < self.start { 0.0 } else { v };
         *self = Self { spring, from: x, velocity: v, target, start: now, instant: (x - target).abs() < 1e-4 && v.abs() < 1e-3 };
         v
     }
@@ -173,24 +178,44 @@ impl Motion {
     }
     /// The pill growing into a panel, an island opening.
     pub fn panel(&self) -> Option<Spring> {
-        self.spring(15.0, 0.78)
+        self.spring(17.0, 0.74)
     }
     /// Shrinking back never overshoots: a bounce on the way out reads as a glitch.
     pub fn retreat(&self) -> Option<Spring> {
-        self.spring(19.0, 1.0)
+        self.spring(23.0, 1.0)
     }
     /// Selection rings, dragged things finding their place, icon magnification.
     pub fn follow(&self) -> Option<Spring> {
-        self.spring(22.0, 0.82)
+        self.spring(25.0, 0.78)
     }
     pub fn content_in(&self) -> Duration {
-        self.time(150.0)
+        self.time(120.0)
     }
     pub fn content_out(&self) -> Duration {
-        self.time(80.0)
+        self.time(65.0)
+    }
+    /// What is on a panel comes in a wave: how long the panel has for itself first, and how long the wave takes.
+    pub fn unfold(&self) -> (Duration, Duration) {
+        (self.time(45.0), self.time(360.0))
     }
     pub fn popover(&self) -> Duration {
-        self.time(140.0)
+        self.time(120.0)
+    }
+    /// Something that opens on its own: how small it starts, and the spring it grows on. A menu is small, so it can
+    /// start from further away than a panel.
+    pub fn pop(&self, menu: bool) -> (f32, Option<Spring>) {
+        if menu { (0.7, self.spring(27.0, 0.6)) } else { (0.9, self.spring(24.0, 0.62)) }
+    }
+    /// The window switcher, and what is chosen in it.
+    pub fn leap(&self) -> (f32, Option<Spring>) {
+        (0.8, self.spring(23.0, 0.56))
+    }
+    pub fn dance(&self) -> Option<Spring> {
+        self.spring(24.0, 0.64)
+    }
+    /// How long the `i`th of several waits for the ones before it.
+    pub fn turn(&self, i: usize) -> Duration {
+        self.time((i as f32 * 14.0).min(110.0))
     }
     /// Coming over the edge of the screen. `near` is 1 at the pointer and falls to 0 far from it:
     /// what is close swings the most, so the bar looks fullest where the pointer is.
@@ -207,7 +232,7 @@ impl Motion {
     }
     /// Something small that was let go, or has just appeared.
     pub fn bounce(&self) -> Option<Spring> {
-        self.spring(25.0, 0.42)
+        self.spring(29.0, 0.42)
     }
     /// What hangs on the pointer swings back.
     pub fn swing(&self) -> Option<Spring> {
@@ -235,7 +260,7 @@ impl Motion {
     }
     /// Hover and press feedback drawn by the app itself.
     pub fn feedback(&self) -> Option<Spring> {
-        self.spring(32.0, 1.0)
+        self.spring(48.0, 1.0)
     }
 }
 

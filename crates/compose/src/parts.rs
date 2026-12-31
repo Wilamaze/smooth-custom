@@ -218,8 +218,10 @@ impl Marquee {
 }
 
 /// Let a strip of scrolled content fade out at the edges of its view instead of being cut off.
-/// `scroller` moves the strips, `y` is the strip's place on it, `view` and `total` are heights.
-pub fn soft_edges(gfx: &Gfx, strip: &Layer, scroller: &Visual, y: f32, view: f32, total: f32, soft: f32) -> Result<()> {
+/// `scroller` moves the strips, `y` is the strip's place on it, `view` and `total` are heights. `sweep`: it comes in with a
+/// wave, whose front is that number.
+#[allow(clippy::too_many_arguments)]
+pub fn soft_edges(gfx: &Gfx, strip: &Layer, scroller: &Visual, y: f32, view: f32, total: f32, soft: f32, sweep: Option<(&Sweep, &CompositionPropertySet)>) -> Result<()> {
     let c = &gfx.compositor;
     let g = c.CreateLinearGradientBrush()?;
     g.SetMappingMode(CompositionMappingMode::Absolute)?;
@@ -228,12 +230,29 @@ pub fn soft_edges(gfx: &Gfx, strip: &Layer, scroller: &Visual, y: f32, view: f32
     let expr = |e: String| -> Result<ExpressionAnimation> {
         let e = c.CreateExpressionAnimationWithExpression(&HSTRING::from(e))?;
         e.SetReferenceParameter(h!("s"), scroller)?;
+        if let Some((_, f)) = sweep {
+            e.SetReferenceParameter(h!("w"), f)?;
+        }
         Ok(e)
     };
     // Nothing fades at an end that has been reached.
     let top = format!("Clamp(-s.Offset.Y, 0, {soft}) / {view}");
     let bottom = format!("1 - Clamp({total} - {view} + s.Offset.Y, 0, {soft}) / {view}");
-    for (a, at) in [(0.0, None), (1.0, Some(top)), (1.0, Some(bottom)), (0.0, None)] {
+    let stops = match sweep {
+        None => [None, Some(top), Some(bottom), None],
+        // The front pushes the end it comes from ahead of it, and the places keep their order.
+        Some((w, _)) => {
+            let part = |more: f32| format!("(Clamp(w.f + {more}, 0, {view}) / {view})");
+            if w.up {
+                let near = format!("Min(Max({top}, {}), {bottom})", part(w.band()));
+                [Some(format!("Min({}, {near})", part(0.0))), Some(near), Some(bottom), None]
+            } else {
+                let near = format!("Max(Min({bottom}, {}), {top})", part(0.0));
+                [None, Some(top), Some(near.clone()), Some(format!("Max({}, {near})", part(w.band())))]
+            }
+        }
+    };
+    for (a, at) in [0.0, 1.0, 1.0, 0.0].into_iter().zip(stops) {
         let last = g.ColorStops()?.Size()? == 3;
         let s = c.CreateColorGradientStopWithOffsetAndColor(last as u8 as f32, ui_color(Color::WHITE.alpha(a)))?;
         if let Some(e) = at {
@@ -246,6 +265,69 @@ pub fn soft_edges(gfx: &Gfx, strip: &Layer, scroller: &Visual, y: f32, view: f32
     b.SetSource(strip.brush())?;
     b.SetMask(&g)?;
     strip.visual.SetBrush(&b)
+}
+
+/// A page that appears in a wave with a soft front, from its lower or its upper end.
+#[derive(Clone, Copy)]
+pub struct Sweep {
+    /// The height of the page in pixels.
+    pub h: f32,
+    pub up: bool,
+    pub time: Duration,
+    pub after: Duration,
+}
+impl Sweep {
+    fn band(&self) -> f32 {
+        (self.h * 0.6).max(1.0)
+    }
+    /// Where the front is on the page at first, and at the end.
+    fn way(&self) -> (f32, f32) {
+        if self.up { (self.h, -self.band()) } else { (-self.band(), self.h) }
+    }
+    fn start<T: Interface>(&self, a: &T, c: &Compositor, last: impl FnOnce(&CubicBezierEasingFunction) -> Result<()>) -> Result<()> {
+        last(&c.CreateCubicBezierEasingFunction(v2(0.25, 0.35), v2(0.35, 1.0))?)?;
+        let a: KeyFrameAnimation = a.cast()?;
+        a.SetDuration(span(self.time))?;
+        if !self.after.is_zero() {
+            a.SetDelayTime(span(self.after))?;
+            a.SetDelayBehavior(AnimationDelayBehavior::SetInitialValueBeforeDelay)?;
+        }
+        Ok(())
+    }
+    /// For a layer that begins at `y` on the page. Afterwards it wants its own brush back.
+    pub fn over(&self, gfx: &Gfx, layer: &Layer, y: f32) -> Result<()> {
+        let c = &gfx.compositor;
+        let g = c.CreateLinearGradientBrush()?;
+        g.SetMappingMode(CompositionMappingMode::Absolute)?;
+        g.SetStartPoint(v2(0.0, 0.0))?;
+        g.SetEndPoint(v2(0.0, self.band()))?;
+        for at in [0.0, 1.0] {
+            let a = if self.up { at } else { 1.0 - at };
+            g.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(at, ui_color(Color::WHITE.alpha(a)))?)?;
+        }
+        let (from, to) = self.way();
+        g.SetOffset(v2(0.0, from - y))?;
+        let a = c.CreateVector2KeyFrameAnimation()?;
+        a.InsertKeyFrame(0.0, v2(0.0, from - y))?;
+        self.start(&a, c, |e| a.InsertKeyFrameWithEasingFunction(1.0, v2(0.0, to - y), e))?;
+        g.StartAnimation(h!("Offset"), &a)?;
+        let b = c.CreateMaskBrush()?;
+        b.SetSource(layer.brush())?;
+        b.SetMask(&g)?;
+        layer.visual.SetBrush(&b)
+    }
+    /// The front as a number that others can follow, for a view that begins at `y` on the page.
+    pub fn front(&self, gfx: &Gfx, y: f32) -> Result<CompositionPropertySet> {
+        let c = &gfx.compositor;
+        let p = c.CreatePropertySet()?;
+        let (from, to) = self.way();
+        p.InsertScalar(h!("f"), from - y)?;
+        let a = c.CreateScalarKeyFrameAnimation()?;
+        a.InsertKeyFrame(0.0, from - y)?;
+        self.start(&a, c, |e| a.InsertKeyFrameWithEasingFunction(1.0, to - y, e))?;
+        p.StartAnimation(h!("f"), &a)?;
+        Ok(p)
+    }
 }
 
 /// The blinking line in a text field.
@@ -286,27 +368,24 @@ impl Lens {
         Ok(Lens { props })
     }
     /// Let a visual centred at `x` (in the lens' coordinates) grow up to `max` times.
-    pub fn attach(&self, v: &Visual, reach: f32, max: f32) -> Result<()> {
+    /// On an `upright` bar it is the height that counts.
+    /// `steep`: 1 grows all the way to the middle; more than that ends in a flat top.
+    pub fn attach(&self, v: &Visual, reach: f32, max: f32, steep: f32, upright: bool) -> Result<()> {
         let c = v.Compositor()?;
-        let near = "Max(0, 1 - Abs(this.Target.Offset.X + this.Target.Size.X / 2 - l.x) / r)";
+        let near = if steep > 1.0 { "Clamp((1 - Abs(this.Target.Offset.X + this.Target.Size.X / 2 - l.x) / r) * s, 0, 1)" } else { "Max(0, 1 - Abs(this.Target.Offset.X + this.Target.Size.X / 2 - l.x) / r)" };
+        let near = if upright { near.replace(".X", ".Y") } else { near.to_string() };
         let e = c.CreateExpressionAnimationWithExpression(&HSTRING::from(format!("Vector3(1 + l.k * m * {near} * {near} * (3 - 2 * {near}), 1 + l.k * m * {near} * {near} * (3 - 2 * {near}), 1)")))?;
         e.SetReferenceParameter(h!("l"), &self.props)?;
         e.SetScalarParameter(h!("r"), reach)?;
         e.SetScalarParameter(h!("m"), max - 1.0)?;
+        if steep > 1.0 {
+            e.SetScalarParameter(h!("s"), steep)?;
+        }
         v.StartAnimation(h!("Scale"), &e)
     }
-    /// Be there at once.
-    pub fn jump(&self, x: f32) -> Result<()> {
-        self.follow(x, Duration::ZERO)
-    }
-    /// Come after the pointer, a little behind it, so that a quick hand does not make everything jump.
-    pub fn follow(&self, x: f32, time: Duration) -> Result<()> {
-        let c = self.props.Compositor()?;
-        let a = c.CreateScalarKeyFrameAnimation()?;
-        let ease = c.CreateCubicBezierEasingFunction(windows_numerics::Vector2 { X: 0.2, Y: 0.6 }, windows_numerics::Vector2 { X: 0.4, Y: 1.0 })?;
-        a.InsertKeyFrameWithEasingFunction(1.0, x, &ease)?;
-        a.SetDuration(span(time.max(Duration::from_millis(1))))?;
-        self.props.StartAnimation(h!("x"), &a)
+    /// Right where the pointer is. Anything that runs after it feels slow, however short it takes.
+    pub fn follow(&self, x: f32) -> Result<()> {
+        self.props.InsertScalar(h!("x"), x)
     }
     /// 1 while the pointer is over the bar, 0 otherwise.
     pub fn strength(&self, k: f32, time: Duration) -> Result<()> {

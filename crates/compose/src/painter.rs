@@ -200,6 +200,8 @@ pub struct Painter<'a> {
     /// What can be seen of the area; anything outside is not worth drawing.
     seen: Rect,
     clips: Vec<Rect>,
+    /// The areas that were drawn, with their corners. What lights up on one of them takes its shape from here.
+    shapes: std::cell::RefCell<Vec<(Rect, f32)>>,
 }
 
 fn c(v: Color) -> D2D1_COLOR_F {
@@ -218,7 +220,7 @@ impl<'a> Painter<'a> {
             dc.SetTransform(&base);
             dc.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
         }
-        Self { dc, gfx, base, scale, size, seen: rect(0.0, 0.0, size.0, size.1), clips: vec![] }
+        Self { dc, gfx, base, scale, size, seen: rect(0.0, 0.0, size.0, size.1), clips: vec![], shapes: Default::default() }
     }
     pub fn shared(&self) -> &'a Shared {
         &self.gfx.shared
@@ -240,8 +242,23 @@ impl<'a> Painter<'a> {
             self.dc.CreateLinearGradientBrush(&D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: v2(a.0, a.1), endPoint: v2(b.0, b.1) }, None, &col).ok()
         }
     }
+    fn note(&self, a: Rect, radius: f32) {
+        // Lines and dots are nothing to press.
+        if a.w >= 14.0 && a.h >= 14.0 {
+            self.shapes.borrow_mut().push((a, radius.min(a.w / 2.0).min(a.h / 2.0)));
+        }
+    }
+    /// The corners of what was drawn there, if it was exactly there.
+    pub fn corners(&self, a: Rect) -> Option<f32> {
+        let near = |b: &Rect| (a.x - b.x).abs() < 1.6 && (a.y - b.y).abs() < 1.6 && (a.right() - b.right()).abs() < 1.6 && (a.bottom() - b.bottom()).abs() < 1.6;
+        self.shapes.borrow().iter().rev().find(|s| near(&s.0)).map(|s| s.1)
+    }
     pub fn fill(&self, a: Rect, radius: f32, col: Color) {
-        if col.a <= 0.0 || a.w <= 0.0 || a.h <= 0.0 || !self.sees(a) {
+        if col.a <= 0.0 || a.w <= 0.0 || a.h <= 0.0 {
+            return;
+        }
+        self.note(a, radius);
+        if !self.sees(a) {
             return;
         }
         let q = radius.min(a.w / 2.0).min(a.h / 2.0);
@@ -250,6 +267,7 @@ impl<'a> Painter<'a> {
         }
     }
     pub fn fill_gradient(&self, a: Rect, radius: f32, stops: &[(f32, Color)], horizontal: bool) {
+        self.note(a, radius);
         let q = radius.min(a.w / 2.0).min(a.h / 2.0);
         let end = if horizontal { (a.right(), a.y) } else { (a.x, a.bottom()) };
         if let Some(b) = self.gradient(stops, (a.x, a.y), end) {
@@ -264,6 +282,7 @@ impl<'a> Painter<'a> {
         }
     }
     pub fn circle(&self, x: f32, y: f32, radius: f32, col: Color) {
+        self.note(rect(x - radius, y - radius, 2.0 * radius, 2.0 * radius), radius);
         if let Some(b) = self.brush(col) {
             unsafe { self.dc.FillEllipse(&D2D1_ELLIPSE { point: v2(x, y), radiusX: radius, radiusY: radius }, &b) }
         }
@@ -443,6 +462,7 @@ impl<'a> Painter<'a> {
     }
     /// The image covering `a` (cropped, never stretched), with rounded corners.
     pub fn image(&self, b: &Bitmap, a: Rect, radius: f32, opacity: f32) {
+        self.note(a, radius);
         if !self.sees(a) {
             return;
         }

@@ -27,6 +27,11 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             let keys = if preview_player(st, id).is_some() { TRANSPORT } else { 0.0 };
             (cols * 236.0 + 20.0, (n.div_ceil(4) as f32 * 176.0 + 20.0 + keys).min(max))
         }
+        What::Files(p) => {
+            let n = shelf(st, p).map_or(0, |s| s.0.len());
+            let rows = if n == 0 { 0.6 } else { n.div_ceil(4) as f32 };
+            (4.0 * TILE.0 + 2.0 * PAD, (PAD * 2.0 + 30.0 + rows * TILE.1 + 44.0).min(max))
+        }
         What::Widget(i) => match i {
             Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
@@ -35,10 +40,11 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
-            Island::Call => (330.0, (PAD * 2.0 + 30.0 + 44.0 + 12.0 + 34.0).min(max)),
+            Island::Call => (330.0, (PAD * 2.0 + 30.0 + 44.0 + 12.0 + 34.0 + if st.can_leave() { 48.0 } else { 0.0 }).min(max)),
             Island::Downloads => (340.0, PAD * 2.0 + 30.0 + st.downloads.len().clamp(1, 5) as f32 * 68.0 + 6.0 + 34.0),
+            Island::Alerts => (380.0, (PAD * 2.0 + 30.0 + if st.notes.is_empty() { 110.0 } else { st.notes.len().min(6) as f32 * NOTE + 10.0 + 34.0 }).min(max)),
             Island::Apps => {
-                let n = st.tasks_on(ctx.monitor).len().saturating_sub(ctx.apps).max(1);
+                let n = st.split(ctx)[1].len().max(1);
                 (n.min(5) as f32 * 84.0 + 24.0, (n.div_ceil(5) as f32 * 86.0 + 24.0).min(max))
             }
             _ => (300.0, 200.0),
@@ -46,6 +52,54 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
         _ => (300.0, 200.0),
     }
 }
+
+/// A notification in the panel of its own.
+const NOTE: f32 = 52.0;
+/// How much of a folder on the bar is shown, and how large one thing is there.
+pub const SHELF: usize = 16;
+const TILE: (f32, f32) = (102.0, 96.0);
+fn shelf<'a>(st: &'a State, p: &str) -> Option<&'a (Vec<smooth_platform::shelf::Entry>, usize)> {
+    st.shelf.as_ref().filter(|s| s.0 == p)?.1.as_ref()?.as_ref()
+}
+/// The newest things in a folder. They can be opened, and dragged to where they are needed.
+fn files(ui: &mut Ui, mut a: Rect, p: &str) {
+    let (st, c) = (ui.st, ui.c);
+    let looked = st.shelf.as_ref().filter(|s| s.0 == p).and_then(|s| s.1.as_ref());
+    let all = shelf(st, p).map_or(0, |s| s.1);
+    title(ui, &mut a, &st.app_name(&smooth_core::tasks::folder_id(p)), &if all > SHELF { format!("The newest {SHELF} of {all}") } else { String::new() });
+    let open = a.cut_bottom(34.0);
+    ui.button(open, Some(g::FOLDER), "Open the folder", Kind::Normal, Act::Url(p.into()));
+    a.cut_bottom(10.0);
+    let Some((v, _)) = shelf(st, p).filter(|s| !s.0.is_empty()) else {
+        let words = match looked {
+            None => "One moment\u{2026}",
+            Some(None) => "This folder cannot be opened",
+            _ => "This folder is empty",
+        };
+        return ui.center(words, a, 13.0, 400, c.dim);
+    };
+    for (n, e) in v.iter().enumerate() {
+        let r = rect(a.x + (n % 4) as f32 * TILE.0, a.y + (n / 4) as f32 * TILE.1, TILE.0, TILE.1).inset(2.0, 2.0);
+        if r.bottom() > a.bottom() + 4.0 {
+            break;
+        }
+        let s = ui.spot(r, &e.name, 14.0, Act::Url(e.path.clone()));
+        s.alt = Act::Open(What::Menu(Menu::File(e.path.clone())));
+        s.take = Some(FROM_SHELF + n as u64);
+        s.tip = Some(e.name.clone());
+        let q = rect(r.cx() - 24.0, r.y + 10.0, 48.0, 44.0);
+        match st.icon(&format!("preview:{}", e.path)) {
+            Some(b) => ui.p.image_fit(&b, q, 1.0),
+            None => ui.p.icon(if e.folder { g::FOLDER } else { g::FILE }, q, 28.0, c.dim),
+        }
+        ui.center(&e.name, rect(r.x + 5.0, r.bottom() - 30.0, r.w - 10.0, 18.0), 11.5, 400, c.text);
+    }
+}
+/// These are not from the stash: which one it is of what the folder shows.
+pub const FROM_SHELF: u64 = 1 << 40;
+/// What the pill tells of, and which one it is of the downloads.
+pub const FROM_TOAST: u64 = 1 << 41;
+pub const FROM_DOWNLOADS: u64 = 1 << 42;
 
 fn title(ui: &mut Ui, a: &mut Rect, s: &str, right: &str) {
     let mut h = a.cut_top(24.0);
@@ -61,6 +115,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
     let i = match w {
         What::Weather => return weather(ui, a),
         What::Windows(id) => return app_windows(ui, id),
+        What::Files(p) => return files(ui, a, p),
         What::Carried(h) => {
             if let Some(w) = st.wins.iter().find(|w| w.hwnd == *h) {
                 preview(ui, w, ui.p.area(), false, None);
@@ -135,12 +190,32 @@ pub fn draw(ui: &mut Ui, w: &What) {
         }
         Island::Ai => limits(ui, a),
         Island::Call => call(ui, a),
+        Island::Alerts => {
+            title(ui, &mut a, tr("Notifications"), "");
+            if st.notes.is_empty() {
+                return ui.empty(a, g::BELL, tr("No notifications"), tr("You're all caught up"));
+            }
+            let mut foot = a.cut_bottom(34.0).columns(2, 8.0).into_iter();
+            a.cut_bottom(10.0);
+            let quiet = st.cfg.alerts.do_not_disturb;
+            if let Some(q) = foot.next() {
+                ui.button(q, Some(g::MOON), tr("Quiet"), if quiet { Kind::Primary } else { Kind::Normal }, Act::Set(std::rc::Rc::new(|c| c.alerts.do_not_disturb ^= true))).role = Role::Toggle(quiet);
+            }
+            if let Some(q) = foot.next() {
+                ui.button(q, None, tr("Clear everything"), Kind::Normal, Act::NotesClear);
+            }
+            ui.out.body = Some((a, st.notes.len() as f32 * NOTE));
+        }
         Island::Downloads => {
             title(ui, &mut a, "Downloads", "");
-            for d in st.downloads.iter().take(5) {
+            for (n, d) in st.downloads.iter().take(5).enumerate() {
                 let r = a.cut_top(68.0).inset(0.0, 3.0);
                 ui.card(r);
-                ui.spot(r, &format!("{}, {}", d.name, so_far(d)), ui.round(), Act::Url(d.place.clone()));
+                let act = d.file.as_ref().map_or(Act::Url(d.place.clone()), |f| super::bar::file(f));
+                let s = ui.spot(r, &format!("{}, {}", d.name, so_far(d)), ui.round(), act);
+                if let Some(f) = &d.file {
+                    (s.alt, s.take) = (Act::Open(What::Menu(Menu::File(f.clone()))), Some(FROM_DOWNLOADS + n as u64));
+                }
                 let mut q = r.inset(12.0, 0.0);
                 let ring = q.cut_left(38.0);
                 progress(ui, ring, 16.0, 3.4, d);
@@ -169,8 +244,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
             ui.out.body = Some((a, st.wallpapers.len().div_ceil(3) as f32 * 88.0));
         }
         Island::Apps => {
-            let tasks = st.tasks_on(ui.ctx.monitor);
-            let rest = &tasks[ui.ctx.apps.min(tasks.len())..];
+            let [_, rest, _] = st.split(ui.ctx);
             for (n, t) in rest.iter().enumerate() {
                 let r = rect(12.0 + (n % 5) as f32 * 84.0, 12.0 + (n / 5) as f32 * 86.0, 84.0, 86.0).inset(2.0, 2.0);
                 let name = st.app_name(&t.id);
@@ -210,8 +284,20 @@ fn call(ui: &mut Ui, mut a: Rect) {
     let r = a.cut_top(34.0);
     a.cut_top(6.0);
     match st.call_sound() {
-        Some(s) => ui.slider(r, if s.muted { 0.0 } else { s.volume }, Some(if s.muted { g::MUTE } else { g::VOLUME[2] }), "Volume of Discord", Slide::App(s.exe.clone())),
-        None => ui.text("Its volume can be set once somebody speaks", r.inset(4.0, 0.0), 12.5, 400, c.faint),
+        Some(s) => ui.slider(r, if s.muted { 0.0 } else { s.volume }, Some(if s.muted { g::MUTE } else { g::VOLUME[2] }), "Discord volume", Slide::App(s.exe.clone())),
+        None => ui.text("Volume is available once someone speaks.", r.inset(4.0, 0.0), 12.5, 400, c.faint),
+    }
+    if st.can_leave() {
+        a.cut_top(8.0);
+        let r = a.cut_top(34.0);
+        let q = ui.small_round(r.h);
+        ui.p.fill(r, q, c.bad.alpha(0.2));
+        let w = 24.0 + ui.p.measure("Leave call", 12.5, 600);
+        let mut b = r.center(w, r.h);
+        ui.p.icon(g::HANG_UP, b.cut_left(18.0), 14.0, c.bad);
+        b.cut_left(6.0);
+        ui.text("Leave call", b, 12.5, 600, c.text);
+        ui.spot(r, "Leave call", q, Act::CallLeave);
     }
 }
 
@@ -220,7 +306,7 @@ fn big(ui: &mut Ui, a: &mut Rect, v: f32, what: &str) {
     let r = a.cut_top(80.0);
     a.cut_top(12.0);
     ui.card(r);
-    let mut q = r.inset(16.0, 0.0);
+    let mut q = r.inset(ui.side(r.h, 16.0), 0.0);
     let ring = q.cut_left(56.0);
     ui.p.ring(ring.cx(), ring.cy(), 24.0, 6.0, v, load_color(&c, v), c.track);
     q.cut_left(16.0);
@@ -236,7 +322,7 @@ fn share(v: f32) -> String {
 }
 fn top(ui: &mut Ui, mut a: Rect, memory: bool) {
     let (st, c) = (ui.st, ui.c);
-    ui.text(if memory { tr("Takes the most memory") } else { tr("Works the hardest") }, a.cut_top(28.0), 12.5, 600, c.dim);
+    ui.text(if memory { tr("Highest memory use") } else { tr("Highest processor use") }, a.cut_top(28.0), 12.5, 600, c.dim);
     a.cut_top(6.0);
     for p in st.top.iter().take(TOP) {
         let mut r = a.cut_top(38.0);
@@ -295,7 +381,7 @@ fn weather(ui: &mut Ui, mut a: Rect) {
     a.cut_top(10.0);
     let hours = a.cut_top(92.0);
     ui.card(hours);
-    for (r, (h, t, s, rain)) in hours.inset(8.0, 8.0).columns(7, 0.0).into_iter().zip(w.hours.iter().step_by(st.cfg.weather.step)) {
+    for (r, (h, t, s, rain)) in hours.inset(ui.side(hours.h, 14.0) - 6.0, 8.0).columns(7, 0.0).into_iter().zip(w.hours.iter().step_by(st.cfg.weather.step)) {
         ui.center(&st.clock(*h as i64 * 60), rect(r.x, r.y, r.w, 16.0), 10.8, 400, c.faint);
         ui.p.text(sky_glyph(*s, (6..21).contains(h)), rect(r.x, r.y + 18.0, r.w, 24.0), Ui::style(17.0, 400, c.text, smooth_compose::Align::Center));
         ui.center(&degrees(st, *t), rect(r.x, r.y + 43.0, r.w, 18.0), 13.0, 600, c.text);
@@ -380,7 +466,7 @@ fn limits(ui: &mut Ui, mut a: Rect) {
 fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
     let (st, c, now) = (ui.st, ui.c, utc(ui.st));
     ui.card(r);
-    let mut q = r.inset(15.0, 13.0);
+    let mut q = r.inset(ui.side(r.h, 15.0), 13.0);
     let mut h = q.cut_top(HEAD).inset(0.0, 1.0);
     h.h = 22.0;
     // The program of that service lends its icon, if it is here.
@@ -450,8 +536,8 @@ fn github(ui: &mut Ui, mut a: Rect) {
     let row = a.cut_top(56.0).columns(3, 8.0);
     for (r, (l, v)) in row.into_iter().zip([(tr("Today"), sum(1)), (tr("Week"), sum(7)), (tr("Streak"), streak(st, today))]) {
         ui.card(r);
-        ui.text(&v.to_string(), rect(r.x + 13.0, r.y + 7.0, r.w - 20.0, 24.0), 18.0, 600, c.text);
-        ui.text(l, rect(r.x + 13.0, r.y + 31.0, r.w - 20.0, 16.0), 11.5, 400, c.dim);
+        ui.text(&v.to_string(), rect(r.x + ui.side(r.h, 13.0), r.y + 7.0, r.w - 20.0, 24.0), 18.0, 600, c.text);
+        ui.text(l, rect(r.x + ui.side(r.h, 13.0), r.y + 31.0, r.w - 20.0, 16.0), 11.5, 400, c.dim);
     }
     a.cut_top(12.0);
     let weeks = 24;
@@ -603,6 +689,12 @@ pub fn body(ui: &mut Ui, w: &What) {
         for p in &all {
             let r = a.cut_top(plan_height(p, utc(st)));
             plan(ui, rect(r.x, r.y, r.w, r.h - 10.0), p);
+        }
+        return;
+    }
+    if *w == What::Widget(Island::Alerts) {
+        for n in &st.notes {
+            super::home::note(ui, a.cut_top(NOTE), n);
         }
         return;
     }

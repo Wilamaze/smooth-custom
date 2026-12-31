@@ -45,6 +45,10 @@ fn agenda_height(st: &State) -> f32 {
     }
 }
 
+/// Does it belong to this panel?
+fn with_music(st: &State) -> bool {
+    st.cfg.home.media && !st.cfg.home.apart
+}
 /// How high the music is, and whether everything on it is below the cover.
 fn music(st: &State, ctx: Ctx) -> (f32, bool) {
     if !st.big_music {
@@ -63,20 +67,30 @@ fn others(st: &State) -> usize {
     st.track.as_ref().map_or(0, |t| t.others.len().min(4))
 }
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
-    let y = rest(st, ctx) + if st.cfg.home.media && st.track.is_some() { music(st, ctx).0 + 10.0 } else { 0.0 };
+    let y = rest(st, ctx) + if with_music(st) && st.track.is_some() { music(st, ctx).0 + 10.0 } else { 0.0 };
     (W, y.min(ctx.h - 24.0))
 }
 fn small_music(st: &State) -> f32 {
     if st.design(&What::Home) == Design::Compact { 74.0 } else { 116.0 }
 }
+/// How much of the screen the tiles can have.
+fn for_tiles(st: &State, ctx: Ctx) -> f32 {
+    let music = if with_music(st) && st.track.is_some() { 10.0 + if st.big_music { 244.0 } else { small_music(st) } } else { 0.0 };
+    let others = if with_music(st) && others(st) > 0 { others(st) as f32 * OTHER + 8.0 } else { 0.0 };
+    ctx.h - 24.0 - (PAD + 62.0) - music - others - PAD
+}
 /// The height of all but the music.
 fn rest(st: &State, ctx: Ctx) -> f32 {
+    if st.cfg.home.tiles {
+        let others = if with_music(st) && others(st) > 0 { others(st) as f32 * OTHER + 8.0 } else { 0.0 };
+        return PAD + 62.0 + others + super::tiles::height(st, for_tiles(st, ctx)) + PAD - 8.0;
+    }
     without_list(st) + list(st, ctx).0
 }
 fn without_list(st: &State) -> f32 {
     let h = &st.cfg.home;
     let mut y = PAD + 50.0 + 12.0;
-    if h.media && others(st) > 0 {
+    if with_music(st) && others(st) > 0 {
         y += others(st) as f32 * OTHER + 8.0;
     }
     if h.timer {
@@ -101,7 +115,7 @@ fn list(st: &State, ctx: Ctx) -> (f32, usize) {
         return (NOTHING + 10.0, 0);
     }
     // On a low screen there are fewer, so that the day below them is still there.
-    let music = if st.cfg.home.media && st.track.is_some() { small_music(st) + 10.0 } else { 0.0 };
+    let music = if with_music(st) && st.track.is_some() { small_music(st) + 10.0 } else { 0.0 };
     let room = ctx.h - 24.0 - without_list(st) - music - FOOT - 10.0;
     let fit = ((room / row_height(on)).floor().max(2.0) as usize).min(SHOWN);
     let n = n.min(fit);
@@ -125,13 +139,14 @@ pub fn draw(ui: &mut Ui) {
     }
     title(ui, head);
 
-    if h.media && st.track.is_some() {
+    if with_music(st) && st.track.is_some() {
         let (high, below) = music(st, ui.ctx);
         let r = a.cut_top(high);
         if st.big_music {
             large(ui, r, below);
         } else {
-            media(ui, r);
+            let open = st.track.as_ref().and_then(|t| player_target(st, &t.app)).map(|_| Act::GoTo(0));
+            media(ui, r, open);
         }
         a.cut_top(10.0);
         for i in 0..others(st) {
@@ -140,6 +155,9 @@ pub fn draw(ui: &mut Ui) {
         if others(st) > 0 {
             a.cut_top(8.0);
         }
+    }
+    if h.tiles {
+        return super::tiles::draw(ui, a, for_tiles(st, ui.ctx));
     }
     if h.timer {
         timer(ui, a.cut_top(52.0));
@@ -179,14 +197,14 @@ pub fn draw(ui: &mut Ui) {
         let rows = rows(st, on);
         if rows == 0 {
             match on {
-                Tab::Stash => ui.empty(list, g::STASH, tr("Nothing here yet"), tr("What you copy waits here for you")),
-                Tab::Todo => ui.empty(list, g::TODO, tr("All done"), tr("Write down what you must not forget")),
+                Tab::Stash => ui.empty(list, g::STASH, tr("Nothing here yet"), tr("Items you copy appear here.")),
+                Tab::Todo => ui.empty(list, g::TODO, tr("All done"), tr("Add your first to-do.")),
                 Tab::Notes if st.notes_denied => {
                     ui.empty(rect(list.x, list.y, list.w, list.h - 40.0), g::BELL, tr("Windows is not sharing notifications"), tr("Allow access in Windows settings"));
                     let b = rect(list.cx() - 80.0, list.bottom() - 44.0, 160.0, 32.0);
                     ui.button(b, None, tr("Open settings"), Kind::Normal, Act::Url("ms-settings:privacy-notifications".into()));
                 }
-                Tab::Notes => ui.empty(list, g::BELL, tr("No notifications"), tr("Enjoy the quiet")),
+                Tab::Notes => ui.empty(list, g::BELL, tr("No notifications"), tr("You're all caught up")),
             }
         } else {
             let all = on == Tab::Notes && st.all_notes;
@@ -307,6 +325,8 @@ fn other(ui: &mut Ui, r: Rect, i: usize) {
     let Some(o) = st.track.as_ref().and_then(|t| t.others.get(i)) else { return };
     ui.plate(r, ui.round() * 0.8, c.card);
     let mut a = r.inset(11.0, 0.0);
+    // The last button is right below the one for the settings.
+    a.w += 8.0;
     if o.can {
         let (glyph, label, b) = if o.playing { (g::PAUSE, tr("Pause"), Button::Pause) } else { (g::PLAY, tr("Play"), Button::Play) };
         if o.can_next {
@@ -321,7 +341,7 @@ fn other(ui: &mut Ui, r: Rect, i: usize) {
     }
     a.cut_right(6.0);
     let hit = rect(r.x, r.y, a.right() - r.x, r.h);
-    ui.spot(hit, &format!("{}: {}", tr("Open"), o.title), ui.round() * 0.8, Act::GoTo(i + 1)).tip = Some("Go to where it plays".into());
+    ui.spot(hit, &format!("{}: {}", tr("Open"), o.title), ui.round() * 0.8, Act::GoTo(i + 1)).tip = Some("Show where it is playing".into());
     ui.picture(&IconRef::App(o.app.clone()), a.cut_left(24.0).center(22.0, 22.0));
     a.cut_left(11.0);
     let w = ui.p.measure(&o.title, 13.0, 600).min(a.w);
@@ -331,32 +351,78 @@ fn other(ui: &mut Ui, r: Rect, i: usize) {
     }
 }
 
-/// The card that comes when somebody points at the song on the bar: its buttons, and all else that plays.
+/// What the pill opens into when somebody points at the song: its buttons, and all else that plays. As wide as the home
+/// panel, because a click makes it that.
 pub fn player_size(st: &State) -> (f32, f32) {
     let n = others(st) as f32;
-    (420.0, 2.0 * 12.0 + small_music(st) + if n > 0.0 { 8.0 + n * OTHER } else { 0.0 })
+    (W, 2.0 * PAD + small_music(st) + if n > 0.0 { 8.0 + n * OTHER } else { 0.0 })
 }
 pub fn player(ui: &mut Ui) {
     let st = ui.st;
-    let mut a = ui.p.area().inset(12.0, 12.0);
-    media(ui, a.cut_top(small_music(st)));
+    let all = ui.p.area();
+    // Below all the buttons: a click anywhere else shows the rest.
+    let more = Act::Open(song_opens(st));
+    ui.spot(all, "Show everything", 0.0, more.clone()).glow = None;
+    let mut a = all.inset(PAD, PAD);
+    media(ui, a.cut_top(small_music(st)), Some(more));
     a.cut_top(8.0);
     for i in 0..others(st) {
         other(ui, a.cut_top(OTHER).inset(0.0, 1.5), i);
     }
 }
 
-fn media(ui: &mut Ui, r: Rect) {
+/// What a click on the song leads to.
+pub fn song_opens(st: &State) -> What {
+    if st.cfg.home.apart { What::Music } else { What::Home }
+}
+/// All that can be heard: the song with a large cover, what else plays, and how loud each app is.
+const APP: f32 = 50.0;
+fn sound_height(st: &State) -> f32 {
+    28.0 + super::quick::beside_player(st).len().clamp(1, 4) as f32 * APP
+}
+fn song_height(st: &State, ctx: Ctx) -> (f32, bool) {
+    if st.track.is_none() {
+        return (NOTHING, false);
+    }
+    let left = ctx.h - 24.0 - 2.0 * PAD - 10.0 - others(st) as f32 * OTHER - 8.0 - sound_height(st);
+    if left >= UNDER + 150.0 { (left.min(UNDER + 264.0).floor(), true) } else { (244.0, false) }
+}
+pub fn music_size(st: &State, ctx: Ctx) -> (f32, f32) {
+    let others = if others(st) > 0 { others(st) as f32 * OTHER + 8.0 } else { 0.0 };
+    (W, (2.0 * PAD + song_height(st, ctx).0 + 10.0 + others + sound_height(st)).min(ctx.h - 24.0))
+}
+pub fn music_panel(ui: &mut Ui) {
+    let (st, c) = (ui.st, ui.c);
+    let mut a = ui.p.area().inset(PAD, PAD);
+    let (high, below) = song_height(st, ui.ctx);
+    let r = a.cut_top(high);
+    if st.track.is_some() {
+        large(ui, r, below);
+    } else {
+        ui.empty(r, g::SPEAKER, tr("Nothing is playing"), "Music and videos appear here while they play.");
+    }
+    a.cut_top(10.0);
+    for i in 0..others(st) {
+        other(ui, a.cut_top(OTHER).inset(0.0, 1.5), i);
+    }
+    if others(st) > 0 {
+        a.cut_top(8.0);
+    }
+    ui.text(tr("Volume"), a.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
+    ui.out.body = Some((a, super::quick::beside_player(st).len().max(1) as f32 * APP));
+}
+
+/// `open`: what a click on the song does.
+fn media(ui: &mut Ui, r: Rect, open: Option<Act>) {
     let (st, c) = (ui.st, ui.c);
     let Some(t) = &st.track else { return };
     let tint = music_color(st);
-    let open = player_target(st, &t.app).map(|_| Act::GoTo(0));
     let full = ui.d == Design::Poster;
     let c = if full { on_color(&c, tint) } else { c };
     let ink = if full { c.text } else { tint };
     under(ui, r, if ui.d == Design::Bubble { r.h / 2.0 } else { ui.round() }, tint, true);
     if ui.d == Design::Compact {
-        return strip(ui, r, tint);
+        return strip(ui, r, tint, open);
     }
     let (mut a, cover) = match ui.d {
         // The picture is a tile like all the others.
@@ -392,8 +458,11 @@ fn media(ui: &mut Ui, r: Rect) {
     }
     a.cut_left(14.0);
     let mut top = a.cut_top(40.0);
-    let b = top.cut_right(30.0);
-    ui.icon_button(rect(b.x, b.y, 28.0, 28.0), g::GROW, "Larger", Act::BigMusic);
+    // The icons end where the line and the time below them do.
+    let b = top.cut_right(22.0);
+    if st.cfg.home.media || st.cfg.home.apart {
+        ui.icon_button(rect(b.x, b.y, 28.0, 28.0), g::GROW, "Larger", Act::BigMusic);
+    }
     if t.sources > 1 {
         let b = top.cut_right(30.0);
         ui.icon_button(rect(b.x, b.y, 28.0, 28.0), g::CAST, tr("Another player"), Act::Media(smooth_platform::media::Cmd::Other));
@@ -456,7 +525,7 @@ fn under(ui: &Ui, r: Rect, q: f32, tint: Color, across: bool) {
     }
 }
 /// The music in a single row.
-fn strip(ui: &mut Ui, r: Rect, tint: Color) {
+fn strip(ui: &mut Ui, r: Rect, tint: Color, open: Option<Act>) {
     use smooth_platform::media::Cmd;
     let (st, c) = (ui.st, ui.c);
     let Some(t) = &st.track else { return };
@@ -467,11 +536,13 @@ fn strip(ui: &mut Ui, r: Rect, tint: Color) {
         Some(k) => ui.p.image(&k.1, cover, ui.small_round(24.0), 1.0),
         None => ui.picture(&IconRef::App(t.app.clone()), cover.center(32.0, 32.0)),
     }
-    if let Some(act) = player_target(st, &t.app).map(|_| Act::GoTo(0)) {
+    if let Some(act) = open {
         ui.spot(cover, tr("Open"), 9.0, act).detail = t.title.clone();
     }
     a.cut_left(12.0);
-    ui.icon_button(a.cut_right(28.0).center(28.0, 28.0), g::GROW, "Larger", Act::BigMusic);
+    if st.cfg.home.media || st.cfg.home.apart {
+        ui.icon_button(a.cut_right(28.0).center(28.0, 28.0), g::GROW, "Larger", Act::BigMusic);
+    }
     let keys = a.cut_right(132.0);
     let artist = if t.artist.is_empty() { tr("Unknown artist") } else { &t.artist };
     ui.text(&t.title, rect(a.x, a.y + 5.0, a.w, 20.0), 13.5, 600, c.text);
@@ -501,14 +572,20 @@ fn large(ui: &mut Ui, r: Rect, below: bool) {
     let (st, tint) = (ui.st, music_color(ui.st));
     let Some(t) = &st.track else { return };
     let old = ui.c;
-    let full = ui.d == Design::Poster;
+    let full = ui.d == Design::Poster || st.cfg.home.tinted;
     if full {
         ui.c = on_color(&ui.c, tint);
         (ui.c.accent, ui.c.on_accent) = (ui.c.text, tint);
     }
     let c = ui.c;
     let ink = if full { c.text } else { tint };
-    under(ui, r, ui.round(), tint, false);
+    if full && ui.d != Design::Poster {
+        // The colour of the cover, a little deeper at the foot.
+        let deep = if c.dark { Color::BLACK } else { Color::WHITE };
+        ui.p.fill_gradient(r, ui.round().min(r.h / 2.0), &[(0.0, tint), (1.0, tint.mix(deep, 0.28))], false);
+    } else {
+        under(ui, r, ui.round(), tint, false);
+    }
     let mut a = r.inset(14.0, 14.0);
     let v = if t.duration > 0.0 { (st.song_time(t) / t.duration) as f32 } else { 0.0 };
     let place = if below { a.cut_top(r.h - UNDER) } else { a.cut_left(r.h - 28.0) };
@@ -530,7 +607,9 @@ fn large(ui: &mut Ui, r: Rect, below: bool) {
     }
     // Out of the way of the words: in the corner, beside the cover when that leaves room for it.
     let corner = rect(r.right() - 40.0, r.y + 10.0, 30.0, 30.0);
-    ui.icon_button(corner, g::SHRINK, "Smaller", Act::BigMusic);
+    if !st.cfg.home.apart {
+        ui.icon_button(corner, g::SHRINK, "Smaller", Act::BigMusic);
+    }
     if t.sources > 1 {
         let b = if below { rect(r.x + 10.0, r.y + 10.0, 30.0, 30.0) } else { corner.offset(-32.0, 0.0) };
         ui.icon_button(b, g::CAST, tr("Another player"), Act::Media(Cmd::Other));
@@ -583,7 +662,7 @@ fn large(ui: &mut Ui, r: Rect, below: bool) {
             let glyph = if s.muted || s.volume <= 0.0 { g::MUTE } else { g::VOLUME[((s.volume * 3.0).ceil() as usize).clamp(1, 3)] };
             ui.slider(r, if s.muted { 0.0 } else { s.volume }, Some(glyph), &format!("Volume of {name}"), Slide::App(s.exe.clone()));
         }
-        None => ui.center("Volume is in the player", r, 12.0, 400, ui.c.faint),
+        None => ui.center("Adjust the volume in the player.", r, 12.0, 400, ui.c.faint),
     }
     ui.c = old;
 }
@@ -617,6 +696,7 @@ fn timer(ui: &mut Ui, r: Rect) {
     let (st, c) = (ui.st, ui.c);
     ui.card(r);
     let mut a = r.inset(10.0, 9.0);
+    a.cut_left(ui.side(r.h, 10.0).min(16.0) - 10.0);
     if let Some(t) = &st.timer {
         let left = t.left().as_secs_f32();
         let ring = a.cut_left(34.0);
@@ -627,7 +707,7 @@ fn timer(ui: &mut Ui, r: Rect) {
         a.cut_right(4.0);
         let (gl, l) = if t.paused.is_some() { (g::PLAY, tr("Resume")) } else { (g::PAUSE, tr("Pause")) };
         ui.icon_button(a.cut_right(34.0), gl, l, Act::TimerPause);
-        ui.text(if t.focus { tr("Focus: alerts are quiet") } else { tr("Timer") }, a, 12.5, 400, c.dim);
+        ui.text(if t.focus { tr("Notifications are silenced") } else { tr("Timer") }, a, 12.5, 400, c.dim);
         return;
     }
     let focus = a.cut_right(118.0);
@@ -670,6 +750,9 @@ pub fn ago(st: &State, utc: i64) -> String {
 
 pub fn body(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
+    if st.cfg.home.tiles {
+        return super::tiles::body(ui);
+    }
     let Some(t) = tab(st) else { return };
     let mut a = ui.p.area();
     let h = row_height(t);
@@ -721,20 +804,25 @@ pub fn body(ui: &mut Ui) {
         }
         Tab::Notes => {
             for n in st.notes.iter().take(if st.all_notes { usize::MAX } else { list(st, ui.ctx).1 }) {
-                let mut r = a.cut_top(h);
-                let hit = rect(r.x, r.y + 1.0, r.w, h - 2.0);
-                ui.spot(hit, &format!("{}: {}. {}", n.app, n.title, n.body), 12.0, Act::NoteOpen(n.id));
-                r.cut_left(8.0);
-                ui.sender(n, r.cut_left(34.0).center(32.0, 32.0));
-                r.cut_left(10.0);
-                ui.icon_button(r.cut_right(30.0).center(28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
-                ui.right(&ago(st, n.at), rect(r.right() - 60.0, r.y + 8.0, 56.0, 16.0), 11.5, 400, c.faint);
-                ui.text(&n.title, rect(r.x, r.y + 6.0, r.w - 64.0, 20.0), 13.0, 600, c.text);
-                let body = if n.body.is_empty() { n.app.clone() } else { n.body.replace('\n', " ") };
-                ui.p.text(&body, rect(r.x, r.y + 25.0, r.w, 18.0), smooth_compose::TextStyle { size: 12.0, weight: 400, align: Align::Left, color: c.dim, wrap: false });
+                note(ui, a.cut_top(h), n);
             }
         }
     }
+}
+
+/// A notification: a click goes to who has sent it.
+pub fn note(ui: &mut Ui, mut r: Rect, n: &smooth_platform::notify::Note) {
+    let (st, c) = (ui.st, ui.c);
+    let hit = rect(r.x, r.y + 1.0, r.w, r.h - 2.0);
+    ui.spot(hit, &format!("{}: {}. {}", n.app, n.title, n.body), 12.0, Act::NoteOpen(n.id));
+    r.cut_left(8.0);
+    ui.sender(n, r.cut_left(34.0).center(32.0, 32.0));
+    r.cut_left(10.0);
+    ui.icon_button(r.cut_right(30.0).center(28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
+    ui.right(&ago(st, n.at), rect(r.right() - 60.0, r.y + 8.0, 56.0, 16.0), 11.5, 400, c.faint);
+    ui.text(&n.title, rect(r.x, r.y + 6.0, r.w - 64.0, 20.0), 13.0, 600, c.text);
+    let body = if n.body.is_empty() { n.app.clone() } else { n.body.replace('\n', " ") };
+    ui.p.text(&body, rect(r.x, r.y + 25.0, r.w, 18.0), smooth_compose::TextStyle { size: 12.0, weight: 400, align: Align::Left, color: c.dim, wrap: false });
 }
 
 fn calendar(ui: &mut Ui, mut a: Rect) {
@@ -783,7 +871,9 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
                 let n = st.agenda(d).len().min(3) as f32;
                 ui.p.circle(q.cx() + (k as f32 - (n - 1.0) / 2.0) * 5.0, q.bottom() - 6.5, 1.7, if on { c.on_accent } else { c.accent });
             }
-            ui.spot(q, &long_date(d), 12.0, Act::Day(d)).role = Role::Radio(on);
+            // Like the one that is chosen.
+            let s = ui.spot(q, &long_date(d), round, Act::Day(d));
+            (s.role, s.glow) = (Role::Radio(on), Some(round));
         }
     }
     a.cut_top(8.0);
@@ -825,7 +915,7 @@ mod tests {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
         st.tab = Tab::Notes;
-        let note = |i| smooth_platform::notify::Note { id: i, app: String::new(), aumid: String::new(), title: String::new(), body: String::new(), at: 0, face: None, link: None };
+        let note = |i| smooth_platform::notify::Note { id: i, app: String::new(), aumid: String::new(), title: String::new(), body: String::new(), at: 0, face: None, ..Default::default() };
         for d in Design::ALL {
             st.cfg.look.everywhere(*d);
             for h in [1440.0, 1080.0, 864.0, 768.0] {

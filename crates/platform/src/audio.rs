@@ -500,6 +500,46 @@ fn rank(app: &str, playing: &[Session], peak: f32, usual: bool) -> (bool, bool, 
     (playing.iter().any(its), usual && peak > 0.0, peak)
 }
 
+static TALKING: AtomicU32 = AtomicU32::new(0);
+/// How loud a call is, about 20 times a second: what goes into the microphone, and what comes from the others. `whose`
+/// tells the program of the call by its path. Windows measures this anyway; no sound is read here.
+pub fn follow_call(whose: impl Fn(&str) -> bool + Send + 'static, post: Post<[f32; 2]>) {
+    let me = TALKING.fetch_add(1, Relaxed) + 1;
+    crate::util::thread("call", move || {
+        let Ok(e) = enumerator() else { return };
+        let mut last = [0.0f32; 2];
+        while TALKING.load(Relaxed) == me {
+            // Which microphone and which speakers may change in the middle of a call.
+            let mics: Vec<IAudioMeterInformation> = in_use(&e, eCapture, &whose).iter().filter_map(|d| unsafe { d.Activate(CLSCTX_ALL, None).ok() }).collect();
+            let voices: Vec<IAudioMeterInformation> = unsafe { e.GetDefaultAudioEndpoint(eRender, eMultimedia) }
+                .map(|d| everywhere(&e, &d, &unsafe { d.GetId() }.map(take).unwrap_or_default()))
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|c| whose(&c.2))
+                .filter_map(|c| c.0.cast().ok())
+                .collect();
+            for _ in 0..60 {
+                if TALKING.load(Relaxed) != me {
+                    return;
+                }
+                let now = [&mics, &voices].map(|v| loud(v.iter().filter_map(|m| unsafe { m.GetPeakValue().ok() }).fold(0.0, f32::max)));
+                if now != last || now != [0.0; 2] {
+                    last = now;
+                    post(now);
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+    });
+}
+pub fn forget_call() {
+    TALKING.fetch_add(1, Relaxed);
+}
+/// From what a meter says to how loud it seems: nothing below -46 dB, all of it at -6 dB.
+fn loud(peak: f32) -> f32 {
+    ((20.0 * peak.max(1e-6).log10() + 46.0) / 40.0).clamp(0.0, 1.0)
+}
+
 const N: usize = 1024;
 fn capture(me: u32, app: &str, post: &Post<[f32; BANDS]>, flat: &mut bool) -> Result<()> {
     unsafe {

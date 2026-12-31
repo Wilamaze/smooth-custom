@@ -122,7 +122,7 @@ fn notes(ui: &mut Ui, mut a: Rect) {
         let b = r.cut_left(w);
         r.cut_left(6.0);
         let on = st.book == book;
-        ui.plate(b, 11.0, if on { c.raised } else { c.card });
+        ui.plate(b, ui.small_round(b.h).min(11.0), if on { c.raised } else { c.card });
         ui.center(&name, b.inset(8.0, 0.0), 12.5, if on { 600 } else { 400 }, if on { c.text } else { c.dim });
         ui.spot(b, &name, 11.0, Act::Book(book)).role = Role::Radio(on);
     }
@@ -134,7 +134,7 @@ fn notes(ui: &mut Ui, mut a: Rect) {
     let n = listed(st).len();
     if n == 0 {
         let find = !st.draft(Field::NoteFind).trim().is_empty();
-        return ui.empty(a, g::EDIT, if find { tr("Nothing found") } else { "No notes yet" }, if find { "" } else { "Write something down" });
+        return ui.empty(a, g::EDIT, if find { tr("Nothing found") } else { "No notes yet" }, if find { "" } else { "Create your first note" });
     }
     ui.out.body = Some((a, n as f32 * ROW));
 }
@@ -230,7 +230,7 @@ fn lines(ui: &mut Ui, n: &Note) {
         }
     }
     if a.h > 0.0 {
-        let s = ui.spot(a, "Go on writing", 0.0, Act::NoteLine(usize::MAX));
+        let s = ui.spot(a, "Continue writing", 0.0, Act::NoteLine(usize::MAX));
         s.glow = None;
     }
 }
@@ -243,7 +243,7 @@ fn spaces(ui: &mut Ui, mut a: Rect) {
         let r = r.inset(0.0, 3.0);
         ui.card(r);
         ui.spot(r, &format!("{name}. {sub}"), ui.round(), Act::SpaceOpen(at));
-        let mut q = r.inset(12.0, 0.0);
+        let mut q = r.inset(ui.side(r.h, 12.0), 0.0);
         if at != usize::MAX {
             ui.icon_button(q.cut_right(28.0).center(28.0, 28.0), g::DELETE, tr("Delete"), Act::SpaceDelete(at));
             let some = !ui.st.spaces[at].sites.is_empty();
@@ -253,8 +253,8 @@ fn spaces(ui: &mut Ui, mut a: Rect) {
             let on = ui.st.spaces[at].quiet;
             let b = q.cut_right(30.0).center(28.0, 28.0);
             ui.p.icon(g::MOON, b, 14.0, if on { ui.c.accent } else { ui.c.faint });
-            let s = ui.spot(b, "Quiet while it is on", 14.0, Act::SpaceQuiet(at));
-            (s.role, s.tip) = (Role::Toggle(on), Some("Do not disturb in this space".into()));
+            let s = ui.spot(b, "Do not disturb", 14.0, Act::SpaceQuiet(at));
+            (s.role, s.tip) = (Role::Toggle(on), Some("Silences notifications in this space".into()));
         }
         let w = ui.p.measure(keys, 11.0, 600) + 14.0;
         let k = q.cut_right(w).center(w, 22.0);
@@ -283,7 +283,7 @@ fn spaces(ui: &mut Ui, mut a: Rect) {
         add.cut_right(8.0);
         ui.field(add.center(add.w, 36.0), Field::Site, "Add a website, like youtube.com", Some(g::LINK), 13.0);
         if s.sites.is_empty() {
-            return ui.empty(a, g::GLOBE, "No websites yet", "They open in your browser every time you open this space");
+            return ui.empty(a, g::GLOBE, "No websites yet", "Websites open in your browser along with this space.");
         }
         let line = (a.h / s.sites.len() as f32).min(40.0);
         for (k, url) in s.sites.iter().enumerate() {
@@ -306,15 +306,15 @@ fn spaces(ui: &mut Ui, mut a: Rect) {
     let mut save = a.cut_bottom(40.0);
     a.cut_bottom(10.0);
     let [t1, t2] = foot.columns(2, 8.0)[..] else { return };
-    ui.button(t1, Some(g::WINDOW), "Share the screen", Kind::Normal, Act::Tile).tip = Some("Again for another layout".into());
-    ui.text("Win Alt T, again for another layout", t2.inset(4.0, 0.0), 11.5, 400, c.faint);
+    ui.button(t1, Some(g::WINDOW), "Tile windows", Kind::Normal, Act::Tile).tip = Some("Select again to change the layout".into());
+    ui.text("Win Alt T, press again to change the layout", t2.inset(4.0, 0.0), 11.5, 400, c.faint);
     if st.spaces.len() < MOST {
         ui.button(save.cut_right(96.0).center(96.0, 36.0), None, "Save", Kind::Primary, Act::Submit(Field::Space));
         save.cut_right(8.0);
         ui.field(save.center(save.w, 36.0), Field::Space, "Save what is open now as\u{2026}", Some(g::ADD), 13.0);
     }
     if st.spaces.is_empty() {
-        return ui.empty(a, g::WINDOW, "No spaces yet", "Arrange your windows, then save them under a name");
+        return ui.empty(a, g::WINDOW, "No spaces yet", "Arrange your windows, then save them as a space.");
     }
     for (i, s) in st.spaces.iter().enumerate() {
         if a.h < ROW - 4.0 {
@@ -341,9 +341,9 @@ pub fn body(ui: &mut Ui, w: &What) {
     for n in listed(st) {
         let r = a.cut_top(ROW).inset(0.0, 3.0);
         ui.card(r);
-        let name = if n.title.trim().is_empty() { "Without a title" } else { &n.title };
+        let name = if n.title.trim().is_empty() { "Untitled" } else { &n.title };
         ui.spot(r, name, ui.round(), Act::NoteShow(Some(n.id.clone())));
-        let mut q = r.inset(14.0, 0.0);
+        let mut q = r.inset(ui.side(r.h, 14.0), 0.0);
         let side = q.cut_right(74.0);
         ui.right(&when(st, n.changed), rect(side.x, r.y + 6.0, side.w, 18.0), 11.5, 400, c.faint);
         let (done, all) = n.done();

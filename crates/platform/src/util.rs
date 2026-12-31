@@ -41,7 +41,7 @@ pub fn data_dir() -> PathBuf {
         return p.into();
     }
     let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    base.join(smooth_core::APP)
+    base.join(smooth_core::ID)
 }
 
 pub fn now() -> i64 {
@@ -115,6 +115,9 @@ pub fn reg_set_text(root: HKEY, path: &str, name: &str, value: &str) -> Result<(
 pub fn reg_set_u32(root: HKEY, path: &str, name: &str, value: u32) -> Result<()> {
     unsafe { RegSetKeyValueW(root, &HSTRING::from(path), &HSTRING::from(name), REG_DWORD.0, Some(&value as *const _ as _), 4).ok() }
 }
+pub fn reg_set_bytes(root: HKEY, path: &str, name: &str, value: &[u8]) -> Result<()> {
+    unsafe { RegSetKeyValueW(root, &HSTRING::from(path), &HSTRING::from(name), REG_BINARY.0, Some(value.as_ptr() as _), value.len() as u32).ok() }
+}
 pub fn reg_delete(root: HKEY, path: &str, name: &str) {
     unsafe {
         let _ = RegDeleteKeyValueW(root, &HSTRING::from(path), &HSTRING::from(name));
@@ -157,7 +160,7 @@ pub struct SystemLook {
     pub accent: Option<u32>,
 }
 /// The language Windows shows itself in, such as `pl-PL`. The region is set on its own there and says nothing about it.
-fn ui_language() -> String {
+pub fn ui_language() -> String {
     language_name(unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() })
 }
 fn language_name(id: u16) -> String {
@@ -280,6 +283,28 @@ pub fn foreground(w: HWND) {
     }
 }
 
+/// Only this account on this PC can read it again.
+pub fn seal(b: &[u8]) -> Option<Vec<u8>> {
+    crypt(b, true)
+}
+pub fn unseal(b: &[u8]) -> Option<Vec<u8>> {
+    crypt(b, false)
+}
+fn crypt(b: &[u8], seal: bool) -> Option<Vec<u8>> {
+    use windows::Win32::Security::Cryptography::*;
+    unsafe {
+        let from = CRYPT_INTEGER_BLOB { cbData: b.len() as u32, pbData: b.as_ptr() as *mut u8 };
+        let mut to = CRYPT_INTEGER_BLOB::default();
+        if seal {
+            CryptProtectData(&from, None, None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut to).ok()?;
+        } else {
+            CryptUnprotectData(&from, None, None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut to).ok()?;
+        }
+        let v = std::slice::from_raw_parts(to.pbData, to.cbData as usize).to_vec();
+        let _ = LocalFree(Some(HLOCAL(to.pbData as _)));
+        Some(v)
+    }
+}
 pub fn thread(name: &str, f: impl FnOnce() + Send + 'static) {
     let r = std::thread::Builder::new().name(name.into()).stack_size(512 * 1024).spawn(move || unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
@@ -331,6 +356,28 @@ pub fn idle_seconds() -> u32 {
     }
 }
 
+/// The file with the picture of the account that is signed in, if somebody has chosen one. Another picture is another file.
+pub fn user_picture() -> Option<String> {
+    use windows::Win32::Foundation::{LocalFree, HLOCAL};
+    use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
+    use windows::Win32::Security::{GetTokenInformation, TokenUser, TOKEN_QUERY, TOKEN_USER};
+    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    let sid = unsafe {
+        let mut t = HANDLE::default();
+        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut t).ok()?;
+        let (mut b, mut n) = ([0u64; 32], 0u32);
+        let ok = GetTokenInformation(t, TokenUser, Some(b.as_mut_ptr() as _), size_of_val(&b) as u32, &mut n);
+        let _ = windows::Win32::Foundation::CloseHandle(t);
+        ok.ok()?;
+        let mut p = PWSTR::null();
+        ConvertSidToStringSidW((*(b.as_ptr() as *const TOKEN_USER)).User.Sid, &mut p).ok()?;
+        let s = p.to_string().ok();
+        let _ = LocalFree(Some(HLOCAL(p.0 as _)));
+        s?
+    };
+    let key = format!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\AccountPicture\Users\{sid}");
+    ["Image192", "Image240", "Image448", "Image208", "Image96", "Image64"].iter().filter_map(|n| reg_text(HKEY_LOCAL_MACHINE, &key, n)).find(|p| std::path::Path::new(p).is_file())
+}
 pub fn user_name() -> String {
     use windows::Win32::Security::Authentication::Identity::*;
     unsafe {
@@ -350,6 +397,7 @@ pub mod session {
     use windows::Win32::System::Power::*;
     use windows::Win32::System::Shutdown::*;
     use windows::Win32::System::Threading::*;
+    use windows::Win32::UI::WindowsAndMessaging::*;
 
     pub fn lock() {
         unsafe {
@@ -373,9 +421,40 @@ pub mod session {
             r
         }
     }
+    /// Whether the computer sleeps in Modern Standby. Such a one refuses to be suspended: it sleeps as soon as its screens
+    /// are off.
+    fn modern_standby() -> bool {
+        let mut can = SYSTEM_POWER_CAPABILITIES::default();
+        unsafe { GetPwrCapabilities(&mut can) && can.AoAc && !can.SystemS3 }
+    }
     pub fn sleep() {
         let _ = allow();
-        std::thread::spawn(|| unsafe { SetSuspendState(false, false, false) });
+        std::thread::spawn(|| unsafe {
+            if !modern_standby() {
+                SetSuspendState(false, false, false);
+                return;
+            }
+            // The hand is still on the mouse, and moving it would switch the screens on again.
+            std::thread::sleep(std::time::Duration::from_millis(700));
+            // Any window that leaves the answer to Windows will do.
+            if let Ok(h) = CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), None, WS_POPUP, 0, 0, 0, 0, None, None, None, None) {
+                SendMessageW(h, WM_SYSCOMMAND, Some(WPARAM(SC_MONITORPOWER as usize)), Some(LPARAM(2)));
+                let _ = DestroyWindow(h);
+            }
+        });
+    }
+    pub fn hibernate() {
+        let _ = allow();
+        std::thread::spawn(|| unsafe { SetSuspendState(true, false, false) });
+    }
+    /// Whether Windows can do it, and nobody has taken it out of the power menu of Windows.
+    pub fn can_hibernate() -> bool {
+        const MENU: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\FlyoutMenuSettings";
+        let mut c = SYSTEM_POWER_CAPABILITIES::default();
+        // The small file is only good for a fast start.
+        const REDUCED: u8 = 1;
+        let able = unsafe { GetPwrCapabilities(&mut c) } && c.SystemS4 && c.HiberFilePresent && c.HiberFileType != REDUCED;
+        able && super::reg_u32(super::HKEY_LOCAL_MACHINE, MENU, "ShowHibernateOption") != Some(0)
     }
     pub fn restart() {
         let _ = allow();

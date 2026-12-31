@@ -135,9 +135,115 @@ pub fn find(text: &str) -> Option<String> {
     cands.into_iter().min_by_key(|(at, c)| (c.len() != 6, (*at as i64 - hint_at as i64).abs())).map(|c| c.1)
 }
 
+/// Something with these words may bring a code to sign in with. In a letter that is not enough by itself.
+const STRONG: &[&str] = &[
+    "verification code",
+    "security code",
+    "login code",
+    "log-in code",
+    "sign-in code",
+    "sign in code",
+    "signin code",
+    "access code",
+    "confirmation code",
+    "authentication code",
+    "one-time",
+    "one time",
+    "single-use code",
+    "passcode",
+    "your code",
+    "code is",
+    "code:",
+    "enter this code",
+    "enter the code",
+    "use this code",
+    "following code",
+    "code below",
+    "verify your",
+    "2fa",
+    "two-factor",
+    "2-step",
+    "otp",
+    "código",
+    "codice",
+    "code de",
+    "bestätigungscode",
+    "sicherheitscode",
+    "kod",
+    "код",
+    "验证码",
+    "驗證碼",
+    "認証コード",
+    "인증",
+];
+/// Codes that open no account.
+const OTHER: &[&str] = &["promo", "coupon", "discount", "voucher", "gift", "zip code", "postal code", "tracking", "order number", "% off", "referral", "invoice", "booking", "reservation", "rabat"];
+
+/// The code in an e-mail. There is much more in one than in a notification, and most numbers in it are something else, so
+/// it has to stand on its own, or in a sentence that says what it is.
+pub fn mail(subject: &str, blocks: &[&str]) -> Option<String> {
+    let has = |t: &str, of: &[&str]| {
+        let t = t.to_lowercase();
+        of.iter().any(|w| t.contains(w))
+    };
+    if has(subject, OTHER) {
+        return None;
+    }
+    // In large letters, often with spaces in between.
+    let alone = |t: &str| {
+        let s: String = t.chars().filter(|c| !c.is_whitespace() && *c != '-').collect();
+        (t.chars().count() <= 20 && plausible(&s) && !like_a_year(&s) && s.len() >= 4).then_some(s)
+    };
+    let about = has(subject, STRONG);
+    // Whoever sends a code does not write a book around it.
+    let near: Vec<&&str> = blocks.iter().filter(|b| !b.trim().is_empty()).take(40).collect();
+    for (i, b) in near.iter().enumerate() {
+        let told = near[i.saturating_sub(4)..i].iter().chain(near.get(i + 1)).any(|t| has(t, STRONG) && !has(t, OTHER));
+        if let Some(c) = b.lines().find_map(alone).filter(|_| about || told) {
+            return Some(c);
+        }
+    }
+    if about {
+        if let Some(c) = find(subject) {
+            return Some(c);
+        }
+    }
+    for b in near {
+        for s in b.split_inclusive(['\n', '!', '?']).flat_map(|l| l.split_inclusive(". ")) {
+            let said = has(s, STRONG) || about && has(s, &["code", "kod", "cód", "codice", "код"]);
+            if s.chars().count() < 220 && said && !has(s, OTHER) {
+                if let Some(c) = find(s) {
+                    return Some(c);
+                }
+            }
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn codes_in_letters() {
+        let m = |s: &str, b: &[&str]| mail(s, b);
+        assert_eq!(m("Your verification code", &["Hi Ada,", "Use this code to sign in:", "482 913", "It works for 10 minutes. Not you? Call 800 555 0199."]).as_deref(), Some("482913"));
+        assert_eq!(m("Sign in to Shop", &["Enter the code below to go on.", "4 8 2 9 1 3", "Order 771204 is on its way."]).as_deref(), Some("482913"));
+        assert_eq!(m("482913 is your login code", &["Hello"]).as_deref(), Some("482913"));
+        assert_eq!(m("Security alert", &["Hello, your one-time passcode is 7KQ2XM. Do not share it."]).as_deref(), Some("7KQ2XM"));
+        assert_eq!(m("Ihr Bestätigungscode", &["Guten Tag", "Ihr Code lautet: 0042"]).as_deref(), Some("0042"));
+        for (s, b) in [
+            ("Your order 48291377 has shipped", vec!["Tracking 99887766", "Total 2026"]),
+            ("20% off with a promo code", vec!["Use this code:", "SAVE2026"]),
+            ("Team news", vec!["We moved to room 204512.", "The code review is on Friday at 1430."]),
+            ("Lunch?", vec!["I am in town, call me at 555 0142"]),
+            ("Invoice 882211", vec!["Your code is on the invoice 882211."]),
+            ("Your weekly report", vec!["Visitors", "482913", "Sales", "7712"]),
+            ("New sign-in on your account", vec!["Dec 30, 2026", "Windows, Chrome"]),
+        ] {
+            assert_eq!(mail(s, &b), None, "{s}");
+        }
+    }
     #[test]
     fn finds() {
         assert_eq!(find("Your login code is 482913").as_deref(), Some("482913"));

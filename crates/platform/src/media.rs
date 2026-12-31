@@ -225,10 +225,10 @@ impl Before {
             self.tabs.retain(|t| t.0.key != key);
         }
     }
-    /// All but the one that is shown large.
-    fn others(&self, current: Option<u64>) -> Vec<Source> {
+    /// All but the one that is shown large: of that app, with that title.
+    fn others(&self, app: &str, title: &str) -> Vec<Source> {
         let tabs = self.tabs.iter().rev().filter(|t| t.1).map(|t| t.0.clone());
-        self.now.iter().filter(|s| Some(s.key) != current && !s.title.is_empty()).cloned().chain(tabs).collect()
+        self.now.iter().filter(|s| !s.title.is_empty()).cloned().chain(tabs).filter(|s| s.app != app || s.title != title).collect()
     }
 }
 
@@ -383,7 +383,7 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
             }
             let name = |s: &Session| s.SourceAppUserModelId().map(|h| h.to_string()).unwrap_or_default();
             if cmd == Cmd::Other && all.len() > 1 {
-                let at = watch.as_ref().and_then(|w| all.iter().position(|s| *s == w.session)).unwrap_or(0);
+                let at = watch.as_ref().and_then(|w| all.iter().position(|s| name(s) == name(&w.session))).unwrap_or(0);
                 picked = Some(name(&all[(at + 1) % all.len()]));
             }
             if matches!(cmd, Cmd::Sessions | Cmd::Other) || watch.is_none() {
@@ -424,8 +424,8 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                 song = Default::default();
             }
             let now = watch.as_ref().and_then(|w| {
-                let key = transports.iter().find(|t| t.session == w.session).map(|t| t.key);
-                read(&w.session, &song, all.len(), before.others(key)).ok()
+                // Windows gives another object for the same player every time one asks, so they cannot be compared.
+                read(&w.session, &song, all.len(), before.others(&name(&w.session), &song.0)).ok()
             }).filter(|t| !t.title.is_empty());
             if now != last {
                 last = now.clone();
@@ -458,7 +458,7 @@ mod tests {
     #[test]
     fn remembers_the_tabs_before() {
         let s = |key, app: &str, title: &str, playing| Source { key, app: app.into(), title: title.into(), artist: String::new(), playing, can: true, ..Default::default() };
-        let titles = |b: &Before, k| b.others(Some(k)).into_iter().map(|s| s.title).collect::<Vec<_>>();
+        let titles = |b: &Before, k: u64| b.others(if k % 2 == 1 { "Apple" } else { "MSEdge" }, b.now.iter().find(|s| s.key == k).map_or("", |s| s.title.as_str())).into_iter().map(|s| s.title).collect::<Vec<_>>();
         let mut b = Before::default();
         b.update(vec![s(1, "Apple", "Song", true), s(2, "MSEdge", "Video", true)]);
         assert_eq!(titles(&b, 1), ["Video"]);

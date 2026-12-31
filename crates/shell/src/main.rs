@@ -10,10 +10,13 @@ mod install;
 mod jobs;
 mod layout;
 mod overlay;
+mod phone;
+mod post;
 mod pick;
 mod render;
 mod search;
 mod state;
+mod story;
 mod surface;
 mod take;
 mod tools;
@@ -77,7 +80,8 @@ fn main() {
         "--install" => end(install::install()),
         "--uninstall" => end(install::uninstall()),
         "--claude-statusline" => install::claude_line(),
-        "--version" => println!("{} {}", smooth_core::APP, env!("CARGO_PKG_VERSION")),
+        // The one before asks for this name.
+        "--version" => println!("{} {}", smooth_core::ID, env!("CARGO_PKG_VERSION")),
         "--help" | "-h" | "/?" => println!("{HELP}"),
         other => {
             eprintln!("unknown option: {other}\n{HELP}");
