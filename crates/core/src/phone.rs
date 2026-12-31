@@ -278,6 +278,20 @@ pub fn kind(s: &str) -> Option<(String, String)> {
     Some((number(n)?, k.to_lowercase()))
 }
 
+/// A name and a number that are read out as one: `Ann Miller (301) 555-0134 (Mobile)`.
+pub fn both(s: &str) -> Option<(String, String, String)> {
+    let s = clean(s);
+    // A bracket or a plus is where a number begins. A digit could still be part of the name.
+    let begins: [fn(char) -> bool; 2] = [|c| matches!(c, '+' | '('), |c| c.is_ascii_digit()];
+    begins.iter().find_map(|begin| {
+        let at = s.char_indices().filter(|(i, c)| *i > 0 && begin(*c) && s[..*i].ends_with([' ', ',']));
+        at.map(|(i, _)| (s[..i].trim().trim_end_matches(',').trim(), &s[i..])).filter(|x| x.0.chars().any(char::is_alphabetic)).find_map(|(who, rest)| {
+            let (n, k) = kind(rest)?;
+            Some((who.to_string(), n, k))
+        })
+    })
+}
+
 /// What is in the way, in words that help.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Problem {
@@ -353,6 +367,14 @@ pub fn problem(s: &str) -> Option<Problem> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_name_and_a_number_in_one() {
+        let is = |s: &str| both(s).map(|(a, b, c)| format!("{a}|{b}|{c}"));
+        assert_eq!(is("Ann Miller (301) 555-0134 (Mobile)").as_deref(), Some("Ann Miller|3015550134|mobile"));
+        assert_eq!(is("Ann Miller, +1 301 555 0134").as_deref(), Some("Ann Miller|+13015550134|"));
+        assert_eq!(is("Pizza 24 (301) 555-0134 (Work)").as_deref(), Some("Pizza 24|3015550134|work"));
+        assert_eq!((is("Ann Miller"), is("(301) 555-0134"), is("")), (None, None, None));
+    }
     #[test]
     fn words_that_come_back() {
         assert!(same("At one.\nBring Ann ", "At one. Bring Ann") && same("a\r\nb", "a\rb") && !same("ab", "a b") && !same("", "a"));

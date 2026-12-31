@@ -1265,7 +1265,9 @@ fn walks_through_everything() {
     w.a.open_menu(What::Menu(Menu::Desk(None)), here, 500.0, 400.0);
     w.wait(400);
     w.fits(Slot::Menu);
-    ok!(w, (w.rect(Slot::Menu).x - 500.0).abs() < 1.0 && (w.rect(Slot::Menu).y - 400.0).abs() < 260.0, "{:?}", w.rect(Slot::Menu));
+    // Below the pointer, or above it where there is no room.
+    let r = w.rect(Slot::Menu);
+    ok!(w, (r.x - 500.0).abs() < 1.0 && r.y <= 401.0 && r.bottom() >= 399.0, "{r:?}");
     w.press(Slot::Menu, |a| matches!(a, Act::Open(What::Menu(Menu::Desk(Some(DeskPage::View))))));
     same!(w, w.what(Slot::Menu), Some(What::Menu(Menu::Desk(Some(DeskPage::View)))));
     w.fits(Slot::Menu);
@@ -1280,12 +1282,23 @@ fn walks_through_everything() {
         use windows::Win32::UI::WindowsAndMessaging::*;
         let m = &w.a.screens[0].m;
         let p = POINT { x: m.x + m.w * 7 / 10, y: m.y + m.h * 4 / 10 };
-        let class = unsafe {
+        let there = || unsafe {
+            let h = GetAncestor(WindowFromPoint(p), GA_ROOT);
             let mut b = [0u16; 64];
-            let n = GetClassNameW(GetAncestor(WindowFromPoint(p), GA_ROOT), &mut b) as usize;
-            String::from_utf16_lossy(&b[..n])
+            let n = GetClassNameW(h, &mut b) as usize;
+            (h, String::from_utf16_lossy(&b[..n]))
         };
-        println!("under the pointer: {class}");
+        let mut class = there().1;
+        for _ in 0..6 {
+            println!("under the pointer: {class}");
+            // Whatever runs this test has a window of its own.
+            if !matches!(class.as_str(), "CASCADIA_HOSTING_WINDOW_CLASS" | "ConsoleWindowClass" | "Notepad" | "CabinetWClass") {
+                break;
+            }
+            let _ = unsafe { ShowWindow(there().0, SW_MINIMIZE) };
+            w.wait(800);
+            class = there().1;
+        }
         if matches!(class.as_str(), "Progman" | "WorkerW") {
             smooth_platform::desk::start(w.a.link.post(crate::jobs::Msg::Desk));
             let click = |f| INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { dwFlags: f, ..Default::default() } } };

@@ -770,7 +770,7 @@ mod tests {
                     d.innerHTML = '<span>' + w + '</span> <span>' + k + '</span>'; d.onclick = () => { typed.value = ''; hits.innerHTML = ''; const b = document.createElement('button'); b.id = 'RemoveButton'; b.setAttribute('aria-label', 'Remove recipient ' + w + ' - 1 of 1'); b.textContent = 'x'; b.onclick = () => b.remove(); chips.append(b); open = w; all[w] ??= []; }; hits.append(d) } }, 250) }
             function ring(){ document.title = 'Phone Link ' + dialbox.value; dialbox.value = ''; calling.disabled = true; live.hidden = false; let s = 0; setTimeout(() => tick = setInterval(() => time.textContent = '0:0' + s++ % 10, 1000), 1500) }
             box.oninput = () => button.disabled = !box.value;
-            function go(){ const t = box.value, k = open; box.value = ''; button.disabled = true; if (t == 'lost') return; setTimeout(() => { all[k].push(['you', t, 'Sent']); show() }, 700) }
+            function go(){ const t = box.value, k = open; box.value = ''; whom.hidden = true; chips.innerHTML = ''; button.disabled = true; if (t == 'lost') return; setTimeout(() => { all[k].push(['you', t, 'Sent']); show() }, 700) }
             show()</script>"#).unwrap();
         let edge = [r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe", r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"].into_iter().find(|p| std::path::Path::new(p).exists()).expect("no Edge");
         let run = std::process::Command::new(edge)
@@ -844,6 +844,14 @@ mod tests {
         // Everybody the phone knows, then a message to one of them there is no chat with, with every step checked.
         phone.send(Cmd::Find("an".into())).unwrap();
         let Event::Found(q, v, ms) = hear("two numbers of one person", &|e| matches!(e, Event::Found(..))) else { return };
+        if v.len() != 2 {
+            let mut e = Engine::new(to.clone());
+            let (a, root) = e.root().unwrap();
+            let all = unsafe { root.FindAll(TreeScope_Descendants, &a.CreateTrueCondition().unwrap()).unwrap() };
+            let n = unsafe { all.Length() }.unwrap_or(0);
+            let each = |e: IUIAutomationElement| unsafe { format!("{:?} #{} {:?} {:?}", e.CurrentControlType().map(|c| c.0), e.CurrentAutomationId().unwrap_or_default(), name(&e), written(&e)) };
+            panic!("{v:?} {ms} ms\n{}", (0..n).filter_map(|i| unsafe { all.GetElement(i) }.ok()).map(each).collect::<Vec<_>>().join("\n"));
+        }
         assert_eq!((q.as_str(), v.len(), v[0].clone()), ("an", 2, ("Ann Miller".to_string(), "3015550134".to_string(), "mobile".to_string())), "{v:?} {ms}");
         phone.send(Cmd::SendNew("Zoe Park".into(), "3015550100".into(), "Hello".into())).unwrap();
         hear("a wrong number", &|e| matches!(e, Event::Sent(_, Outcome::Failed(_))));
@@ -869,7 +877,7 @@ mod tests {
             phone.send(Cmd::Call("+13015550134".into())).unwrap();
             let on = |what: &str, f: &dyn Fn(&Live) -> bool| hear_call(&rx, what, f);
             on("it rings", &|l| l.stage == Stage::Rings);
-            assert!(title(h).ends_with("+13015550134"), "{}", title(h));
+            until(6000, || title(h).ends_with("+13015550134").then_some(())).unwrap_or_else(|| panic!("dialed {:?}", title(h)));
             on("somebody answers", &|l| matches!(l.stage, Stage::On(_)) && !l.muted && l.can.contains(&Part::Move));
             phone.send(Cmd::Call("5550000".into())).unwrap();
             let t = Instant::now();

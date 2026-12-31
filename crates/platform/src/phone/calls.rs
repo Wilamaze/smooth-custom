@@ -2,7 +2,7 @@
 //! through its Calls page.
 use super::*;
 use smooth_core::book::{digits, same_number, Book};
-use smooth_core::phone::{kind, lasted, part, problem, Part, Problem, Sort};
+use smooth_core::phone::{both, kind, lasted, part, problem, Part, Problem, Sort};
 use std::collections::{HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 
@@ -146,8 +146,11 @@ impl Engine {
             .into_iter()
             .filter_map(|e| {
                 let t: Vec<String> = kinds(a, &e, UIA_TextControlTypeId).iter().map(|t| clean(&name(t))).filter(|t| !t.is_empty()).collect();
-                let (number, label) = t.iter().skip(1).find_map(|t| kind(t))?;
-                Some((e, t[0].clone(), number, label))
+                let (who, number, label) = match t.iter().skip(1).find_map(|t| kind(t)) {
+                    Some((number, label)) => (t[0].clone(), number, label),
+                    None => both(&if t.is_empty() { name(&e) } else { t.join(" ") })?,
+                };
+                Some((e, who, number, label))
             })
             .collect()
     }
@@ -198,6 +201,8 @@ impl Engine {
     pub(super) fn step(&mut self, r: &mut Reading) -> bool {
         let Some(q) = r.todo.pop_front().filter(|_| r.asked < Reading::MOST && r.failed < 3) else {
             self.tidy();
+            // Given up halfway it is not all of them, and must not take the place of what is known.
+            r.book.read = (r.failed < 3) as i64;
             return true;
         };
         r.asked += 1;
