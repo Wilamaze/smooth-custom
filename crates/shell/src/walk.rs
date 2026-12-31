@@ -961,7 +961,7 @@ fn walks_through_everything() {
     w.press(post, |a| matches!(a, Act::MailReply(true)));
     w.wait(300);
     same!(w, w.a.st.field, Some(Field::Reply));
-    for c in "Yes, see you there. I bring the tent and a cooler for everybody".chars() {
+    for c in "Yes, see you there on Saturday. I bring the tent and a cooler for everybody, and somebody else has to think of the plates".chars() {
         w.a.input(Ev::Char(c));
     }
     w.a.input(Ev::Key(VK_RETURN.0));
