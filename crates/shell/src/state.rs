@@ -755,8 +755,8 @@ pub struct State {
     pub marked: Option<smooth_core::config::Island>,
     /// The day of the forecast that is shown.
     pub sky_day: usize,
-    /// The panel that a bubble has grown into. It shows the way back.
-    pub grown: Option<What>,
+    /// The panel that a bubble has grown into, and the edge of the screen that bubble is at. It shows the way back.
+    pub grown: Option<(What, smooth_core::config::Edge)>,
     pub mail: crate::post::Mail,
     pub phone: crate::phone::Phone,
     pub awake: bool,

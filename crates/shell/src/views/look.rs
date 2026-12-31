@@ -203,9 +203,6 @@ fn small(k: Shape, paint: Paint) -> Rc<Bitmap> {
 /// Five sets to choose from, each with what it looks like.
 pub const POINTERS: f32 = 92.0;
 pub fn pointers(ui: &mut Ui, r: Rect) {
-    if !ui.p.sees(r) {
-        return;
-    }
     let (st, c) = (ui.st, ui.c);
     let all = [("Windows", Pointer::Windows), ("White", Pointer::White), ("Black", Pointer::Black), ("Accent", Pointer::Accent), ("Custom", Pointer::Custom)];
     for ((name, p), cell) in all.into_iter().zip(r.columns(all.len(), 8.0)) {
@@ -218,11 +215,12 @@ pub fn pointers(ui: &mut Ui, r: Rect) {
             ui.p.stroke(a.inset(1.0, 1.0), q - 1.0, 2.0, c.accent);
         }
         match paint(st, p) {
-            Some(paint) => {
+            Some(paint) if ui.p.sees(a) => {
                 for (k, x) in [(Shape::Arrow, -16.0), (Shape::Hand, 16.0)] {
                     ui.p.image(&small(k, paint), rect(a.cx() + x - 20.0, a.cy() - 20.0, 40.0, 40.0), 0.0, 1.0);
                 }
             }
+            Some(_) => {}
             None => ui.p.icon(g::MOUSE, a, 22.0, c.dim),
         }
         ui.center(name, foot.inset(0.0, 2.0), 12.5, if on { 600 } else { 400 }, if on { c.text } else { c.dim });
@@ -247,7 +245,9 @@ fn tile(ui: &mut Ui, r: Rect, name: &str, on: bool, act: Act, draw: impl FnOnce(
     }
     let mut a = r;
     let foot = a.cut_bottom(24.0);
-    draw(ui, a);
+    if ui.p.sees(r) {
+        draw(ui, a);
+    }
     ui.center(name, rect(foot.x, foot.y - 1.0, foot.w, 20.0), 11.5, if on { 600 } else { 400 }, if on { c.text } else { c.dim });
     let s = ui.spot(r, name, q, act);
     (s.role, s.glow) = (Role::Radio(on), Some(q));
@@ -260,9 +260,6 @@ const CELL: f32 = 72.0;
 /// The shapes, and the colours of a custom pointer.
 pub const SHAPES: f32 = 2.0 * CELL + GAP + 2.0 * 14.0 + 22.0;
 pub fn shapes(ui: &mut Ui, r: Rect) {
-    if !ui.p.sees(r) {
-        return;
-    }
     let (st, c) = (ui.st, ui.c);
     ui.plate(r, ui.round() * 0.88, c.card);
     let mut a = r.inset(14.0, 12.0);
@@ -305,9 +302,6 @@ pub fn fills(ui: &mut Ui, r: Rect) {
 /// Which effect belongs to which moment.
 pub const EFFECTS: f32 = 22.0 + 34.0 + 10.0 + 2.0 * CELL + GAP + 26.0;
 pub fn effects(ui: &mut Ui, r: Rect) {
-    if !ui.p.sees(r) {
-        return;
-    }
     let (st, c) = (ui.st, ui.c);
     ui.plate(r, ui.round() * 0.88, c.card);
     let mut a = r.inset(14.0, 12.0);

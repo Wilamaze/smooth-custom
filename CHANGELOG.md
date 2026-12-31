@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Gumdrop: what they will notice, in plain words.
 
+## 5.1.1
+
+Fixes the pointer settings, the search field, and the way back to the bar, and makes small text sharper.
+
+### Improved
+
+- **Sharper small text.** On screens with a scale of 100 or 125 percent, letters now line up with the pixels and look even.
+- **Calm search.** The search field stays in place while you type. Results appear below it, and files that still match no longer leave and come back.
+
+### Fixed
+
+- **Pointer settings.** Colors, shapes, and click effects now always respond, however far you have scrolled.
+- **Way back to the bar.** The handle is now on the side where the bubble is, also when your bubbles are on different sides of the screen.
+- **Dropdown menus.** The arrow no longer touches the text next to it.
+
 ## 5.1.0
 
 Dragging in Settings and on the bar is much faster. The bar has a new editor, the weather moves, and you can design your own pointer. New effects are off until you choose them, and your other settings do not change.

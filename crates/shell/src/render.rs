@@ -41,6 +41,7 @@ pub fn run(args: &[String]) -> Result<()> {
         let gfx = Gfx::new()?;
         gfx.shared.set_locale(smooth_core::i18n::tag());
         let scale: f32 = val("scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
+        gfx.shared.used_at(scale);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
         let name = args.first().map_or("bar", |s| s.as_str());
         if name == "layers" {
@@ -86,7 +87,7 @@ pub fn run(args: &[String]) -> Result<()> {
             }
         }
         if has("back") {
-            st.grown = Some(What::Home);
+            st.grown = Some((What::Home, st.cfg.bar.edge));
         }
         if has("quiet") {
             st.notes.clear();

@@ -1273,7 +1273,7 @@ fn walks_through_everything() {
         w.a.act(Act::Toggle(What::Home), w.a.keyboard());
         w.wait(500);
         // Out of the bar here, too, and with a way back to it.
-        same!(w, (w.what(Slot::Bar(Island::Pill)), w.a.st.grown.clone()), (Some(What::Home), Some(What::Home)));
+        same!(w, (w.what(Slot::Bar(Island::Pill)), w.a.st.grown.clone()), (Some(What::Home), Some((What::Home, Edge::Bottom))));
         w.fits(Slot::Bar(Island::Pill));
         w.press(Slot::Bar(Island::Pill), |a| matches!(a, Act::Close));
         w.wait(500);
@@ -1315,6 +1315,63 @@ fn walks_through_everything() {
         pull(&mut w, from, (from.0, from.1 - 40.0));
         ok!(w, !w.a.st.cfg.bar.shares(Island::Clock), "{:?}", w.a.st.cfg.bar.bubbles());
         w.a.set(move |c| c.bar = usual);
+        w.a.act(Act::Close, w.a.keyboard());
+        w.close();
+    }
+
+    w.at("typing into the search");
+    {
+        w.a.act(Act::Open(What::Search), w.a.keyboard());
+        w.wait(500);
+        let top = w.rect(Slot::Pop);
+        for q in ["n", "no", "not", "notep", "zzzz", ""] {
+            w.a.st.drafts.insert(Field::Search, TextBox::new(q));
+            w.a.edited(Field::Search);
+            w.wait(90);
+            let r = w.rect(Slot::Pop);
+            same!(w, (r.x, r.y, r.w), (top.x, top.y, top.w), "the line moves at {q:?}");
+            // It grows downwards from the line, which is painted at its upper end.
+            ok!(w, w.a.screens[0].surface(Slot::Pop).is_some_and(|s| s.glass.anchor() == (0.5, 0.0)), "it hangs at its lower end");
+        }
+        w.close();
+    }
+
+    w.at("the pointer in the settings, however far they are scrolled");
+    {
+        use smooth_core::config::{Burst, Moment, Pointer};
+        use smooth_core::pointer::Form;
+        let was = w.a.st.cfg.look.clone();
+        w.a.act(Act::Open(What::Settings(Page::Look)), w.a.keyboard());
+        w.a.st.pointer_more = true;
+        w.a.dirty |= topic::VIEW;
+        w.wait(700);
+        let labels = |w: &Walk| -> Vec<String> { w.a.screens[0].surface(Slot::Sheet).map_or(vec![], |s| s.page.order().into_iter().filter_map(|p| s.page.spot(p).map(|s| s.label.clone())).collect()) };
+        let all = labels(&w);
+        ok!(w, ["White pointer", "Accent pointer", "Crosshair", "Dot", "Confetti", "Puff"].iter().all(|l| all.iter().any(|x| x == l)), "{all:?}");
+        let mut y = 0.0;
+        while y < 1500.0 {
+            let _ = w.a.screens[0].with(&w.a.st, w.a.motion, Slot::Sheet, |cx, s| {
+                let what = s.what.clone();
+                s.page.scroll(cx, &what, 170.0)
+            });
+            w.wait(120);
+            same!(w, labels(&w).len(), all.len(), "scrolled by {y}");
+            y += 170.0;
+        }
+        // Each does what it says, whether it could be seen before or not.
+        for (name, is) in [("Crosshair", Form::Crosshair), ("Pen", Form::Pen), ("Arrow", Form::Arrow)] {
+            let act = w.a.screens[0].surface(Slot::Sheet).and_then(|s| s.page.order().into_iter().filter_map(|p| s.page.spot(p)).find(|s| s.label == name).map(|s| s.act.clone()));
+            w.a.act(act.unwrap_or(Act::None), w.a.keyboard());
+            w.wait(150);
+            same!(w, w.a.st.cfg.look.pointer_form, is);
+        }
+        ok!(w, w.a.st.cfg.look.pointer != Pointer::Windows, "a shape and the pointer of Windows");
+        w.a.act(Act::Moment(Moment::Double), w.a.keyboard());
+        w.a.act(Act::Effect(Burst::Hearts), w.a.keyboard());
+        w.wait(200);
+        same!(w, w.a.st.cfg.look.effects.double, Burst::Hearts);
+        w.a.set(move |c| c.look = was);
+        w.a.st.pointer_more = false;
         w.a.act(Act::Close, w.a.keyboard());
         w.close();
     }

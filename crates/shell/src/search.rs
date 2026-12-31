@@ -195,6 +195,14 @@ pub fn refresh(st: &State, query: &str, previous: &[Hit]) -> Vec<Hit> {
     v
 }
 
+/// After another letter: the files from before that still match stay until there are new ones.
+pub fn typed(st: &State, query: &str, previous: &[Hit]) -> Vec<Hit> {
+    let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+    let fits = |h: &&Hit| words.iter().all(|w| h.title.to_lowercase().contains(w.as_str()));
+    let kept: Vec<Hit> = previous.iter().filter(|h| matches!(h.icon, IconRef::File(_))).filter(fits).cloned().collect();
+    refresh(st, query, &kept)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -203,6 +211,17 @@ mod tests {
         let mut st = State::new(Default::default(), look);
         st.apps = ["Notepad", "Notion", "Steam", "Calculator"].iter().map(|n| smooth_platform::apps::App { id: n.to_lowercase(), name: n.to_string(), ..Default::default() }).collect();
         st
+    }
+    #[test]
+    fn files_that_still_fit_stay_while_typing() {
+        let st = state();
+        let file = |n: &str| file_hit(&smooth_platform::files::Hit { path: format!("C:\\{n}"), name: n.into(), folder: false });
+        let before = vec![file("Report May.docx"), file("Rent.xlsx")];
+        let files = |q: &str| typed(&st, q, &before).iter().filter(|h| matches!(h.icon, IconRef::File(_))).map(|h| h.title.clone()).collect::<Vec<_>>();
+        assert_eq!(files("rep"), ["Report May.docx"]);
+        assert_eq!(files("may report").len(), 1);
+        assert_eq!(files("re").len(), 2);
+        assert!(files("x9").is_empty() && files("").is_empty());
     }
     #[test]
     fn the_obvious_answer_comes_first() {

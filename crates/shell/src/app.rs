@@ -604,7 +604,7 @@ impl App {
         if std::mem::replace(&mut self.st.marked, marked) != marked {
             dirty = topic::ALL;
         }
-        let grown = self.shown.panel.as_ref().filter(|p| crate::overlay::grows_from(&self.st, p).is_some()).map(|p| p.what.clone());
+        let grown = self.shown.panel.as_ref().and_then(|p| Some((p.what.clone(), self.st.cfg.bar.edge_of(crate::overlay::grows_from(&self.st, p)?))));
         if self.st.grown != grown {
             self.st.grown = grown;
             dirty |= topic::VIEW;

@@ -46,6 +46,8 @@ pub struct Shared {
     round: ID2D1StrokeStyle,
     /// Figures of equal width, so clocks and percentages do not wobble.
     tabular: IDWriteTypography,
+    /// The smallest scale of all screens, if that is so small that letters have to lie on whole pixels to look even.
+    low: std::cell::Cell<Option<f32>>,
     widths: RefCell<Widths>,
     /// Texts that did not fit where they were drawn, once somebody asked for them.
     cut: RefCell<Option<std::collections::BTreeSet<String>>>,
@@ -54,6 +56,8 @@ pub struct Shared {
 /// The size of a line of text, by its text, size and weight.
 type Widths = HashMap<(String, u32, u16), (f32, f32)>;
 
+/// Below this scale small letters are only a few pixels wide.
+const LOW: f32 = 1.3;
 impl Shared {
     pub(crate) fn new(factory: &ID2D1Factory1) -> Result<Self> {
         unsafe {
@@ -64,6 +68,7 @@ impl Shared {
             Ok(Self {
                 dwrite,
                 tabular,
+                low: Default::default(),
                 widths: Default::default(),
                 cut: Default::default(),
                 formats: Default::default(),
@@ -129,10 +134,26 @@ impl Shared {
             Ok(f)
         }
     }
+    /// There is a screen with this scale.
+    pub fn used_at(&self, scale: f32) {
+        if scale < LOW && self.low.get().is_none_or(|l| scale < l) {
+            self.low.set(Some(scale));
+            self.widths.borrow_mut().clear();
+        }
+    }
+    /// `scale`: if letters are to lie on whole pixels of that size. Each then looks the same wherever it stands.
+    fn shape(&self, utf: &[u16], f: &IDWriteTextFormat, w: f32, h: f32, scale: Option<f32>) -> Result<IDWriteTextLayout> {
+        unsafe {
+            match scale {
+                Some(k) => self.dwrite.CreateGdiCompatibleTextLayout(utf, f, w, h, k, None, true),
+                None => self.dwrite.CreateTextLayout(utf, f, w, h),
+            }
+        }
+    }
     fn layout(&self, text: &str, size: f32, weight: u16, wrap: Option<f32>) -> Result<IDWriteTextLayout> {
         unsafe {
             let f = self.format(size, weight, Align::Left, wrap.is_some(), false)?;
-            let l = self.dwrite.CreateTextLayout(&text.encode_utf16().collect::<Vec<_>>(), &f, wrap.unwrap_or(1e5), 1e5)?;
+            let l = self.shape(&text.encode_utf16().collect::<Vec<_>>(), &f, wrap.unwrap_or(1e5), 1e5, self.low.get())?;
             l.SetTypography(&self.tabular, DWRITE_TEXT_RANGE { startPosition: 0, length: u32::MAX })?;
             Ok(l)
         }
@@ -411,7 +432,15 @@ impl<'a> Painter<'a> {
             let sh = &self.gfx.shared;
             let Ok(f) = sh.format(t.size, t.weight, t.align, t.wrap, false) else { return };
             let utf: Vec<u16> = s.encode_utf16().collect();
-            let Ok(l) = sh.dwrite.CreateTextLayout(&utf, &f, a.w, a.h) else { return };
+            let on_pixels = sh.low.get().filter(|_| self.scale < LOW).map(|_| self.scale);
+            // Widths are those for the smallest screen. On a larger one the same words can be a little longer.
+            let more = if on_pixels.is_none() && sh.low.get().is_some() { a.w * 0.04 + 1.0 } else { 0.0 };
+            let a = match t.align {
+                Align::Left => rect(a.x, a.y, a.w + more, a.h),
+                Align::Center => a.inset(-more / 2.0, 0.0),
+                Align::Right => rect(a.x - more, a.y, a.w + more, a.h),
+            };
+            let Ok(l) = sh.shape(&utf, &f, a.w, a.h, on_pixels) else { return };
             let _ = l.SetTypography(&sh.tabular, DWRITE_TEXT_RANGE { startPosition: 0, length: utf.len() as u32 });
             self.dc.DrawTextLayout(v2(a.x, a.y), &l, &b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_CLIP);
         }
@@ -536,5 +565,39 @@ impl Drop for Painter<'_> {
         while !self.clips.is_empty() {
             self.unclip();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// What is measured is what is drawn, on a small screen as on a large one. Writes small words both ways as a picture.
+    #[test]
+    #[ignore]
+    fn small_letters_lie_on_pixels() {
+        use windows::Win32::System::WinRT::*;
+        let queue = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
+        let _queue = unsafe { CreateDispatcherQueueController(queue) }.unwrap();
+        let gfx = Gfx::new().unwrap();
+        const ALL: [(&str, f32, u16); 6] = [("Used in the greeting.", 12.0, 400), ("Language and interface size", 13.5, 400), ("Right-click the desktop to open the menu", 12.0, 400), ("Automatic", 13.0, 600), ("First day of the week 0123456789", 13.5, 400), ("Notifications", 13.5, 600)];
+        let draw = |scale: f32| {
+            gfx.offscreen(520, 200, scale, |p| {
+                p.fill(p.area(), 0.0, Color::parse("#17181A").unwrap());
+                for (i, (s, size, weight)) in ALL.into_iter().enumerate() {
+                    p.text(s, rect(12.0, 8.0 + i as f32 * 30.0, p.measure(s, size, weight), 24.0), TextStyle { size, weight, color: Color::WHITE, align: Align::Left, wrap: false });
+                }
+            }).unwrap()
+        };
+        let before = draw(1.0);
+        gfx.shared.cut();
+        gfx.shared.used_at(1.0);
+        let after = draw(1.0);
+        draw(2.0);
+        assert!(before != after && gfx.shared.cut().is_empty());
+        for (s, size, weight) in ALL {
+            let w = gfx.shared.measure(s, size, weight, None).0;
+            assert!((w - w.round()).abs() < 0.01, "{s} is {w} wide");
+        }
+        std::fs::write(std::env::temp_dir().join("letters.bin"), [before, after].concat()).unwrap();
     }
 }

@@ -1456,7 +1456,8 @@ impl App {
     pub fn edited(&mut self, f: Field) {
         match f {
             Field::Search => {
-                (self.st.results, self.st.selected) = (crate::search::results(&self.st, self.st.draft(f)), 0);
+                // Files take a moment. Until then those stay that still fit, so nothing leaves only to come back.
+                (self.st.results, self.st.selected) = (crate::search::typed(&self.st, self.st.draft(f), &self.st.results), 0);
                 self.later(Tick::Files, 120);
                 self.dirty |= topic::SEARCH;
             }
