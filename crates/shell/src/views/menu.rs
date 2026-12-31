@@ -178,7 +178,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
         Menu::Bar => {
             let mut v = vec![];
             if st.update.newer().is_some() {
-                v = vec![i(g::DOWNLOAD, tr("Update Smooth"), Act::Open(What::Update)), None];
+                v = vec![i(g::DOWNLOAD, tr("Update Gumdrop"), Act::Open(What::Update)), None];
             }
             v.extend([
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
@@ -190,6 +190,48 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                 i(g::CLOSE, tr("Quit"), Act::Quit),
             ]);
             v
+        }
+        Menu::Desk(page) => {
+            use smooth_platform::desk::{Do, Sort};
+            let Some(at) = st.desk else { return vec![] };
+            let k = at.look;
+            let line = |on: bool, label: &str, d: Do| i(if on { g::CHECK } else { NONE }, label, Act::Desk(d));
+            match page {
+                Some(DeskPage::View) => vec![
+                    line(k.size >= 72, "Large icons", Do::Size(96)),
+                    line((40..72).contains(&k.size), "Medium icons", Do::Size(48)),
+                    line(k.size < 40, "Small icons", Do::Size(32)),
+                    None,
+                    line(k.auto, "Auto arrange icons", Do::Auto(!k.auto)),
+                    line(k.grid, "Align icons to grid", Do::Grid(!k.grid)),
+                    None,
+                    line(k.icons, "Show desktop icons", Do::Icons),
+                ],
+                Some(DeskPage::Sort) => [(Sort::Name, "Name"), (Sort::Size, "Size"), (Sort::Kind, "Item type"), (Sort::Changed, "Date modified")].into_iter().map(|(s, n)| line(k.sort == Some(s), n, Do::Sort(s))).collect(),
+                None => {
+                    let mut v = vec![
+                        i(g::APPS, "View", Act::Open(What::Menu(Menu::Desk(Some(DeskPage::View))))),
+                        i(g::LIST, "Sort by", Act::Open(What::Menu(Menu::Desk(Some(DeskPage::Sort))))),
+                        i(g::REFRESH, "Refresh", Act::Desk(Do::Refresh)),
+                        None,
+                    ];
+                    if k.files {
+                        v.push(i(g::PASTE, tr("Paste"), Act::Desk(Do::Paste)));
+                    }
+                    v.extend([
+                        i(g::FOLDER, "New folder", Act::Desk(Do::Folder)),
+                        i(g::FILE, "New text document", Act::Desk(Do::Text)),
+                        i(g::CODE, "Open in Terminal", Act::Desk(Do::Terminal)),
+                        None,
+                        i(g::SCREEN, "Display settings", Act::Url("ms-settings:display".into())),
+                        i(g::BRUSH, "Personalize", Act::Url("ms-settings:personalization".into())),
+                        i(g::SETTINGS, "Gumdrop settings", Act::Open(What::Settings(Page::General))),
+                        None,
+                        i(g::MORE, "Show more options", Act::Desk(Do::Windows(at.x, at.y))),
+                    ]);
+                    v
+                }
+            }
         }
         Menu::Language => {
             let now = st.cfg.general.language.as_str();
@@ -232,12 +274,13 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             rows
         }
         Menu::Mail(u) => {
-            let seen = st.mail.get(*u).is_none_or(|b| b.seen);
+            let (seen, star) = st.mail.get(*u).map_or((true, false), |b| (b.seen, b.star));
             vec![
                 i(g::MAIL, tr("Open"), Act::MailOpen(Some(*u))),
                 i(g::GLOBE, "Open in the browser", Act::MailBrowse(Some(*u))),
                 None,
-                i(g::CHECK, if seen { "Mark as unread" } else { "Mark as read" }, Act::MailSeen(*u, !seen)),
+                i(if seen { g::MAIL } else { g::OPENED }, if seen { "Mark as unread" } else { "Mark as read" }, Act::MailSeen(*u, !seen)),
+                i(if star { g::STARRED } else { g::STAR }, if star { "Remove star" } else { "Add star" }, Act::MailStar(*u, !star)),
                 i(g::ARCHIVE, "Archive", Act::MailAway(*u, false)),
                 bad(g::DELETE, tr("Delete"), Act::MailAway(*u, true)),
             ]
@@ -300,6 +343,8 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
             ui.text(&i.label, r.inset(11.0, 0.0), 11.5, 600, c.dim);
             continue;
         }
+        // Another menu takes the place of this one.
+        let leads = matches!(i.act, Act::Open(What::Menu(_)));
         ui.spot(r, &i.label, 11.0, i.act);
         let mut q = r.inset(11.0, 0.0);
         let col = if i.bad { c.bad } else { c.text };
@@ -308,6 +353,9 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
             ui.p.icon(i.glyph, place, 14.0, if i.bad { c.bad } else { c.dim });
         }
         q.cut_left(12.0);
+        if leads {
+            ui.p.icon(g::RIGHT, q.cut_right(12.0), 9.0, c.faint);
+        }
         ui.text(&i.label, q, 13.0, 400, col);
     }
 }

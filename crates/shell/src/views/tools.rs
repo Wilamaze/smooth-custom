@@ -243,7 +243,7 @@ fn spaces(ui: &mut Ui, mut a: Rect) {
         let r = r.inset(0.0, 3.0);
         ui.card(r);
         ui.spot(r, &format!("{name}. {sub}"), ui.round(), Act::SpaceOpen(at));
-        let mut q = r.inset(12.0, 0.0);
+        let mut q = r.inset(ui.side(r.h, 12.0), 0.0);
         if at != usize::MAX {
             ui.icon_button(q.cut_right(28.0).center(28.0, 28.0), g::DELETE, tr("Delete"), Act::SpaceDelete(at));
             let some = !ui.st.spaces[at].sites.is_empty();
@@ -343,7 +343,7 @@ pub fn body(ui: &mut Ui, w: &What) {
         ui.card(r);
         let name = if n.title.trim().is_empty() { "Untitled" } else { &n.title };
         ui.spot(r, name, ui.round(), Act::NoteShow(Some(n.id.clone())));
-        let mut q = r.inset(14.0, 0.0);
+        let mut q = r.inset(ui.side(r.h, 14.0), 0.0);
         let side = q.cut_right(74.0);
         ui.right(&when(st, n.changed), rect(side.x, r.y + 6.0, side.w, 18.0), 11.5, 400, c.faint);
         let (done, all) = n.done();

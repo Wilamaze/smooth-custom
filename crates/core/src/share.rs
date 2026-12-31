@@ -4,7 +4,9 @@ use crate::color::Color;
 use crate::config::{Colors, Design, Glass, Look, Part, Theme};
 use std::collections::BTreeMap;
 
-pub const BEGIN: &str = "SMOOTH-";
+pub const BEGIN: &str = "GUMDROP-";
+/// Codes from before it had this name.
+const BEFORE: &str = "SMOOTH-";
 /// Newer kinds of codes get another number. The places of designs and panels in their lists are part of the code: new ones go
 /// to the end.
 const KIND: u8 = 1;
@@ -147,7 +149,7 @@ pub fn code(look: &Look, dark: bool, accent: Color) -> String {
 /// Finds a code in what somebody was sent, also with words around it.
 pub fn read(text: &str) -> Result<Shared, Wrong> {
     let upper = text.to_ascii_uppercase();
-    let at = upper.find(BEGIN).ok_or(Wrong::Nothing)? + BEGIN.len();
+    let at = [BEGIN, BEFORE].iter().find_map(|b| Some(upper.find(b)? + b.len())).ok_or(Wrong::Nothing)?;
     let code: String = upper[at..].chars().take_while(|c| c.is_ascii_alphanumeric()).take(LONGEST).collect();
     let all = from_letters(&code);
     let (b, end) = all.split_at_checked(all.len().saturating_sub(2)).ok_or(Wrong::Damaged)?;

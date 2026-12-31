@@ -62,7 +62,7 @@ pub fn draw(ui: &mut Ui) {
     let sub = match (&u.stage, newer) {
         (_, true) => tr("Installed: {}").replace("{}", &own.to_string()),
         (Stage::Looking, _) => tr("Checking for updates…").into(),
-        _ => tr("Smooth is up to date").into(),
+        _ => tr("Gumdrop is up to date").into(),
     };
     ui.text(&sub, rect(head.x, head.y + 26.0, head.w, 18.0), 12.5, 400, c.dim);
 

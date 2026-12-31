@@ -19,9 +19,11 @@ pub mod looks;
 pub mod map;
 pub mod night;
 pub mod mail;
+pub mod mark;
 pub mod mime;
 pub mod notes;
 pub mod phone;
+pub mod pointer;
 pub mod quickadd;
 pub mod release;
 pub mod removal;
@@ -38,4 +40,7 @@ pub mod usage;
 pub use smooth_shapes::{color, geom, rect, Rect};
 
 /// The one place the product name lives.
-pub const APP: &str = "Smooth";
+pub const APP: &str = "Gumdrop";
+/// What it was called before. Folders, entries in the registry and what one version tells another keep this name: it is how
+/// a copy from before finds its settings, and how it knows the new version for what it is.
+pub const ID: &str = "Smooth";

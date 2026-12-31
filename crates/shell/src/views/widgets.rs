@@ -306,7 +306,7 @@ fn big(ui: &mut Ui, a: &mut Rect, v: f32, what: &str) {
     let r = a.cut_top(80.0);
     a.cut_top(12.0);
     ui.card(r);
-    let mut q = r.inset(16.0, 0.0);
+    let mut q = r.inset(ui.side(r.h, 16.0), 0.0);
     let ring = q.cut_left(56.0);
     ui.p.ring(ring.cx(), ring.cy(), 24.0, 6.0, v, load_color(&c, v), c.track);
     q.cut_left(16.0);
@@ -381,7 +381,7 @@ fn weather(ui: &mut Ui, mut a: Rect) {
     a.cut_top(10.0);
     let hours = a.cut_top(92.0);
     ui.card(hours);
-    for (r, (h, t, s, rain)) in hours.inset(8.0, 8.0).columns(7, 0.0).into_iter().zip(w.hours.iter().step_by(st.cfg.weather.step)) {
+    for (r, (h, t, s, rain)) in hours.inset(ui.side(hours.h, 14.0) - 6.0, 8.0).columns(7, 0.0).into_iter().zip(w.hours.iter().step_by(st.cfg.weather.step)) {
         ui.center(&st.clock(*h as i64 * 60), rect(r.x, r.y, r.w, 16.0), 10.8, 400, c.faint);
         ui.p.text(sky_glyph(*s, (6..21).contains(h)), rect(r.x, r.y + 18.0, r.w, 24.0), Ui::style(17.0, 400, c.text, smooth_compose::Align::Center));
         ui.center(&degrees(st, *t), rect(r.x, r.y + 43.0, r.w, 18.0), 13.0, 600, c.text);
@@ -466,7 +466,7 @@ fn limits(ui: &mut Ui, mut a: Rect) {
 fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
     let (st, c, now) = (ui.st, ui.c, utc(ui.st));
     ui.card(r);
-    let mut q = r.inset(15.0, 13.0);
+    let mut q = r.inset(ui.side(r.h, 15.0), 13.0);
     let mut h = q.cut_top(HEAD).inset(0.0, 1.0);
     h.h = 22.0;
     // The program of that service lends its icon, if it is here.
@@ -536,8 +536,8 @@ fn github(ui: &mut Ui, mut a: Rect) {
     let row = a.cut_top(56.0).columns(3, 8.0);
     for (r, (l, v)) in row.into_iter().zip([(tr("Today"), sum(1)), (tr("Week"), sum(7)), (tr("Streak"), streak(st, today))]) {
         ui.card(r);
-        ui.text(&v.to_string(), rect(r.x + 13.0, r.y + 7.0, r.w - 20.0, 24.0), 18.0, 600, c.text);
-        ui.text(l, rect(r.x + 13.0, r.y + 31.0, r.w - 20.0, 16.0), 11.5, 400, c.dim);
+        ui.text(&v.to_string(), rect(r.x + ui.side(r.h, 13.0), r.y + 7.0, r.w - 20.0, 24.0), 18.0, 600, c.text);
+        ui.text(l, rect(r.x + ui.side(r.h, 13.0), r.y + 31.0, r.w - 20.0, 16.0), 11.5, 400, c.dim);
     }
     a.cut_top(12.0);
     let weeks = 24;

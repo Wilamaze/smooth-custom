@@ -731,14 +731,14 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Act::Export => {
-                let to = smooth_platform::util::downloads_dir().join("Smooth settings.toml");
+                let to = smooth_platform::util::downloads_dir().join("Gumdrop settings.toml");
                 // Whose mail it is nobody else has to know.
                 let mut c = self.st.cfg.clone();
                 c.mail.address.clear();
                 (c.phone.device, c.phone.muted) = Default::default();
                 match c.save(&to) {
                     Ok(()) => {
-                        self.say("Saved to Downloads", "Smooth settings.toml");
+                        self.say("Saved to Downloads", "Gumdrop settings.toml");
                         util::thread("open", move || util::reveal(&to.to_string_lossy()));
                     }
                     Err(e) => self.say("Something went wrong", &e.to_string()),
@@ -767,7 +767,7 @@ impl App {
                     self.later(Tick::Night, 1800);
                 } else {
                     util::open("ms-settings:nightlight");
-                    self.say("Turn it on there once", "After that, you can control it from Smooth.");
+                    self.say("Turn it on there once", "After that, you can control it from Gumdrop.");
                 }
                 self.dirty |= topic::VIEW;
             }
@@ -783,8 +783,47 @@ impl App {
                 self.cancel(Tick::Sought);
                 self.after(Tick::Sought, 2600);
             }
-            Act::MailOpen(_) | Act::MailSeen(..) | Act::MailAway(..) | Act::MailBrowse(_) | Act::MailReply(_) | Act::MailOut | Act::MailLook | Act::MailMore | Act::MailFind | Act::MailUnfind => self.mail_act(a, at),
+            Act::MailOpen(_) | Act::MailSeen(..) | Act::MailStar(..) | Act::MailAll | Act::MailAway(..) | Act::MailBrowse(_) | Act::MailReply(_) | Act::MailOut | Act::MailLook | Act::MailMore | Act::MailFind | Act::MailUnfind => self.mail_act(a, at),
             Act::MailLeave => self.mail_leave(),
+            Act::Piece(i) => {
+                self.st.piece = Some(i);
+                self.dirty |= topic::VIEW;
+            }
+            Act::Desk(d) => {
+                smooth_platform::desk::act(d);
+                self.st.desk = None;
+            }
+            Act::PieceStep(right) => {
+                if let Some(i) = self.st.piece {
+                    let mut b = self.st.cfg.bar.clone();
+                    b.take_apart();
+                    // Only those at the same edge are neighbours.
+                    let seen: Vec<_> = b.order.iter().copied().filter(|x| crate::layout::there(&self.st, *x) && b.edge_of(*x) == b.edge_of(i)).collect();
+                    b.step(i, right, |x| seen.contains(&x));
+                    self.set(|c| c.bar = b);
+                    self.dirty |= topic::VIEW;
+                }
+            }
+            Act::PieceEdge(e) => {
+                if let Some(i) = self.st.piece {
+                    self.set(|c| {
+                        c.bar.take_apart();
+                        c.bar.send(i, e);
+                    });
+                    self.dirty |= topic::VIEW;
+                }
+            }
+            Act::PieceSide(s) => {
+                if let Some(i) = self.st.piece {
+                    self.set(|c| {
+                        c.bar.take_apart();
+                        for x in c.bar.bubbles().into_iter().find(|b| b.contains(&i)).unwrap_or_default() {
+                            c.bar.sides.insert(x, s);
+                        }
+                    });
+                    self.dirty |= topic::VIEW;
+                }
+            }
             Act::PhoneTab(_) | Act::PhoneAnswer(_) | Act::PhoneSend | Act::PhonePress(..) | Act::PhoneChat(_) | Act::PhoneKey(_) | Act::PhoneCall | Act::PhoneMute(_) | Act::PhoneShow | Act::PhoneLook | Act::PhoneCheck => self.phone_act(a, at),
             Act::Unfold(i) => {
                 let v = &mut self.st.unfolded;
@@ -1151,7 +1190,7 @@ impl App {
                     self.say(tr("File not found"), &from);
                 }
             }
-            Field::Name | Field::Font | Field::Github | Field::CallKeys | Field::Hex | Field::Theme => self.set_field(None),
+            Field::Name | Field::Font | Field::Github | Field::CallKeys | Field::MailSign | Field::Hex | Field::Theme => self.set_field(None),
             Field::Folder => self.set_field(Some(Field::Search)),
         }
     }
@@ -1161,6 +1200,7 @@ impl App {
         let t = self.st.draft(f).trim().to_string();
         match f {
             Field::Name => self.set(|c| c.general.name = t),
+            Field::MailSign => self.set(|c| c.mail.signature = t.chars().take(200).collect()),
             Field::Theme => {
                 if let (Some(Mix::Theme(i)), false) = (self.st.mix, t.is_empty()) {
                     self.set(|c| {
@@ -1259,9 +1299,9 @@ impl App {
             Err(e) => {
                 self.st.look_said = Some(Err(match e {
                     Wrong::Nothing if text.trim().is_empty() => "Paste a code first.",
-                    Wrong::Nothing => "This is not a valid code. Codes start with SMOOTH-.",
+                    Wrong::Nothing => "This is not a valid code. Codes start with GUMDROP-.",
                     Wrong::Damaged => "The code is incomplete. Copy the entire code.",
-                    Wrong::Newer => "This code requires a newer version of Smooth.",
+                    Wrong::Newer => "This code requires a newer version of Gumdrop.",
                 }))
             }
         }
@@ -1272,7 +1312,7 @@ impl App {
         self.st.mix = None;
         self.set(|c| *c = new);
         let c = &self.st.cfg;
-        for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::CallKeys, &c.bar.call_keys)] {
+        for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::CallKeys, &c.bar.call_keys), (Field::MailSign, &c.mail.signature)] {
             self.st.drafts.insert(f, TextBox::new(t));
         }
         self.dirty |= topic::ALL;

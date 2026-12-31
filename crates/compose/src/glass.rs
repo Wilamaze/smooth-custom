@@ -135,6 +135,7 @@ pub struct Glass {
     /// A line beside it, between this piece of glass and the one before, and what it is like.
     line: RefCell<Option<SpriteVisual>>,
     lined: Cell<Option<Line>>,
+    bared: Cell<bool>,
 }
 
 const NAMES: [&HSTRING; 5] = [h!("px"), h!("py"), h!("w"), h!("h"), h!("r")];
@@ -214,6 +215,7 @@ impl Glass {
             shaded: Cell::new(None),
             line: RefCell::new(None),
             lined: Cell::new(None),
+            bared: Cell::new(false),
         })
     }
 
@@ -234,6 +236,17 @@ impl Glass {
         Ok(x)
     }
 
+    /// Only what is on it: it lies on glass that others share.
+    pub fn bare(&self, on: bool) -> Result<()> {
+        if self.bared.replace(on) == on {
+            return Ok(());
+        }
+        self.backdrop.SetIsVisible(!on)?;
+        self.tint.SetIsVisible(!on)?;
+        self.shadow.SetIsVisible(!on)?;
+        self.rim.SetIsVisible(!on)?;
+        self.frost.borrow().as_ref().map_or(Ok(()), |f| f.SetIsVisible(!on))
+    }
     /// A line that far to the left of it, so wide and so high, or none. It goes wherever the glass goes.
     pub fn divide(&self, line: Option<Line>) -> Result<()> {
         if self.lined.replace(line) == line {
@@ -448,14 +461,15 @@ impl Glass {
         self.anchor.get()
     }
     /// Fade and scale in from the point nearest its owner.
-    pub fn pop_in(&self, from: (f32, f32), time: Duration) -> Result<()> {
+    /// It grows out of the point `from`, starting as small as `pop` says.
+    pub fn pop_in(&self, from: (f32, f32), time: Duration, pop: (f32, Option<Spring>)) -> Result<()> {
         self.show()?;
         if time.is_zero() {
             return Ok(());
         }
         self.root.SetCenterPoint(Vector3 { X: from.0, Y: from.1, Z: 0.0 })?;
         fade(&self.root, Some(0.0), 1.0, time, Duration::ZERO)?;
-        zoom(&self.root, Some(0.93), 1.0, time)
+        scale(&self.root, Some(pop.0), 1.0, pop.1, Duration::ZERO)
     }
     pub fn pop_out(&self, time: Duration) -> Result<()> {
         if time.is_zero() || !self.visible() {

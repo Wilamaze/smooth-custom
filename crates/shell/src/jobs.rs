@@ -24,6 +24,8 @@ use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 /// Everything that arrives from other threads.
 pub enum Msg {
     Key(os::keys::Key),
+    /// A right click on an empty part of the desktop.
+    Desk(os::desk::Click),
     Track(Option<os::media::Track>),
     /// The file with the picture of the account, and the picture.
     Face(Option<String>, Option<Pixels>),
@@ -415,7 +417,7 @@ pub fn choose_picture(link: &Link) {
 pub fn choose_settings(link: &Link) {
     let link = link.clone();
     thread("settings", move || {
-        if let Some(p) = crate::pick::file("Settings of Smooth", "*.toml") {
+        if let Some(p) = crate::pick::file("Settings of Gumdrop", "*.toml") {
             // Anything else would only bring back the usual ones.
             let new = std::fs::read_to_string(p).ok().filter(|t| t.contains("[look]") && t.contains("[bar]")).map(|t| Box::new(smooth_core::config::Config::parse(&t)));
             link.send(Msg::Settings(new));

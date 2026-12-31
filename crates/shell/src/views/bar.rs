@@ -61,7 +61,7 @@ struct Flow<'u, 'a, 'p> {
 impl<'a, 'p> Flow<'_, 'a, 'p> {
     /// An island that stands is as wide as others are high, so texts have a line each.
     fn new<'u>(ui: Option<&'u mut Ui<'a, 'p>>, sh: &'u Shared, st: &State, i: Island) -> Flow<'u, 'a, 'p> {
-        let down = st.cfg.bar.edge.upright() && (i != Island::Pill || !st.pill_lies());
+        let down = st.cfg.bar.edge_of(i).upright() && (i != Island::Pill || !st.pill_lies());
         let h = match i {
             Island::Pill if down => PILL_H,
             Island::Pill => pill_height(st),
@@ -131,7 +131,7 @@ pub fn pill_height(st: &State) -> f32 {
 }
 pub fn draw(ui: &mut Ui, i: Island) {
     let (st, ctx) = (ui.st, ui.ctx);
-    let (sh, upright, tall) = (ui.p.shared(), st.cfg.bar.edge.upright(), ui.p.area().h);
+    let (sh, upright, tall) = (ui.p.shared(), st.cfg.bar.edge_of(i).upright(), ui.p.area().h);
     if let Some(whole) = whole(st, i) {
         let a = ui.p.area();
         let s = ui.spot(a, &whole.0, a.h.min(a.w) / 2.0, whole.1);
@@ -218,7 +218,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
             let (how, n) = (super::phone::status(st).0.replace("  \u{b7}  ", ", "), st.phone_notes().count());
             Some((format!("iPhone. {how}{}", if n > 0 { format!(". {}", plural(n as u64, "notification", "notifications")) } else { String::new() }), Act::Toggle(What::Widget(i))))
         }
-        Island::Status | Island::Clock | Island::Apps | Island::Tray | Island::Call => None,
+        Island::Status | Island::Clock | Island::Weather | Island::Cog | Island::Power | Island::Apps | Island::Tray | Island::Call => None,
     }
 }
 
@@ -395,7 +395,7 @@ fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
     if pins.is_empty() {
         return;
     }
-    let slots = ((st.cfg.bar.edge.turn((ctx.w, ctx.h)).0 * 0.18 / 32.0) as usize).max(2);
+    let slots = ((st.cfg.bar.edge_of(Island::Tray).turn((ctx.w, ctx.h)).0 * 0.18 / 32.0) as usize).max(2);
     let visible = if pins.len() > slots { slots - 1 } else { pins.len() };
     f.gap(5.0);
     for &i in &pins[..visible] {
@@ -425,10 +425,15 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Mail => return post(f, st),
         Island::Phone => return phone(f, st),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
-        Island::Status | Island::Clock => {
+        Island::Status | Island::Clock | Island::Weather | Island::Cog | Island::Power => {
             // Together, or the quick settings here and the rest there.
-            let (quick, clock) = (i == Island::Status, i == Island::Clock || !st.cfg.bar.own_clock);
-            f.gap(6.0);
+            // In a bar that was taken apart each of them is only what it is called.
+            let apart = st.cfg.bar.apart;
+            let (quick, clock) = (i == Island::Status, i == Island::Clock || i == Island::Status && !st.cfg.bar.own_clock);
+            let (sky, cog, power) = if apart { (i == Island::Weather, i == Island::Cog, i == Island::Power) } else { (clock && st.cfg.bar.sky, clock && st.cfg.bar.cog, clock && st.cfg.bar.power) };
+            // Next to others on the same glass there is no need for so much room.
+            let (before, after) = if apart { near(st, i) } else { (false, false) };
+            f.gap(if before { 1.0 } else { 6.0 });
             let chunk = |f: &mut Flow, label: &str, detail: String, act: Act, draw: &mut dyn FnMut(&mut Flow)| {
                 let from = f.x;
                 // The clickable area goes under what is drawn, so reserve it first.
@@ -443,7 +448,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     s.detail = detail;
                 }
             };
-            if let Some(w) = st.weather.as_ref().filter(|_| st.cfg.bar.sky && clock) {
+            if let Some(w) = st.weather.as_ref().filter(|_| sky) {
                 chunk(f, tr("Weather"), degrees(st, w.temp), Act::Toggle(What::Weather), &mut |f| {
                     f.text(sky_glyph(w.sky, w.day), 14.0, 400, c.text);
                     f.step(5.0);
@@ -472,10 +477,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     }
                 });
             }
-            if !clock {
-                f.gap(6.0);
-                return;
-            }
+            if clock {
             let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
             chunk(f, tr("Home"), now, Act::Toggle(What::Home), &mut |f| {
                 if f.down {
@@ -488,13 +490,14 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 }
                 f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
             });
-            if st.cfg.bar.cog {
+            }
+            if cog {
                 chunk(f, tr("Settings"), String::new(), Act::Toggle(What::Settings(Page::General)), &mut |f| f.icon(g::SETTINGS, 15.0, c.dim));
             }
-            if st.cfg.bar.power {
+            if power {
                 chunk(f, tr("Power"), String::new(), Act::Open(What::Menu(Menu::Power)), &mut |f| f.icon(g::POWER, 15.0, c.dim));
             }
-            f.gap(6.0);
+            f.gap(if after { 1.0 } else { 6.0 });
             return;
         }
         _ => {}
@@ -657,7 +660,7 @@ fn mark(r: Rect, edge: Edge, len: f32, thick: f32) -> Rect {
 
 fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let c = f.c;
-    let (icon, edge) = (st.cfg.bar.icon_size, st.cfg.bar.edge);
+    let (icon, edge) = (st.cfg.bar.icon_size, st.cfg.bar.edge_of(Island::Apps));
     f.gap(5.0);
     f.add(SLOT, |ui, r| {
         let a = r.center(36.0, 32.0);
@@ -917,6 +920,12 @@ fn ring_button(ui: &mut Ui, r: Rect, id: u32, (i, label, good): (usize, &str, bo
     ui.p.icon(if good { g::CALL } else { g::HANG_UP }, r, r.h * 0.46, Color::WHITE);
     ui.spot(r, label, r.h / 2.0, Act::PhonePress(id, i)).tip = Some(label.into());
 }
+/// Whether something stands before and after it on the same glass.
+fn near(st: &State, i: Island) -> (bool, bool) {
+    let all = st.cfg.bar.bubbles();
+    let b: Vec<Island> = all.into_iter().find(|b| b.contains(&i)).unwrap_or_default().into_iter().filter(|i| crate::layout::there(st, *i)).collect();
+    (b.first() != Some(&i), b.last() != Some(&i))
+}
 /// Something that is crossed out while it is off.
 pub fn crossed(ui: &mut Ui, r: Rect, glyph: char, size: f32, off: bool) {
     let c = ui.c;
@@ -968,8 +977,8 @@ fn call(f: &mut Flow, st: &State) {
         });
     }
     f.add(26.0, |ui, r| {
-        let b = cell(r, st.cfg.bar.edge, 24.0, 30.0);
-        let out = match st.cfg.bar.edge {
+        let b = cell(r, st.cfg.bar.edge_of(Island::Call), 24.0, 30.0);
+        let out = match st.cfg.bar.edge_of(Island::Call) {
             Edge::Bottom => g::UP,
             Edge::Top => g::DOWN,
             Edge::Left => g::RIGHT,

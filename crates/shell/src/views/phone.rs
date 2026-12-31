@@ -131,8 +131,12 @@ fn deeds(st: &State, n: &Note) -> bool {
 fn told<'a>(st: &'a State, n: &Note) -> Option<&'a Told> {
     st.phone.told.as_ref().filter(|t| t.0 == n.id).map(|t| &t.1)
 }
-fn text_height(sh: &Shared, body: &str, w: f32) -> f32 {
-    if body.is_empty() { 0.0 } else { sh.measure(body, 12.5, 400, Some(w - 28.0)).1.min(17.0 * LINES).ceil() }
+/// How far from the side of its card a notification begins.
+fn inside(st: &State) -> f32 {
+    (st.cfg.look.colors_of(None).round * st.design(&PANEL).round() * 0.62).clamp(14.0, 24.0).round()
+}
+fn text_height(sh: &Shared, body: &str, w: f32, side: f32) -> f32 {
+    if body.is_empty() { 0.0 } else { sh.measure(body, 12.5, 400, Some(w - 2.0 * side)).1.min(17.0 * LINES).ceil() }
 }
 /// What is above the text: the name of whoever wrote, when that is not what the group is called.
 fn titled(n: &Note) -> bool {
@@ -140,7 +144,7 @@ fn titled(n: &Note) -> bool {
 }
 fn height(st: &State, sh: &Shared, n: &Note, w: f32) -> f32 {
     let open = st.phone.answer == Some(n.id);
-    28.0 + if titled(n) { 19.0 } else { 0.0 } + text_height(sh, &n.body, w).max(17.0) + if open { FIELD + 10.0 } else { 0.0 } + if deeds(st, n) || open { 40.0 } else { 0.0 }
+    28.0 + if titled(n) { 19.0 } else { 0.0 } + text_height(sh, &n.body, w, inside(st)).max(17.0) + if open { FIELD + 10.0 } else { 0.0 } + if deeds(st, n) || open { 40.0 } else { 0.0 }
 }
 pub fn body(ui: &mut Ui) {
     let st = ui.st;
@@ -165,12 +169,13 @@ fn note_list(ui: &mut Ui) {
             let tall = height(st, ui.p.shared(), n, a.w);
             let r = a.cut_top(tall).inset(0.0, 3.0);
             ui.card(r);
-            let mut q = r.inset(14.0, 0.0);
+            let side = inside(st);
+            let mut q = r.inset(side, 0.0);
             q.cut_top(10.0);
             let time = super::home::ago(st, n.at);
             let w = ui.p.measure(&time, 11.5, 400) + 6.0;
-            let words = text_height(ui.p.shared(), &n.body, r.w).max(17.0);
-            let close = rect(r.right() - 32.0, r.y + 5.0, 26.0, 26.0);
+            let words = text_height(ui.p.shared(), &n.body, r.w, side).max(17.0);
+            let close = rect(r.right() - side - 18.0, r.y + 5.0, 26.0, 26.0);
             ui.p.icon(g::CLOSE, close, 10.0, c.faint);
             ui.right(&time, rect(close.x - w - 2.0, r.y + 9.0, w, 18.0), 11.5, 400, c.faint);
             let room = q.w - w - 26.0;
@@ -263,10 +268,11 @@ fn chat_list(ui: &mut Ui) {
         let r = a.cut_top(ROW).inset(0.0, 3.0);
         ui.card(r);
         ui.spot(r, &format!("{}{}", if t.unread { "Unread. " } else { "" }, t.who), ui.round(), Act::PhoneChat(Some(t.who.clone())));
+        let side = ui.side(r.h, 13.0);
         if t.unread {
-            ui.p.circle(r.x + 13.0, r.y + 19.0, 3.6, c.accent);
+            ui.p.circle(r.x + side, r.y + 19.0, 3.6, c.accent);
         }
-        let q = rect(r.x + 26.0, r.y + 9.0, r.w - 40.0, 20.0);
+        let q = rect(r.x + side + 13.0, r.y + 9.0, r.w - 2.0 * side - 14.0, 20.0);
         ui.text(&t.who, q, 13.5, if t.unread { 600 } else { 500 }, c.text);
         ui.text(&t.preview.replace('\n', " "), rect(q.x, q.y + 20.0, q.w, 18.0), 12.0, 400, c.dim);
     }

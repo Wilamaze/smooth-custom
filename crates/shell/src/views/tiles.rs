@@ -148,7 +148,8 @@ fn side(ui: &mut Ui, r: Rect, glyph: char, label: &str, kind: Kind, act: Act) {
 fn todo(ui: &mut Ui, r: Rect) {
     let (st, c) = (ui.st, ui.c);
     ui.card(r);
-    let mut a = r.inset(12.0, 10.0);
+    let s = ui.side(r.h, 12.0);
+    let mut a = r.inset(s, (s * 0.6).clamp(10.0, 12.0).floor());
     let mut head = a.cut_top(20.0);
     let open = st.todos.iter().filter(|t| !t.done).count();
     if open > 0 {
@@ -220,7 +221,7 @@ fn week(ui: &mut Ui, r: Rect, events: usize) {
     let (st, c) = (ui.st, ui.c);
     let today = st.today();
     ui.card(r);
-    let mut a = r.inset(12.0, 0.0);
+    let mut a = r.inset(ui.side(r.h, 12.0), 0.0);
     a.cut_top(10.0);
     let mut head = a.cut_top(28.0);
     a.cut_top(4.0);
@@ -281,7 +282,7 @@ fn links(ui: &mut Ui, r: Rect) {
     let all: Vec<_> = all.into_iter().filter(|x| x.0).collect();
     for (q, (_, glyph, name, n, what)) in r.columns(all.len(), GAP).into_iter().zip(all) {
         ui.card(q);
-        let mut a = q.inset(14.0, 0.0);
+        let mut a = q.inset(ui.side(q.h, 14.0), 0.0);
         ui.p.icon(glyph, a.cut_left(18.0), 14.0, c.dim);
         a.cut_left(8.0);
         ui.p.icon(g::RIGHT, a.cut_right(10.0), 9.0, c.faint);

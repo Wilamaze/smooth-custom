@@ -1,9 +1,10 @@
 //! The mail of one account: who talks to the server, and what there is to show. Nothing of it is written to the disk.
 use crate::acts::At;
-use crate::app::App;
+use crate::app::{App, Tick};
 use crate::jobs::{Link, Msg};
 use crate::state::*;
 use crate::views::{mail as panel, topic};
+use smooth_core::config::MarkRead;
 use smooth_core::edit::TextBox;
 use smooth_core::mail::{self, Answer, Brief, Fail, Imap, Inbox};
 use smooth_core::mime::Content;
@@ -52,6 +53,8 @@ pub enum News {
 pub enum Order {
     Read(u32),
     Seen(u32, bool),
+    AllSeen(Vec<u32>),
+    Star(u32, bool),
     Away(u32, bool),
     Send(Box<(Brief, String, Content)>),
     /// See what there is now.
@@ -96,6 +99,7 @@ pub struct Mail {
     /// Done here, but perhaps not there yet.
     gone: HashSet<u32>,
     marks: HashMap<u32, bool>,
+    stars: HashMap<u32, bool>,
     /// The highest number so far. What is above it is new.
     top: Option<(u32, u32)>,
     /// The address that somebody is signing in with. Only once that works it is written down.
@@ -119,11 +123,12 @@ impl Mail {
     pub fn put(&mut self, i: Inbox, own: &str) -> Vec<Brief> {
         if self.top.is_some_and(|t| t.0 != i.valid) {
             // The numbers mean something else now.
-            (self.gone, self.marks, self.read, self.top) = Default::default();
+            (self.gone, self.marks, self.stars, self.read, self.top) = Default::default();
             (self.open, self.replying, self.found) = (None, false, None);
         }
         (self.more, self.looking, self.looked) = (i.more, false, Some(now()));
         self.marks.retain(|u, on| i.list.iter().any(|b| b.uid == *u && b.seen != *on));
+        self.stars.retain(|u, on| i.list.iter().any(|b| b.uid == *u && b.star != *on));
         let (mut unread, mut list) = (i.unread, vec![]);
         for mut b in i.list {
             if self.gone.contains(&b.uid) {
@@ -133,6 +138,9 @@ impl Mail {
             if let Some(on) = self.marks.get(&b.uid) {
                 unread = if *on { unread.saturating_sub(1) } else { unread + 1 };
                 b.seen = *on;
+            }
+            if let Some(on) = self.stars.get(&b.uid) {
+                b.star = *on;
             }
             list.push(b);
         }
@@ -161,6 +169,26 @@ impl Mail {
         self.marks.insert(uid, on);
         true
     }
+    pub fn star(&mut self, uid: u32, on: bool) -> bool {
+        let all = if uid & mail::FOUND != 0 { self.found.as_mut().map(|f| &mut f.list) } else { Some(&mut self.list) };
+        let Some(b) = all.into_iter().flatten().find(|b| b.uid == uid && b.star != on) else { return false };
+        b.star = on;
+        if uid & mail::FOUND == 0 {
+            self.stars.insert(uid, on);
+        }
+        true
+    }
+    /// What is listed: everything, or what is unread. The one that has just been read stays until it is closed.
+    pub fn shown(&self, unread: bool) -> impl Iterator<Item = &Brief> {
+        let (list, all) = self.found.as_ref().map_or((&self.list, !unread), |f| (&f.list, true));
+        list.iter().filter(move |b| all || !b.seen || self.open == Some(b.uid))
+    }
+    /// The one below it in the list, or above the last one.
+    fn after(&self, uid: u32, unread: bool) -> Option<u32> {
+        let v: Vec<u32> = self.shown(unread).map(|b| b.uid).collect();
+        let at = v.iter().position(|u| *u == uid)?;
+        v.get(at + 1).or(at.checked_sub(1).and_then(|i| v.get(i))).copied()
+    }
     pub fn take(&mut self, uid: u32) {
         if let Some(f) = self.found.as_mut().filter(|_| uid & mail::FOUND != 0) {
             f.list.retain(|b| b.uid != uid);
@@ -181,6 +209,8 @@ impl Mail {
         match o {
             Order::Away(u, _) => drop(self.gone.remove(u)),
             Order::Seen(u, _) => drop(self.marks.remove(u)),
+            Order::AllSeen(v) => self.marks.retain(|u, _| !v.contains(u)),
+            Order::Star(u, _) => drop(self.stars.remove(u)),
             _ => {}
         }
     }
@@ -360,6 +390,8 @@ fn ask(line: &mut Option<Imap<Secure>>, cut: &Cut, address: &str, password: &str
     match o {
         Order::Read(u) => c.read(*u).map(Got::Content),
         Order::Seen(u, on) => c.seen(*u, *on).map(|_| Got::Nothing),
+        Order::AllSeen(v) => c.all_seen(v).map(|_| Got::Nothing),
+        Order::Star(u, on) => c.star(*u, *on).map(|_| Got::Nothing),
         Order::Away(u, bin) => c.away(*u, *bin).map(|_| Got::Nothing),
         Order::Look => {
             // A server need not tell of what is new until it is asked for the box again.
@@ -572,6 +604,15 @@ impl App {
             }
         }
     }
+    /// The message that is open has been read.
+    pub fn mail_read(&mut self) {
+        if let Some(u) = self.st.mail.open.filter(|_| self.panel() == Some(&panel::PANEL)) {
+            if self.st.mail.mark(u, true) {
+                self.mail_order(Order::Seen(u, true));
+                self.dirty |= topic::MAIL | topic::SIZE;
+            }
+        }
+    }
     fn mail_order(&mut self, o: Order) {
         if let Some(e) = &self.post {
             e.order(o);
@@ -597,8 +638,25 @@ impl App {
                 if self.st.mail.content(u).is_none() {
                     self.mail_order(Order::Read(u));
                 }
-                if self.st.mail.mark(u, true) {
-                    self.mail_order(Order::Seen(u, true));
+                self.cancel(Tick::Read);
+                match self.st.cfg.mail.read {
+                    MarkRead::Opened => self.mail_read(),
+                    MarkRead::Later => self.after(Tick::Read, 3000),
+                    MarkRead::Never => {}
+                }
+            }
+            Act::MailAll => {
+                let v: Vec<u32> = self.st.mail.list.iter().filter(|b| !b.seen).map(|b| b.uid).collect();
+                for u in &v {
+                    self.st.mail.mark(*u, true);
+                }
+                if !v.is_empty() {
+                    self.mail_order(Order::AllSeen(v));
+                }
+            }
+            Act::MailStar(u, on) => {
+                if self.st.mail.star(u, on) {
+                    self.mail_order(Order::Star(u, on));
                 }
             }
             Act::MailSeen(u, on) => {
@@ -611,11 +669,16 @@ impl App {
                 }
             }
             Act::MailAway(u, bin) => {
+                let mut next = None;
                 if self.st.mail.open == Some(u) {
                     self.mail_keep();
+                    next = self.st.mail.after(u, self.st.cfg.mail.unread).filter(|_| self.st.cfg.mail.next);
                 }
                 self.st.mail.take(u);
                 self.mail_order(Order::Away(u, bin));
+                if next.is_some() {
+                    self.mail_act(Act::MailOpen(next), at);
+                }
             }
             Act::MailLook => {
                 self.st.mail.looking = true;
@@ -681,6 +744,8 @@ impl App {
                     _ => Content::default(),
                 };
                 self.st.mail.sending = Some((b.uid, Sending::Going));
+                let sign = self.st.cfg.mail.signature.trim();
+                let text = if sign.is_empty() { text } else { format!("{text}\n\n{sign}") };
                 self.mail_order(Order::Send(Box::new((b, text, said))));
             }
             _ => {}
@@ -696,6 +761,27 @@ mod tests {
     }
     fn uids(v: &[Brief]) -> Vec<u32> {
         v.iter().map(|b| b.uid).collect()
+    }
+    #[test]
+    fn shows_what_is_unread_and_goes_to_the_next_one() {
+        let mut m = Mail::default();
+        m.put(inbox(1, &[(9, false), (8, true), (7, false), (5, false)]), "me@x.org");
+        let shown = |m: &Mail| m.shown(true).map(|b| b.uid).collect::<Vec<_>>();
+        assert_eq!(shown(&m), [9, 7, 5]);
+        assert_eq!((m.after(9, true), m.after(9, false), m.after(5, true)), (Some(7), Some(8), Some(7)));
+        // It does not vanish while it is being read.
+        m.open = Some(7);
+        m.mark(7, true);
+        assert_eq!(shown(&m), [9, 7, 5]);
+        m.open = None;
+        assert_eq!((shown(&m), m.unread), (vec![9, 5], 2));
+        assert!(m.star(5, true) && !m.star(5, true));
+        // The server has not heard of it yet.
+        m.put(inbox(1, &[(9, false), (5, false)]), "me@x.org");
+        assert!(m.list[1].star);
+        m.undo(&Order::Star(5, true));
+        m.put(inbox(1, &[(9, false), (5, false)]), "me@x.org");
+        assert!(!m.list[1].star);
     }
     #[test]
     fn tells_only_what_is_new() {

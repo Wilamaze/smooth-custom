@@ -7,6 +7,8 @@ pub mod apps;
 pub mod audio;
 pub mod badges;
 pub mod clipboard;
+pub mod cursors;
+pub mod desk;
 pub mod discord;
 pub mod downloads;
 pub mod files;

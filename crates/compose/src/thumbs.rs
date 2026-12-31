@@ -1,4 +1,5 @@
 //! Live pictures of other windows, drawn by the window manager on top of everything else in ours.
+use smooth_motion::{Animated, Spring};
 use smooth_shapes::{rect, Rect};
 use std::ffi::c_void;
 use std::time::{Duration, Instant};
@@ -68,7 +69,17 @@ struct Pic {
     k: f32,
     id: isize,
     /// Only with rounded corners.
-    page: Option<IDCompositionVisual2>,
+    page: Option<Page>,
+}
+/// A picture in a tree of its own, which can be moved and sized as it is.
+struct Page {
+    v: IDCompositionVisual2,
+    clip: IDCompositionRectangleClip,
+    size: (f32, f32),
+    /// Left, top, and how large. All on the same spring, so whatever is made of them is on it too.
+    x: Animated,
+    y: Animated,
+    k: Animated,
 }
 
 #[derive(Debug, PartialEq)]
@@ -93,6 +104,33 @@ fn after_commit(ok: bool, rebuilt: bool) -> Recovery {
 
 fn settled(tree_valid: bool, wanted: &[(isize, Rect)], list: &[(isize, Rect)]) -> bool {
     tree_valid && wanted == list
+}
+
+/// How finely a spring is followed, and until when it counts as moving.
+const STEP: f32 = 1.0 / 90.0;
+const STILL: f32 = 0.002;
+/// This compositor knows no springs, only polynomials. Pieces that agree with the spring in place and speed at both ends
+/// cannot be told from it.
+fn follow(dev: &IDCompositionDesktopDevice, a: &Animated, now: Instant) -> Result<IDCompositionAnimation> {
+    unsafe {
+        let c = dev.CreateAnimation()?;
+        let end = a.starts_in(now).as_secs_f32() + a.spring.settle(STILL);
+        let n = (end / STEP).ceil().clamp(1.0, 120.0) as usize;
+        let at = |i: usize| a.at(now + Duration::from_secs_f32(i as f32 * STEP));
+        let mut p = at(0);
+        for i in 0..n {
+            let q = at(i + 1);
+            let [b, c2, c3] = cubic(p, q, STEP);
+            c.AddCubic((i as f32 * STEP) as f64, p.0, b, c2, c3)?;
+            p = q;
+        }
+        c.End((n as f32 * STEP) as f64, a.target())?;
+        Ok(c)
+    }
+}
+/// From one place and speed to another within `h` seconds: the factors of t, t² and t³.
+fn cubic((x0, v0): (f32, f32), (x1, v1): (f32, f32), h: f32) -> [f32; 3] {
+    [v0, (3.0 * (x1 - x0) / h - 2.0 * v0 - v1) / h, (2.0 * (x0 - x1) / h + v0 + v1) / (h * h)]
 }
 
 const PIECES: usize = 12;
@@ -134,7 +172,8 @@ impl Thumbs {
         self.tree = None;
     }
     /// Show exactly these windows at these places, in pixels of our window. Each is fitted inside its place.
-    pub fn show(&mut self, list: &[(isize, Rect)], radius: f32) {
+    /// With a spring, those that are there already go to their new place and size on it.
+    pub fn show(&mut self, list: &[(isize, Rect)], radius: f32, on: Option<Spring>) {
         if !self.healthy() {
             self.recover();
         }
@@ -144,7 +183,7 @@ impl Thumbs {
         if self.gone.take().is_some() {
             self.steady();
         }
-        self.apply(list, radius, true);
+        self.apply(list, radius, true, on);
         let mut rebuilt = false;
         loop {
             let ok = self.tree.as_ref().is_none_or(|t| unsafe { t.dev.Commit() }.is_ok());
@@ -153,11 +192,11 @@ impl Thumbs {
                 Recovery::Rebuild => {
                     rebuilt = true;
                     self.recover();
-                    self.apply(list, radius, true);
+                    self.apply(list, radius, true, None);
                 }
                 Recovery::Plain => {
                     self.recover();
-                    self.apply(list, radius, false);
+                    self.apply(list, radius, false, None);
                     break;
                 }
             }
@@ -165,15 +204,32 @@ impl Thumbs {
         self.wanted.clear();
         self.wanted.extend_from_slice(list);
     }
-    fn apply(&mut self, list: &[(isize, Rect)], radius: f32, rounded: bool) {
+    fn apply(&mut self, list: &[(isize, Rect)], radius: f32, rounded: bool, on: Option<Spring>) {
         let mut old = std::mem::take(&mut self.shown);
+        let now = Instant::now();
         for (source, at) in list {
+            if let (Some(on), Some(i)) = (on, old.iter().position(|p| p.source == *source && p.page.is_some())) {
+                let mut p = old.remove(i);
+                if p.at != *at {
+                    let grows = at.w > p.at.w;
+                    let _ = p.glide(self.tree.as_ref(), *at, radius, on, now, grows);
+                }
+                self.shown.push(p);
+                continue;
+            }
             // Starting over makes it blink, so one that has only moved is moved. Rounding to whole
             // pixels may have changed its size by one.
             let same = |p: &Pic| p.source == *source && (p.at.w - at.w).abs() < 1.5 && (p.at.h - at.h).abs() < 1.5;
             let pic = match old.iter().position(same) {
                 Some(i) => Some(old.remove(i).moved(*at)),
-                None => self.add(*source, *at, radius, rounded),
+                None => {
+                    let mut p = self.add(*source, *at, radius, rounded);
+                    // One that joins the others grows into its place.
+                    if let (Some(on), Some(p), Some(t)) = (on, p.as_mut(), self.tree.as_ref()) {
+                        let _ = p.arrive(t, on, now, Duration::ZERO);
+                    }
+                    p
+                }
             };
             self.shown.extend(pic);
         }
@@ -209,10 +265,24 @@ impl Thumbs {
     pub fn soft() -> bool {
         shared().is_some()
     }
-    /// They have just been shown: let them come in like the glass they lie on, out of the point `from`.
-    pub fn enter(&mut self, from: Option<(f32, f32)>, time: Duration) {
-        self.centre = from;
-        self.play((0.0, 1.0), from.map(|c| (c, 0.93, 1.0)), time);
+    /// They have just been shown: let them come in like the glass they lie on, which set out from a point at some moment,
+    /// that small and on that spring.
+    pub fn enter(&mut self, from: Option<((f32, f32), (f32, Option<Spring>), Instant)>, time: Duration) {
+        self.centre = from.map(|f| f.0);
+        let grow = from.and_then(|(c, (small, on), since)| {
+            let mut a = Animated::new(small);
+            a.go(since, 1.0, Some(on?));
+            Some((c, Grow::On(a)))
+        });
+        self.play((0.0, 1.0), grow, time);
+    }
+    /// Each grows into its place, one after another.
+    pub fn arrive(&mut self, now: Instant, on: Spring, turns: &[Duration]) {
+        let Some(t) = &self.tree else { return };
+        for (i, p) in self.shown.iter_mut().enumerate() {
+            let _ = p.arrive(t, on, now, turns.get(i).or(turns.last()).copied().unwrap_or_default());
+        }
+        let _ = unsafe { t.dev.Commit() };
     }
     /// They fade together with the glass, and are taken away in `tick`.
     pub fn leave(&mut self, now: Instant, time: Duration) {
@@ -220,7 +290,7 @@ impl Thumbs {
             return;
         }
         self.wanted.clear();
-        if self.shown.is_empty() || time.is_zero() || self.shown.iter().any(|p| p.page.is_none()) || !self.play((1.0, 0.0), self.centre.map(|c| (c, 1.0, 0.96)), time) {
+        if self.shown.is_empty() || time.is_zero() || self.shown.iter().any(|p| p.page.is_none()) || !self.play((1.0, 0.0), self.centre.map(|c| (c, Grow::To(1.0, 0.96))), time) {
             return self.clear();
         }
         self.gone = Some(now + time);
@@ -241,7 +311,7 @@ impl Thumbs {
             }
         }
     }
-    fn play(&self, fade: (f32, f32), zoom: Option<((f32, f32), f32, f32)>, time: Duration) -> bool {
+    fn play(&self, fade: (f32, f32), zoom: Option<((f32, f32), Grow)>, time: Duration) -> bool {
         let Some(t) = self.tree.as_ref().filter(|_| !time.is_zero()) else { return false };
         let curve = |from: f32, to: f32| -> Result<IDCompositionAnimation> {
             unsafe {
@@ -260,12 +330,16 @@ impl Thumbs {
                 let g = t.dev.CreateEffectGroup()?;
                 g.SetOpacity(&curve(fade.0, fade.1)?)?;
                 t.host.SetEffect(&g)?;
-                if let Some(((x, y), from, to)) = zoom {
+                if let Some(((x, y), how)) = zoom {
                     let k = t.dev.CreateScaleTransform()?;
                     k.SetCenterX2(x)?;
                     k.SetCenterY2(y)?;
-                    k.SetScaleX(&curve(from, to)?)?;
-                    k.SetScaleY(&curve(from, to)?)?;
+                    let run = || match &how {
+                        Grow::To(from, to) => curve(*from, *to),
+                        Grow::On(a) => follow(&t.dev, a, Instant::now()),
+                    };
+                    k.SetScaleX(&run()?)?;
+                    k.SetScaleY(&run()?)?;
                     t.host.SetTransform(&k)?;
                 }
                 t.dev.Commit()
@@ -277,7 +351,7 @@ impl Thumbs {
         unsafe {
             let _ = DwmUnregisterThumbnail(p.id);
             if let (Some(v), Some(t)) = (p.page, &self.tree) {
-                let _ = t.host.RemoveVisual(&v);
+                let _ = t.host.RemoveVisual(&v.v);
             }
         }
     }
@@ -292,9 +366,7 @@ impl Thumbs {
                 return None;
             }
             let (w, h) = (size.cx as f32, size.cy as f32);
-            let k = (at.w / w).min(at.h / h).min(1.0);
-            let q = at.center((w * k).round(), (h * k).round());
-            let q = rect(q.x.round(), q.y.round(), q.w, q.h);
+            let (q, k) = fitted((w, h), at);
             let whole = RECT { left: 0, top: 0, right: size.cx, bottom: size.cy };
             if rounded {
                 if let (Some(f), Some(t)) = (shared(), self.tree()) {
@@ -318,25 +390,86 @@ impl Thumbs {
                     }
                 }
             }
-            let p = Pic { source: src, at, fills: q, k, id: plain, page: None };
+            let mut p = Pic { source: src, at, fills: q, k, id: plain, page: None };
             p.put();
             Some(p)
         }
     }
 }
 
+/// How the pictures grow or shrink together.
+enum Grow {
+    To(f32, f32),
+    On(Animated),
+}
+/// The part of a place that a picture fills, on whole pixels, and how large that makes it.
+fn fitted((w, h): (f32, f32), at: Rect) -> (Rect, f32) {
+    let k = (at.w / w).min(at.h / h).min(1.0);
+    let q = at.center((w * k).round(), (h * k).round());
+    (rect(q.x.round(), q.y.round(), q.w, q.h), k)
+}
+
+impl Page {
+    /// Move on from where it is right now.
+    fn play(&self, dev: &IDCompositionDesktopDevice, now: Instant) -> Result<()> {
+        unsafe {
+            let (k, m) = (dev.CreateScaleTransform()?, dev.CreateTranslateTransform()?);
+            k.SetScaleX(&follow(dev, &self.k, now)?)?;
+            k.SetScaleY(&follow(dev, &self.k, now)?)?;
+            m.SetOffsetX(&follow(dev, &self.x, now)?)?;
+            m.SetOffsetY(&follow(dev, &self.y, now)?)?;
+            let both = dev.CreateTransformGroup(&[Some(k.cast()?), Some(m.cast()?)])?;
+            self.v.SetTransform(&both)
+        }
+    }
+    fn still(&mut self, q: Rect, k: f32) {
+        (self.x, self.y, self.k) = (Animated::new(q.x), Animated::new(q.y), Animated::new(k));
+        let _ = unsafe { self.v.SetTransform2(&Matrix3x2 { M11: k, M12: 0.0, M21: 0.0, M22: k, M31: q.x, M32: q.y }) };
+    }
+}
+
 impl Pic {
+    fn glide(&mut self, t: Option<&Tree>, at: Rect, radius: f32, on: Spring, now: Instant, top: bool) -> Result<()> {
+        let (Some(t), Some(p)) = (t, self.page.as_mut()) else { return Ok(()) };
+        let (q, k) = fitted(p.size, at);
+        (self.at, self.fills, self.k) = (at, q, k);
+        round(&p.clip, radius / k)?;
+        for (a, to) in [(&mut p.x, q.x), (&mut p.y, q.y), (&mut p.k, k)] {
+            a.go(now, to, Some(on));
+        }
+        if top {
+            unsafe {
+                t.host.RemoveVisual(&p.v)?;
+                t.host.AddVisual(&p.v, false, None)?;
+            }
+        }
+        p.play(&t.dev, now)
+    }
+    /// Out of its own middle, `after` a while.
+    fn arrive(&mut self, t: &Tree, on: Spring, now: Instant, after: Duration) -> Result<()> {
+        const SMALL: f32 = 0.82;
+        let Some(p) = self.page.as_mut() else { return Ok(()) };
+        let q = self.fills;
+        for (a, from, to) in [(&mut p.x, q.x + q.w * (1.0 - SMALL) / 2.0, q.x), (&mut p.y, q.y + q.h * (1.0 - SMALL) / 2.0, q.y), (&mut p.k, self.k * SMALL, self.k)] {
+            *a = Animated::new(from);
+            a.go(now + after, to, Some(on));
+        }
+        p.play(&t.dev, now)
+    }
     fn moved(mut self, at: Rect) -> Pic {
         self.fills = self.fills.offset(at.x - self.at.x, at.y - self.at.y);
         self.at = at;
         self.put();
         self
     }
-    fn put(&self) {
+    fn put(&mut self) {
         let q = self.fills;
         unsafe {
-            let _ = match &self.page {
-                Some(v) => v.SetTransform2(&Matrix3x2 { M11: self.k, M12: 0.0, M21: 0.0, M22: self.k, M31: q.x, M32: q.y }),
+            let _ = match &mut self.page {
+                Some(p) => {
+                    p.still(q, self.k);
+                    Ok(())
+                }
                 None => {
                     let to = RECT { left: q.x as i32, top: q.y as i32, right: q.right() as i32, bottom: q.bottom() as i32 };
                     let p = DWM_THUMBNAIL_PROPERTIES { dwFlags: DWM_TNP_VISIBLE | DWM_TNP_RECTDESTINATION, rcDestination: to, fVisible: true.into(), ..Default::default() };
@@ -347,7 +480,7 @@ impl Pic {
     }
 }
 
-fn place(t: &Tree, v: &IUnknown, at: Rect, k: f32, size: (f32, f32), radius: f32) -> Result<IDCompositionVisual2> {
+fn place(t: &Tree, v: &IUnknown, at: Rect, k: f32, size: (f32, f32), radius: f32) -> Result<Page> {
     unsafe {
         let v: IDCompositionVisual2 = v.cast()?;
         let clip = t.dev.CreateRectangleClip()?;
@@ -355,7 +488,17 @@ fn place(t: &Tree, v: &IUnknown, at: Rect, k: f32, size: (f32, f32), radius: f32
         clip.SetTop2(0.0)?;
         clip.SetRight2(size.0)?;
         clip.SetBottom2(size.1)?;
-        let q = radius / k;
+        round(&clip, radius / k)?;
+        let page = t.dev.CreateVisual()?;
+        page.SetTransform2(&Matrix3x2 { M11: k, M12: 0.0, M21: 0.0, M22: k, M31: at.x, M32: at.y })?;
+        page.SetClip(&clip)?;
+        page.AddVisual(&v, false, None)?;
+        t.host.AddVisual(&page, false, None)?;
+        Ok(Page { v: page, clip, size, x: Animated::new(at.x), y: Animated::new(at.y), k: Animated::new(k) })
+    }
+}
+fn round(clip: &IDCompositionRectangleClip, q: f32) -> Result<()> {
+    unsafe {
         clip.SetTopLeftRadiusX2(q)?;
         clip.SetTopLeftRadiusY2(q)?;
         clip.SetTopRightRadiusX2(q)?;
@@ -363,13 +506,7 @@ fn place(t: &Tree, v: &IUnknown, at: Rect, k: f32, size: (f32, f32), radius: f32
         clip.SetBottomLeftRadiusX2(q)?;
         clip.SetBottomLeftRadiusY2(q)?;
         clip.SetBottomRightRadiusX2(q)?;
-        clip.SetBottomRightRadiusY2(q)?;
-        let page = t.dev.CreateVisual()?;
-        page.SetTransform2(&Matrix3x2 { M11: k, M12: 0.0, M21: 0.0, M22: k, M31: at.x, M32: at.y })?;
-        page.SetClip(&clip)?;
-        page.AddVisual(&v, false, None)?;
-        t.host.AddVisual(&page, false, None)?;
-        Ok(page)
+        clip.SetBottomRightRadiusY2(q)
     }
 }
 
@@ -382,6 +519,22 @@ impl Drop for Thumbs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_pieces_are_the_spring() {
+        let t0 = Instant::now();
+        let mut a = Animated::new(0.8);
+        a.go(t0, 1.0, Some(Spring::new(23.0, 0.56)));
+        for i in 0..60 {
+            let (p, q) = (a.at(t0 + Duration::from_secs_f32(i as f32 * STEP)), a.at(t0 + Duration::from_secs_f32((i + 1) as f32 * STEP)));
+            let [b, c, d] = cubic(p, q, STEP);
+            for f in [0.25f32, 0.5, 0.75, 1.0] {
+                let t = f * STEP;
+                let there = a.value(t0 + Duration::from_secs_f32((i as f32 + f) * STEP));
+                assert!((p.0 + b * t + c * t * t + d * t * t * t - there).abs() < 1e-4, "{i} {f}");
+            }
+        }
+    }
 
     /// Needs a real screen. What is seen there has to be the window behind the picture, after it has come in, and gone
     /// when it has left.

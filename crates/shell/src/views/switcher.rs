@@ -140,7 +140,9 @@ pub fn draw(ui: &mut Ui) {
             // The window manager keeps the last picture of it, which covers this. One that was never open has none.
             ui.picture(&IconRef::App(id), shot.center(48.0, 48.0));
         }
-        ui.out.thumbs.push((*hwnd, shot));
+        // The chosen one comes a little closer.
+        let by = if on { (shot.w * 0.016).min(4.5) } else { 0.0 };
+        ui.out.thumbs.push((*hwnd, shot.inset(-by, -by / 1.6)));
     }
 }
 
@@ -223,7 +225,14 @@ fn other(ui: &mut Ui, mut a: Rect, style: Switching) {
                     ui.out.ring = Some((r, ui.lit_round(18.0)));
                 }
                 spot(ui, r, i, 18.0);
-                ui.picture(&icon(i), r.center(48.0, 48.0));
+                let app = st.owner.get(&st.switch[i]).cloned().unwrap_or_default();
+                let drawn = match st.icon(&app) {
+                    Some(b) => Drawn::Icon(b, 1.0),
+                    None => Drawn::Letter(st.app_name(&app)),
+                };
+                let key = format!("switch {}", st.switch[i]);
+                ui.out.chosen = if i == at { Some(key.clone()) } else { ui.out.chosen.take() };
+                ui.out.sprites.push(Sprite { key, r: r.center(48.0, 48.0), draw: drawn, badge: None, magnify: false });
             }
             ui.center(title(at), foot, 13.5, 600, c.text);
         }

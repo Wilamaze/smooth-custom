@@ -10,6 +10,12 @@ use std::rc::Rc;
 pub mod g {
     //! Glyphs of Segoe Fluent Icons.
     pub const SETTINGS: char = '\u{E713}';
+    pub const MOUSE: char = '\u{E962}';
+    pub const STAR: char = '\u{E734}';
+    pub const STARRED: char = '\u{E735}';
+    /// An open letter: it has been read.
+    pub const OPENED: char = '\u{E8C3}';
+    pub const LIST: char = '\u{E8CB}';
     pub const SEARCH: char = '\u{E721}';
     pub const REFRESH: char = '\u{E72C}';
     pub const WIFI: [char; 5] = ['\u{EB5E}', '\u{E872}', '\u{E873}', '\u{E874}', '\u{E701}'];
@@ -240,6 +246,8 @@ pub struct Out {
     /// Where the scrolled part goes and how tall it is.
     pub body: Option<(Rect, f32)>,
     pub caret: Option<Rect>,
+    /// The sprite that is chosen: it hops when it becomes that.
+    pub chosen: Option<String>,
     /// The selection frame; it glides between places.
     pub ring: Option<(Rect, f32)>,
     pub sprites: Vec<Sprite>,
@@ -251,6 +259,26 @@ pub struct Out {
     pub marquee: Option<(Rect, String, TextStyle)>,
     /// Text fields: where the text starts, how wide it is, its size.
     pub edits: Vec<(Field, Rect, f32)>,
+}
+
+impl Out {
+    /// All of it stands somewhere else.
+    pub fn shift(&mut self, x: f32, y: f32) {
+        let go = |r: &mut Rect| *r = r.offset(x, y);
+        for s in &mut self.spots {
+            go(&mut s.r);
+            s.lit.as_mut().map_or((), go);
+        }
+        self.body.as_mut().map_or((), |b| go(&mut b.0));
+        self.caret.as_mut().map_or((), go);
+        self.ring.as_mut().map_or((), |r| go(&mut r.0));
+        self.sprites.iter_mut().for_each(|s| go(&mut s.r));
+        self.wave.as_mut().map_or((), |w| go(&mut w.0));
+        self.talk.iter_mut().flatten().for_each(|w| go(&mut w.0));
+        self.thumbs.iter_mut().for_each(|t| go(&mut t.1));
+        self.marquee.as_mut().map_or((), |m| go(&mut m.0));
+        self.edits.iter_mut().for_each(|e| go(&mut e.1));
+    }
 }
 
 pub struct Ui<'a, 'p> {
@@ -366,6 +394,11 @@ impl<'a, 'p> Ui<'a, 'p> {
     /// What stands on something that is as bright as the text.
     pub fn on_text(&self) -> Color {
         self.c.solid.alpha(1.0)
+    }
+    /// How far from the side something on a card of this height begins: never less than `least`, and further in the
+    /// rounder the card is.
+    pub fn side(&self, h: f32, least: f32) -> f32 {
+        least.max((self.round().min(h / 2.0) * 0.62).round())
     }
     /// Corners of what is highlighted: as round as the view says, unless the style is not round at all.
     pub fn lit_round(&self, q: f32) -> f32 {
@@ -810,15 +843,17 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
         }
         // Four drops around a point.
         Drawn::Mark => {
-            for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
-                let s = r.h * 0.285;
-                let q = rect(r.cx() + if dx < 0.0 { -s - 1.0 } else { 1.0 }, r.cy() + if dy < 0.0 { -s - 1.0 } else { 1.0 }, s, s);
-                p.fill(q, s * 0.38, if dx * dy > 0.0 { c.accent } else { c.accent.mix(c.text, 0.55) });
-            }
+            let s = r.h * 0.74;
+            gumdrop(p, r.center(s, s), c.accent);
         }
     }
 }
 
+/// The mark, colored in.
+pub fn gumdrop(p: &Painter, r: Rect, col: Color) {
+    let at = smooth_core::mark::gumdrop().into_iter().map(|(x, y)| (r.x + x * r.w, r.y + y * r.h)).collect();
+    p.areas(&[at], col);
+}
 /// `1,5 GB` style, short.
 pub fn bytes(n: u64) -> String {
     let n = n as f64;

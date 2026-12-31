@@ -6,7 +6,7 @@ use crate::{layout, views};
 use smooth_compose::{Bitmap, Gfx, Painter};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{rgb, Color, Palette};
-use smooth_core::config::{Edge, Agents, Config, Island, Layer};
+use smooth_core::config::{Edge, Agents, Config, Island, Layer, Side};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Sky, Town, Weather};
@@ -68,6 +68,20 @@ pub fn run(args: &[String]) -> Result<()> {
         };
         let with = val("with").and_then(|n| pick(&mut st, n)).and_then(|l| l.into_iter().next());
         st.crowded = with.is_some();
+        if has("around") {
+            let _ = pick(&mut st, "bar-around");
+        }
+        if has("ends") {
+            st.cfg.bar.arrange = smooth_core::config::Arrange::Sides;
+        }
+        st.piece = match val("piece") {
+            Some("pill") => Some(Island::Pill),
+            Some("clock") => Some(Island::Clock),
+            _ => None,
+        };
+        if let Some(q) = val("round").and_then(|q| q.parse().ok()) {
+            st.cfg.look.colors.round = q;
+        }
         st.cfg.bar.edge = match val("edge") {
             Some("left") => Edge::Left,
             Some("right") => Edge::Right,
@@ -243,7 +257,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Settings(Page::Look)
         }
         "arranged" | "arranged-free" | "bar-extras" => {
-            use smooth_core::config::{Arrange, Side};
+            use smooth_core::config::{Arrange};
             use smooth_core::tasks::{folder_id, new_line, BIN};
             let b = &mut st.cfg.bar;
             b.order.retain(|i| !matches!(i, Island::Wallpaper | Island::Github));
@@ -265,7 +279,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             return Some(vec![]);
         }
         "arranging" | "arranging-free" => {
-            use smooth_core::config::{Arrange, Hide, Side};
+            use smooth_core::config::{Arrange, Hide};
             st.cfg.bar.arrange = if name == "arranging" { Arrange::Sides } else { Arrange::Free };
             (st.cfg.bar.dividers, st.cfg.bar.hide) = (true, Hide::Always);
             st.cfg.bar.sides.insert(Island::Status, Side::Right);
@@ -358,6 +372,41 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
             crate::views::phone::PANEL
         }
+        "bar-around" => {
+            let b = &mut st.cfg.bar;
+            (b.own_clock, b.alerts, b.power) = (true, true, true);
+            b.settle();
+            b.take_apart();
+            b.send(Island::Pill, Edge::Top);
+            b.send(Island::Status, Edge::Right);
+            st.code = None;
+            return Some(vec![]);
+        }
+        "bar-whole" | "bar-wide" | "bar-pieces" => {
+            let b = &mut st.cfg.bar;
+            (b.search, b.task_view, b.own_clock, b.alerts, b.power) = (true, true, true, true, true);
+            b.order = vec![Island::Apps, Island::Pill, Island::Status, Island::Clock];
+            b.settle();
+            b.take_apart();
+            if name == "bar-pieces" {
+                for i in [Island::Power, Island::Cog] {
+                    for _ in 0..30 {
+                        b.step(i, false, |i| !i.comes_and_goes());
+                    }
+                    b.step(i, true, |i| !i.comes_and_goes());
+                }
+            }
+            b.whole = name != "bar-pieces";
+            if name == "bar-wide" {
+                b.arrange = smooth_core::config::Arrange::Sides;
+                b.sides = [(Island::Apps, Side::Left), (Island::Pill, Side::Middle)].into();
+                for i in [Island::Weather, Island::Status, Island::Clock, Island::Cog, Island::Power, Island::Alerts] {
+                    b.sides.insert(i, Side::Right);
+                }
+            }
+            st.code = None;
+            return Some(vec![]);
+        }
         "bar-parts" | "bar-call" => {
             let b = &mut st.cfg.bar;
             (b.search, b.task_view, b.own_clock, b.alerts, b.call_bars, b.power) = (true, true, true, true, true, true);
@@ -398,7 +447,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "files" => {
             let one = |n: &str, folder| os::shelf::Entry { name: n.into(), path: format!(r"C:\Users\Ada\Downloads\{n}"), folder };
-            let v = vec![one("lecture-07.mp4", false), one("Budget 2027.xlsx", false), one("Photos", true), one("ticket.pdf", false), one("poster-final.png", false), one("notes.txt", false), one("Smooth.zip", false)];
+            let v = vec![one("lecture-07.mp4", false), one("Budget 2027.xlsx", false), one("Photos", true), one("ticket.pdf", false), one("poster-final.png", false), one("notes.txt", false), one("Gumdrop.zip", false)];
             st.shelf = Some((r"C:\Users\Ada\Downloads".into(), Some(Some((v, 7)))));
             What::Files(r"C:\Users\Ada\Downloads".into())
         }
@@ -473,6 +522,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "menu-more" => What::Menu(Menu::More("Notes".into())),
         "menu" => What::Menu(Menu::App("Notes".into())),
+        "menu-desk" | "menu-view" => {
+            st.desk = Some(os::desk::Click { x: 0, y: 0, look: os::desk::Look { files: true, sort: Some(os::desk::Sort::Name), ..Default::default() } });
+            What::Menu(Menu::Desk((name == "menu-view").then_some(DeskPage::View)))
+        }
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
         "menu-power" => {
             st.hibernates = true;
@@ -651,7 +704,7 @@ fn new_version(newer: bool) -> Update {
     let item = |t: &str| Note::Item(t.into());
     let notes = vec![
         Note::Head("New".into()),
-        item("Smooth updates itself: the pill tells when there is a new version, one click brings it."),
+        item("Gumdrop updates itself: the pill tells when there is a new version, one click brings it."),
         item("Windows can be moved to another screen by dragging their preview."),
         Note::Head("Better".into()),
         item("Alt+Tab lays windows out wider than tall."),
@@ -729,6 +782,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], with: Option<&What>, scale: f
     let sh = &gfx.shared;
     let mut ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
     let (w, h) = match list.first() {
+        None if !st.cfg.bar.elsewhere.is_empty() => (ctx.w, ctx.h),
         None if st.cfg.bar.edge.upright() => (if with.is_some() { 760.0 } else { 520.0 }, ctx.h),
         None if with.is_some() => (ctx.w, ctx.h),
         None => (1920.0, 130.0),
@@ -754,14 +808,22 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], with: Option<&What>, scale: f
                 if let Some(x) = with {
                     let owner = crate::overlay::panel_owner(x).unwrap_or(Island::Apps);
                     let from = all.iter().find(|p| p.0 == owner).map_or(Rect::default(), |p| p.1);
-                    let r = layout::popover(st, ctx, from, views::size(st, sh, ctx, x)).offset(dx, dy);
+                    let r = layout::popover(st, ctx, st.cfg.bar.edge_of(owner), from, views::size(st, sh, ctx, x)).offset(dx, dy);
                     glass(p, st, r, views::radius(st, x, (r.w, r.h)), &st.paint(x));
                     view(p, st, ctx, x, r);
                 }
+                let plates = layout::plates(st, ctx, &all, None);
+                for (i, r) in &plates {
+                    let (r, what) = (r.offset(dx, dy), What::Island(*i));
+                    glass(p, st, r, views::radius(st, &what, (r.w, r.h)), &st.paint(&what));
+                }
                 for (i, r) in all {
+                    let shared = plates.iter().any(|p| p.1.contains(r.cx(), r.cy()));
                     let r = r.offset(dx, dy);
                     let what = What::Island(i);
-                    glass(p, st, r, views::radius(st, &what, (r.w, r.h)), &st.paint(&what));
+                    if !shared {
+                        glass(p, st, r, views::radius(st, &what, (r.w, r.h)), &st.paint(&what));
+                    }
                     view(p, st, ctx, &what, r);
                 }
             }

@@ -696,6 +696,7 @@ fn timer(ui: &mut Ui, r: Rect) {
     let (st, c) = (ui.st, ui.c);
     ui.card(r);
     let mut a = r.inset(10.0, 9.0);
+    a.cut_left(ui.side(r.h, 10.0).min(16.0) - 10.0);
     if let Some(t) = &st.timer {
         let left = t.left().as_secs_f32();
         let ring = a.cut_left(34.0);

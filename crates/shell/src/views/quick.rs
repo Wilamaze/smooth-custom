@@ -768,7 +768,7 @@ fn power(ui: &mut Ui, mut a: Rect) {
         let mut r = a.cut_top(64.0);
         a.cut_top(12.0);
         ui.card(r);
-        r = r.inset(16.0, 0.0);
+        r = r.inset(ui.side(r.h, 16.0), 0.0);
         let ring = r.cut_left(44.0);
         let col = if b.percent <= 15 && !b.plugged { c.bad } else { c.good };
         ui.p.ring(ring.cx(), ring.cy(), 18.0, 4.5, b.percent as f32 / 100.0, col, c.track);

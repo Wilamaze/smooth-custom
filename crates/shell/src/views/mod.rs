@@ -19,7 +19,7 @@ pub mod welcome;
 pub mod widgets;
 
 use crate::state::*;
-use crate::ui::{Ctx, Ui};
+use crate::ui::{Ctx, Out, Ui};
 use smooth_compose::painter::Shared;
 
 /// Parts of the state. A view is painted again only when one of its parts changed.
@@ -94,7 +94,7 @@ pub fn topics(w: &What) -> u32 {
     match w {
         What::Island(I::Pill) => PILL | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS,
         What::Island(I::Status) => CLOCK | NET | SOUND | POWER | WEATHER | PRIVACY,
-        What::Island(I::Clock) => CLOCK | WEATHER,
+        What::Island(I::Clock | I::Weather | I::Cog | I::Power) => CLOCK | WEATHER,
         What::Island(I::Alerts) => NOTES | ICONS | TIMER,
         What::Widget(I::Alerts) => NOTES | ICONS | CLOCK | TIMER,
         What::Island(I::Mail) => MAIL,
@@ -195,8 +195,21 @@ pub fn key(st: &State, w: &What) -> Key {
     Key { shell, content }
 }
 
+/// How much further from the edge everything on a panel is, the rounder its corners are: what stands in a corner would
+/// otherwise seem to touch it.
+fn room(st: &State, w: &What) -> f32 {
+    if matches!(w, What::Island(_) | What::Tip(_) | What::Note | What::Menu(_) | What::Carried(_) | What::Player | What::Map | What::Switcher | What::Welcome(_) | What::Settings(_)) {
+        return 0.0;
+    }
+    ((radius(st, w, (400.0, 400.0)) - 29.0) * 0.6).max(0.0).round()
+}
 /// Size in units of the interface, before scaling.
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
+    let e = 2.0 * room(st, w);
+    let (wide, high) = inner_size(st, sh, Ctx { w: ctx.w - e, h: ctx.h - e, ..ctx }, w);
+    (wide + e, high + e)
+}
+fn inner_size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
     match w {
         What::Island(i) => bar::size(st, sh, ctx, *i),
         What::Home => home::size(st, ctx),
@@ -259,6 +272,32 @@ pub fn draw(ui: &mut Ui, w: &What) {
         let a = ui.p.area();
         ui.p.image(b, a, radius(ui.st, w, (a.w, a.h)), ui.st.cfg.look.picture_strength);
     }
+    let e = room(ui.st, w);
+    if e > 0.0 {
+        let (r, st, ctx) = (ui.p.area().inset(e, e), ui.st, ui.ctx);
+        let mut out = Out::default();
+        ui.p.inner(r, |p| {
+            let mut ui = Ui::of(p, st, ctx, w);
+            paint(&mut ui, w);
+            out = ui.out;
+        });
+        out.shift(e, e);
+        ui.out = out;
+    } else {
+        paint(ui, w);
+    }
+    fit(ui);
+    // What fills all of a panel or of an island has its corners. Nobody draws that one: it is the glass itself.
+    let a = ui.p.area();
+    let own = radius(ui.st, w, (a.w, a.h));
+    for s in &mut ui.out.spots {
+        let r = s.lit.unwrap_or(s.r);
+        if s.glow.is_some() && r.x < a.x + 2.0 && r.y < a.y + 2.0 && r.right() > a.right() - 2.0 && r.bottom() > a.bottom() - 2.0 {
+            s.glow = Some(own);
+        }
+    }
+}
+fn paint(ui: &mut Ui, w: &What) {
     match w {
         What::Island(i) => bar::draw(ui, *i),
         What::Home => home::draw(ui),
@@ -288,16 +327,6 @@ pub fn draw(ui: &mut Ui, w: &What) {
         }
         What::Settings(p) => settings::draw(ui, *p),
         What::Welcome(n) => welcome::draw(ui, *n),
-    }
-    fit(ui);
-    // What fills all of a panel or of an island has its corners. Nobody draws that one: it is the glass itself.
-    let a = ui.p.area();
-    let own = radius(ui.st, w, (a.w, a.h));
-    for s in &mut ui.out.spots {
-        let r = s.lit.unwrap_or(s.r);
-        if s.glow.is_some() && r.x < a.x + 2.0 && r.y < a.y + 2.0 && r.right() > a.right() - 2.0 && r.bottom() > a.bottom() - 2.0 {
-            s.glow = Some(own);
-        }
     }
 }
 /// What lights up under the pointer has the shape of what lies there: a circle on a circle, square on a square.

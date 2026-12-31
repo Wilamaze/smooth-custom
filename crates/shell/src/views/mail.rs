@@ -2,13 +2,17 @@
 use crate::post::{Line, Sending};
 use crate::state::*;
 use crate::ui::*;
-use smooth_core::config::Island;
+use smooth_core::config::{Island, MailButton};
 use smooth_core::mail::Brief;
 use smooth_core::mime::{host, Block};
 use smooth_core::{rect, Rect};
 
 const PAD: f32 = 16.0;
 const ROW: f32 = 78.0;
+const LOW: f32 = 56.0;
+fn row(st: &State) -> f32 {
+    if st.cfg.mail.compact { LOW } else { ROW }
+}
 const WIDE: f32 = 440.0;
 /// Room for an answer.
 const PAPER: f32 = 128.0;
@@ -47,6 +51,9 @@ fn list(ui: &mut Ui, mut a: Rect) {
     if on {
         ui.icon_button(h.cut_right(32.0).center(30.0, 30.0), g::REFRESH, "Refresh", if m.looking { Act::None } else { Act::MailLook }).tip = Some("Refresh".into());
     }
+    if on && m.found.is_none() && m.list.iter().any(|b| !b.seen) {
+        ui.icon_button(h.cut_right(32.0).center(30.0, 30.0), g::OPENED, "Mark all as read", Act::MailAll).tip = Some("Mark all as read".into());
+    }
     let w = ui.p.measure("Mail", 15.0, 600) + 10.0;
     ui.text("Mail", h.cut_left(w), 15.0, 600, c.text);
     // How new all this is.
@@ -64,13 +71,16 @@ fn list(ui: &mut Ui, mut a: Rect) {
         if m.found.is_none() {
             let set = |p: bool| Act::Set(std::rc::Rc::new(move |c| c.mail.primary = p));
             let p = st.cfg.mail.primary;
-            ui.segments(r.cut_right(166.0), &[("Primary".into(), p, set(true)), ("All mail".into(), !p, set(false))]);
+            ui.segments(r.cut_right(150.0), &[("Primary".into(), p, set(true)), ("All".into(), !p, set(false))]);
+            r.cut_right(8.0);
+            let only = st.cfg.mail.unread;
+            ui.button(r.cut_right(76.0), None, "Unread", if only { Kind::Primary } else { Kind::Normal }, Act::Set(std::rc::Rc::new(|c| c.mail.unread ^= true))).role = Role::Toggle(only);
             r.cut_right(8.0);
         } else {
             ui.button(r.cut_right(74.0), None, "Clear", Kind::Normal, Act::MailUnfind);
             r.cut_right(8.0);
         }
-        ui.field(r, Field::MailFind, "Search all mail", Some(g::SEARCH), 13.0);
+        ui.field(r, Field::MailFind, "Search mail", Some(g::SEARCH), 13.0);
     }
     let again = |ui: &mut Ui, a: Rect, title: &str, sub: &str, label: &str| {
         let mut a = a.center(a.w, 150.0);
@@ -99,7 +109,7 @@ fn list(ui: &mut Ui, mut a: Rect) {
             _ if f.list.is_empty() => return ui.empty(a, g::SEARCH, "No results", "Try other words. You can also type from:name or subject:word."),
             _ => {}
         }
-        ui.out.body = Some((a, f.list.len() as f32 * ROW));
+        ui.out.body = Some((a, f.list.len() as f32 * row(st)));
         return;
     }
     if st.mail.list.is_empty() {
@@ -108,7 +118,11 @@ fn list(ui: &mut Ui, mut a: Rect) {
         }
         return;
     }
-    ui.out.body = Some((a, st.mail.list.len() as f32 * ROW + if older(st) { MORE } else { 0.0 }));
+    let n = m.shown(st.cfg.mail.unread).count();
+    if n == 0 && !older(st) {
+        return ui.empty(a, g::CHECK, "You\u{2019}re all caught up", "There is no unread mail.");
+    }
+    ui.out.body = Some((a, n as f32 * row(st) + if older(st) { MORE } else { 0.0 }));
 }
 /// The button for older ones, below all of them.
 const MORE: f32 = 50.0;
@@ -126,30 +140,41 @@ pub fn body(ui: &mut Ui) {
     }
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area();
-    for b in st.mail.found.as_ref().map_or(&st.mail.list, |f| &f.list) {
-        let r = a.cut_top(ROW).inset(0.0, 3.0);
+    let low = st.cfg.mail.compact;
+    for b in st.mail.shown(st.cfg.mail.unread) {
+        let r = a.cut_top(row(st)).inset(0.0, 3.0);
         ui.card(r);
         let s = ui.spot(r, &format!("{}{}. {}", if b.seen { "" } else { "Unread. " }, b.from.shown(), subject(b)), ui.round(), Act::MailOpen(Some(b.uid)));
         s.alt = Act::Open(What::Menu(Menu::Mail(b.uid)));
         let mut q = r.inset(0.0, 0.0);
+        let side = ui.side(r.h, 12.0);
+        q.cut_left(side - 12.0);
         let dot = q.cut_left(24.0);
         if !b.seen {
-            ui.p.circle(dot.cx() + 1.0, r.y + 19.0, 3.6, c.accent);
+            ui.p.circle(dot.cx() + 1.0, r.y + if low { 16.0 } else { 19.0 }, 3.6, c.accent);
         }
-        q.cut_right(12.0);
+        q.cut_right(side);
         let bold = if b.seen { 400 } else { 600 };
         let time = when(st, b);
         let w = ui.p.measure(&time, 11.5, 400) + 10.0;
-        ui.right(&time, rect(q.right() - w, r.y + 9.0, w, 20.0), 11.5, 400, c.faint);
-        ui.text(b.from.shown(), rect(q.x, r.y + 9.0, q.w - w - 4.0, 20.0), 13.5, bold, c.text);
-        let words = q.w - 64.0;
-        ui.text(subject(b), rect(q.x, r.y + 28.0, words, 18.0), 12.5, bold, c.text);
-        ui.text(&b.preview, rect(q.x, r.y + 46.0, words, 18.0), 12.0, 400, c.dim);
-        let mut k = rect(q.right() - 60.0, r.y + 34.0, 60.0, 30.0);
-        for (glyph, name, bin) in [(g::DELETE, "Delete", true), (g::ARCHIVE, "Archive", false)] {
+        ui.right(&time, rect(q.right() - w, r.y + if low { 6.0 } else { 9.0 }, w, 20.0), 11.5, 400, c.faint);
+        let star = if b.star { 20.0 } else { 0.0 };
+        if b.star {
+            ui.p.icon(g::STARRED, rect(q.right() - w - 14.0, r.y + if low { 6.0 } else { 9.0 }, 14.0, 20.0), 11.0, c.warn);
+        }
+        ui.text(b.from.shown(), rect(q.x, r.y + if low { 6.0 } else { 9.0 }, q.w - w - star - 4.0, 20.0), 13.5, bold, c.text);
+        let buttons = &st.cfg.mail.buttons;
+        let words = q.w - 30.0 * buttons.len() as f32 - if buttons.is_empty() { 0.0 } else { 4.0 };
+        ui.text(subject(b), rect(q.x, r.y + if low { 25.0 } else { 28.0 }, words, 18.0), 12.5, bold, if low && b.seen { c.dim } else { c.text });
+        if !low {
+            ui.text(&b.preview, rect(q.x, r.y + 46.0, words, 18.0), 12.0, 400, c.dim);
+        }
+        let mut k = rect(q.x, r.y + if low { 21.0 } else { 34.0 }, q.w, 28.0);
+        for x in buttons.iter().rev() {
             let r = k.cut_right(30.0).center(28.0, 28.0);
-            ui.p.icon(glyph, r, 13.0, c.faint);
-            ui.spot(r, name, 14.0, Act::MailAway(b.uid, bin)).tip = Some(name.into());
+            let (glyph, name, act) = quick(b, *x);
+            ui.p.icon(glyph, r, 13.0, if *x == MailButton::Star && b.star { c.warn } else { c.faint });
+            ui.spot(r, name, 14.0, act).tip = Some(name.into());
         }
     }
     if st.mail.found.is_none() && older(st) {
@@ -158,11 +183,24 @@ pub fn body(ui: &mut Ui) {
     }
 }
 
+/// What a button on a message looks like and does.
+pub fn quick(b: &Brief, x: MailButton) -> (char, &'static str, Act) {
+    match x {
+        MailButton::Archive => (g::ARCHIVE, "Archive", Act::MailAway(b.uid, false)),
+        MailButton::Delete => (g::DELETE, "Delete", Act::MailAway(b.uid, true)),
+        MailButton::Read if b.seen => (g::MAIL, "Mark as unread", Act::MailSeen(b.uid, false)),
+        MailButton::Read => (g::OPENED, "Mark as read", Act::MailSeen(b.uid, true)),
+        MailButton::Star if b.star => (g::STARRED, "Remove star", Act::MailStar(b.uid, false)),
+        MailButton::Star => (g::STAR, "Add star", Act::MailStar(b.uid, true)),
+    }
+}
+
 fn letter(ui: &mut Ui, mut a: Rect, b: &Brief) {
     let (st, c) = (ui.st, ui.c);
     let mut h = a.cut_top(30.0);
     ui.icon_button(h.cut_left(32.0).center(30.0, 30.0), g::BACK, "Back to the inbox", Act::MailOpen(None));
-    for (glyph, name, act) in [(g::GLOBE, "Open in the browser", Act::MailBrowse(Some(b.uid))), (g::DELETE, "Delete", Act::MailAway(b.uid, true)), (g::ARCHIVE, "Archive", Act::MailAway(b.uid, false)), (g::MAIL, "Mark as unread", Act::MailSeen(b.uid, false))] {
+    let all = [MailButton::Delete, MailButton::Archive, MailButton::Star, MailButton::Read].map(|x| quick(b, x));
+    for (glyph, name, act) in std::iter::once((g::GLOBE, "Open in the browser", Act::MailBrowse(Some(b.uid)))).chain(all) {
         ui.icon_button(h.cut_right(34.0).center(30.0, 30.0), glyph, name, act).tip = Some(name.into());
     }
     a.cut_top(8.0);
@@ -250,7 +288,7 @@ fn lay(ui: &mut Ui, b: &Brief, all: Rect, dry: bool) -> f32 {
                 if !dry {
                     let r = rect(r.x, r.y, r.w - 2.0, 34.0);
                     ui.card(r);
-                    let mut q = r.inset(12.0, 0.0);
+                    let mut q = r.inset(ui.side(r.h, 12.0), 0.0);
                     ui.p.icon(g::PICTURE, q.cut_left(16.0), 13.0, c.dim);
                     q.cut_left(10.0);
                     ui.text("Pictures are blocked. Open in the browser to see them.", q, 12.0, 400, c.dim);
@@ -273,7 +311,7 @@ fn lay(ui: &mut Ui, b: &Brief, all: Rect, dry: bool) -> f32 {
                     if !dry {
                         let r = rect(r.x, r.y, r.w - 2.0, 36.0);
                         ui.card(r);
-                        let mut q = r.inset(12.0, 0.0);
+                        let mut q = r.inset(ui.side(r.h, 12.0), 0.0);
                         ui.p.icon(g::FILE, q.cut_left(16.0), 13.0, c.dim);
                         q.cut_left(10.0);
                         ui.text(f, q, 12.5, 400, c.text);

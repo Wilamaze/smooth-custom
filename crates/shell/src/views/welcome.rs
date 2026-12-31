@@ -55,16 +55,16 @@ pub fn draw(ui: &mut Ui, step: u8) {
             ui.button(next, None, tr("Continue"), Kind::Primary, Act::Open(What::Welcome(2)));
         }
         _ => {
-            head(ui, &mut a, tr("Set up Smooth"), tr("You can turn any of this off later in Settings."));
+            head(ui, &mut a, tr("Set up Gumdrop"), tr("You can turn any of this off later in Settings."));
             let g = &st.cfg.general;
             type Row<'a> = (&'a str, &'a str, bool, Act);
             let rows: [Row; 3] = [
-                (tr("Replace the Windows taskbar"), tr("Hides the Windows taskbar while Smooth is running."), g.replace_taskbar, Act::Set(Rc::new(|c| c.general.replace_taskbar ^= true))),
-                (tr("Windows key and Alt+Tab"), tr("Use the Smooth Start menu and window switcher."), g.win_key && g.alt_tab, {
+                (tr("Replace the Windows taskbar"), tr("Hides the Windows taskbar while Gumdrop is running."), g.replace_taskbar, Act::Set(Rc::new(|c| c.general.replace_taskbar ^= true))),
+                (tr("Windows key and Alt+Tab"), tr("Use the Gumdrop Start menu and window switcher."), g.win_key && g.alt_tab, {
                     let on = !(g.win_key && g.alt_tab);
                     Act::Set(Rc::new(move |c| (c.general.win_key, c.general.alt_tab) = (on, on)))
                 }),
-                (tr("Start with Windows"), tr("Opens Smooth when you sign in."), st.autostart, Act::Autostart(!st.autostart)),
+                (tr("Start with Windows"), tr("Opens Gumdrop when you sign in."), st.autostart, Act::Autostart(!st.autostart)),
             ];
             for (t, s, on, act) in rows {
                 let r = a.cut_top(60.0).inset(0.0, 4.0);
@@ -87,9 +87,5 @@ fn head(ui: &mut Ui, a: &mut Rect, title: &str, sub: &str) {
 }
 /// The mark of the app: four drops around a point.
 pub fn mark(ui: &Ui, r: Rect) {
-    let c = ui.c;
-    let (s, gap) = (r.w * 0.46, r.w * 0.08);
-    for (i, col) in [c.accent, c.accent.mix(c.text, 0.55), c.accent.mix(c.text, 0.55), c.accent].into_iter().enumerate() {
-        ui.p.fill(rect(r.x + (i % 2) as f32 * (s + gap), r.y + (i / 2) as f32 * (s + gap), s, s), s * 0.38, col);
-    }
+    crate::ui::gumdrop(ui.p, r, ui.c.accent);
 }

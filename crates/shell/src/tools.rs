@@ -309,7 +309,7 @@ impl App {
     pub fn space_open(&mut self, i: usize) {
         let Some(s) = (if i == usize::MAX { self.st.last.clone() } else { self.st.spaces.get(i).cloned() }) else {
             if i == usize::MAX {
-                self.say("Nothing to reopen", "Smooth will remember your windows from now on.");
+                self.say("Nothing to reopen", "Gumdrop will remember your windows from now on.");
             }
             return;
         };

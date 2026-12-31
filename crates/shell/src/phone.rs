@@ -165,10 +165,10 @@ impl App {
             }
             News::Engine(Event::Report(r)) => {
                 p.checking = false;
-                let to = os::util::downloads_dir().join("Smooth iPhone check.txt");
+                let to = os::util::downloads_dir().join("Gumdrop iPhone check.txt");
                 match std::fs::write(&to, r) {
                     Ok(()) => {
-                        self.say("Saved to Downloads", "Smooth iPhone check.txt");
+                        self.say("Saved to Downloads", "Gumdrop iPhone check.txt");
                         os::util::thread("open", move || os::util::reveal(&to.to_string_lossy()));
                     }
                     Err(e) => self.say("Something went wrong", &e.to_string()),

@@ -22,6 +22,15 @@ choice!(
     AppsOn { Everywhere, MainAndOwn, Own }
 );
 choice!(
+    /// When a message counts as read: at once, after some seconds, or when somebody says so.
+    MarkRead { Opened, Later, Never }
+);
+choice!(
+    /// The pointer of the mouse: that of Windows, or one of ours.
+    Pointer { Windows, White, Black, Accent }
+);
+choice!(MailButton { Archive, Delete, Read, Star });
+choice!(
     /// When the bar leaves by itself.
     Hide { Never, Covered, Always }
 );
@@ -154,6 +163,10 @@ pub enum Island {
     Mail,
     /// The iPhone, while it is used here.
     Phone,
+    /// What stands next to the clock, once somebody has moved a part of the bar: from then on each is a part of its own.
+    Weather,
+    Cog,
+    Power,
 }
 
 impl Island {
@@ -177,10 +190,17 @@ impl Island {
         Island::Alerts,
         Island::Mail,
         Island::Phone,
+        Island::Weather,
+        Island::Cog,
+        Island::Power,
     ];
     /// The pill and the apps are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
         matches!(self, Island::Pill | Island::Apps | Island::Status | Island::Clock)
+    }
+    /// Those that are only of their own in a bar that was taken apart.
+    pub fn piece(self) -> bool {
+        matches!(self, Island::Weather | Island::Cog | Island::Power)
     }
     /// Those that are only there while they have something to say.
     pub fn comes_and_goes(self) -> bool {
@@ -252,6 +272,8 @@ pub struct General {
     /// How much one press of a volume key changes, and whether the wheel does it over the bar.
     pub step: i32,
     pub wheel: bool,
+    /// Our own menu on an empty part of the desktop.
+    pub desk_menu: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -283,6 +305,10 @@ pub struct Look {
     pub night: Option<Colors>,
     /// What is on a panel comes in a wave that starts at the edge of the screen.
     pub unfold: bool,
+    pub pointer: Pointer,
+    /// Compared with the size chosen in Windows.
+    pub pointer_size: f32,
+    pub pointer_sway: bool,
 }
 /// Colours on top of a style. A colour that is empty is that of the style.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -471,6 +497,14 @@ pub struct Bar {
     pub mail: bool,
     /// The iPhone button, once it is used here.
     pub phone: bool,
+    /// One piece of glass for all of it.
+    pub whole: bool,
+    /// The weather, the settings and the power button are parts of their own.
+    pub apart: bool,
+    /// Those that share a bubble with the one before them.
+    pub joined: Vec<Island>,
+    /// Bubbles at another edge of the screen than `edge`. All of a bubble are at the same one.
+    pub elsewhere: BTreeMap<Island, Edge>,
     /// Upright sliders in quick settings.
     pub upright: bool,
     /// Bars next to the buttons of a call that move while somebody speaks.
@@ -488,8 +522,29 @@ impl Bar {
         self.sides.get(&i).copied().unwrap_or(if i == Island::ShowDesktop { Side::Right } else { Side::Middle })
     }
     /// Do panels open next to the bar instead of out of it? An upright one is too narrow for them.
-    pub fn floats(&self) -> bool {
-        self.floating_panels || self.edge.upright()
+    pub fn floats(&self, i: Option<Island>) -> bool {
+        self.floating_panels || i.map_or(self.edge, |i| self.edge_of(i)).upright()
+    }
+    /// The edge of the screen a part is at. One bar for everything is at one.
+    pub fn edge_of(&self, i: Island) -> Edge {
+        self.elsewhere.get(&i).copied().filter(|_| !self.whole).unwrap_or(self.edge)
+    }
+    /// All edges with something at them, the usual one first.
+    pub fn edges(&self) -> Vec<Edge> {
+        let mut v = vec![];
+        for e in std::iter::once(self.edge).chain(self.order.iter().map(|i| self.edge_of(*i))) {
+            if !v.contains(&e) && self.order.iter().any(|i| self.edge_of(*i) == e) {
+                v.push(e);
+            }
+        }
+        if v.is_empty() { vec![self.edge] } else { v }
+    }
+    /// Take a bubble to another edge.
+    pub fn send(&mut self, i: Island, to: Edge) {
+        for x in self.bubbles().into_iter().find(|b| b.contains(&i)).unwrap_or_default() {
+            self.elsewhere.insert(x, to);
+        }
+        self.settle();
     }
     /// The parts that come and go have their place in the row even when they are not there.
     pub fn settle(&mut self) {
@@ -498,9 +553,170 @@ impl Bar {
             if !on {
                 self.order.retain(|x| *x != i);
             } else if !self.order.contains(&i) {
-                let at = self.order.iter().position(|x| *x == before).map_or(self.order.len(), |p| p + 1);
+                // Behind the whole bubble, so nothing that belongs together is torn apart.
+                let at = self.order.iter().position(|x| *x == before).map_or(self.order.len(), |p| p + 1 + self.order[p + 1..].iter().take_while(|x| self.joined.contains(x)).count());
                 self.order.insert(at, i);
             }
+        }
+        // Its pieces stay where they were put, as long as they are shown.
+        for (i, on) in [(Island::Weather, self.sky), (Island::Cog, self.cog), (Island::Power, self.power)] {
+            if !(on && self.apart) {
+                self.leave(i);
+            } else if !self.order.contains(&i) {
+                let at = self.order.iter().position(|x| *x == Island::Clock).map_or(self.order.len(), |p| p + 1);
+                self.order.insert(at, i);
+                if !self.joined.contains(&i) {
+                    self.joined.push(i);
+                }
+            }
+        }
+        let order = &self.order;
+        self.joined.retain(|i| order.contains(i));
+        // A bubble is where most of it was: who joins one comes along.
+        if !self.elsewhere.is_empty() && !self.whole {
+            for b in self.bubbles() {
+                let at = |i: &Island| self.elsewhere.get(i).copied().unwrap_or(self.edge);
+                let of = |e: Edge| b.iter().filter(|i| at(i) == e).count();
+                let to = b.iter().map(at).fold(at(&b[0]), |a, e| if of(e) > of(a) { e } else { a });
+                for i in b {
+                    self.elsewhere.insert(i, to);
+                }
+            }
+            let edge = self.edge;
+            self.elsewhere.retain(|_, e| *e != edge);
+        }
+    }
+    /// Out of the row. Whoever came after it in the same bubble stays with those before it, or begins the bubble now.
+    fn leave(&mut self, i: Island) {
+        let Some(at) = self.order.iter().position(|x| *x == i) else { return };
+        self.order.remove(at);
+        if self.joined.contains(&i) {
+            self.joined.retain(|x| *x != i);
+        } else if let Some(next) = self.order.get(at) {
+            self.joined.retain(|x| x != next);
+        }
+    }
+    /// The bubbles, each with what is in it.
+    pub fn bubbles(&self) -> Vec<Vec<Island>> {
+        let mut out: Vec<Vec<Island>> = vec![];
+        for i in &self.order {
+            match out.last_mut() {
+                Some(b) if self.whole || self.joined.contains(i) => b.push(*i),
+                _ => out.push(vec![*i]),
+            }
+        }
+        out
+    }
+    fn set_bubbles(&mut self, v: Vec<Vec<Island>>) {
+        self.joined = v.iter().flat_map(|b| b.iter().skip(1)).copied().collect();
+        self.order = v.into_iter().flatten().collect();
+    }
+    /// Is it on the same glass as others?
+    pub fn shares(&self, i: Island) -> bool {
+        self.whole || self.bubbles().iter().any(|b| b.len() > 1 && b.contains(&i))
+    }
+    /// Would a panel of this part open next to the bar?
+    pub fn floats_at(&self, i: Option<Island>) -> bool {
+        self.floats(i) || i.is_some_and(|i| self.shares(i))
+    }
+    /// Make every piece a part of its own. It looks the same as before.
+    pub fn take_apart(&mut self) {
+        if std::mem::replace(&mut self.apart, true) {
+            return;
+        }
+        let host = if self.own_clock { Island::Clock } else { Island::Status };
+        let at = self.order.iter().position(|x| *x == host).unwrap_or(self.order.len());
+        let first = self.joined.contains(&host);
+        self.order.retain(|x| *x != host && !x.piece());
+        let mut run: Vec<Island> = self.sky.then_some(Island::Weather).into_iter().collect();
+        run.extend((!self.own_clock).then_some(Island::Status));
+        run.push(Island::Clock);
+        run.extend(self.cog.then_some(Island::Cog).into_iter().chain(self.power.then_some(Island::Power)));
+        // They go where it was.
+        for x in &run {
+            if let Some(s) = self.sides.get(&host).copied() {
+                self.sides.insert(*x, s);
+            }
+            if let Some(e) = self.elsewhere.get(&host).copied() {
+                self.elsewhere.insert(*x, e);
+            }
+        }
+        self.joined.retain(|x| !run.contains(x));
+        self.joined.extend(run.iter().skip(!first as usize));
+        let at = at.min(self.order.len());
+        self.order.splice(at..at, run);
+        self.own_clock = true;
+        self.settle();
+    }
+    /// As it was: the weather and the buttons are with the clock again.
+    pub fn put_together(&mut self) {
+        (self.apart, self.whole) = (false, false);
+        self.joined.clear();
+        self.elsewhere.clear();
+        self.settle();
+    }
+    /// One step to the side: past its neighbour, out of its bubble, or into the next one. `seen` are those that are
+    /// there at the moment; the others stay with whoever is before them.
+    pub fn step(&mut self, i: Island, right: bool, seen: impl Fn(Island) -> bool) {
+        let all = self.bubbles();
+        let mut lost: Vec<(Option<Island>, Island, bool)> = vec![];
+        let mut before = None;
+        for b in &all {
+            for (k, x) in b.iter().enumerate() {
+                if seen(*x) || *x == i {
+                    before = Some(*x);
+                } else {
+                    lost.push((before, *x, k > 0));
+                }
+            }
+        }
+        let mut v: Vec<Vec<Island>> = all.into_iter().map(|b| b.into_iter().filter(|x| seen(*x) || *x == i).collect::<Vec<_>>()).filter(|b| !b.is_empty()).collect();
+        if !right {
+            v.reverse();
+            v.iter_mut().for_each(|b| b.reverse());
+        }
+        let Some((n, k)) = v.iter().enumerate().find_map(|(n, b)| Some((n, b.iter().position(|x| *x == i)?))) else { return };
+        if k + 1 < v[n].len() {
+            v[n].swap(k, k + 1);
+        } else if v[n].len() > 1 {
+            if self.whole {
+                return;
+            }
+            v[n].pop();
+            v.insert(n + 1, vec![i]);
+        } else if n + 1 < v.len() {
+            v.remove(n);
+            v[n].insert(0, i);
+        }
+        if !right {
+            v.reverse();
+            v.iter_mut().for_each(|b| b.reverse());
+        }
+        // From the last one on, so that they keep their order.
+        for (before, x, with) in lost.into_iter().rev() {
+            match before.and_then(|b| v.iter().enumerate().find_map(|(n, q)| Some((n, q.iter().position(|y| *y == b)?)))) {
+                Some((n, k)) if with => v[n].insert(k + 1, x),
+                Some((n, _)) => v.insert(n + 1, vec![x]),
+                None => v.insert(0, vec![x]),
+            }
+        }
+        self.set_bubbles(v);
+        self.settle();
+    }
+    /// Move it to that place in the row. Between two that share a bubble it shares it, too.
+    pub fn move_to(&mut self, i: Island, order: Vec<Island>) {
+        let was = self.order.clone();
+        if let Some(at) = was.iter().position(|x| *x == i) {
+            if self.joined.contains(&i) {
+                self.joined.retain(|x| *x != i);
+            } else if let Some(next) = was.get(at + 1) {
+                self.joined.retain(|x| x != next);
+            }
+        }
+        self.order = order;
+        let next = self.order.iter().position(|x| *x == i).and_then(|at| self.order.get(at + 1));
+        if next.is_some_and(|n| self.joined.contains(n)) {
+            self.joined.push(i);
         }
     }
     pub fn toggle_tray_pin(&mut self, key: &str) {
@@ -729,6 +945,7 @@ impl Default for General {
             date: true,
             step: 2,
             wheel: true,
+            desk_menu: true,
         }
     }
 }
@@ -753,6 +970,9 @@ impl Default for Look {
             themes: vec![],
             night: None,
             unfold: false,
+            pointer: Pointer::Windows,
+            pointer_size: 1.0,
+            pointer_sway: true,
         }
     }
 }
@@ -798,7 +1018,7 @@ impl Default for Bar {
             wave: Wave::Normal,
             drop_files: false,
             drag_off: false,
-            grouped: false,
+            grouped: true,
             sky: true,
             search: false,
             task_view: false,
@@ -806,6 +1026,10 @@ impl Default for Bar {
             alerts: false,
             mail: true,
             phone: true,
+            whole: false,
+            apart: false,
+            joined: vec![],
+            elsewhere: BTreeMap::new(),
             upright: false,
             call_bars: false,
         }
@@ -837,10 +1061,32 @@ pub struct Mail {
     pub tell: bool,
     /// Show codes that arrive in the pill.
     pub codes: bool,
+    pub read: MarkRead,
+    /// Only what is unread.
+    pub unread: bool,
+    /// Two lines for each message instead of three.
+    pub compact: bool,
+    /// The buttons on every message in the list.
+    pub buttons: Vec<MailButton>,
+    /// From one that was archived or deleted go on to the next, and not back to the list.
+    pub next: bool,
+    /// Below every answer.
+    pub signature: String,
+}
+impl Mail {
+    pub const BUTTONS: usize = 3;
+    /// One more button, or one less.
+    pub fn button(&mut self, b: MailButton) {
+        if self.buttons.contains(&b) {
+            self.buttons.retain(|x| *x != b);
+        } else if self.buttons.len() < Self::BUTTONS {
+            self.buttons.push(b);
+        }
+    }
 }
 impl Default for Mail {
     fn default() -> Self {
-        Self { address: String::new(), primary: true, tell: true, codes: false }
+        Self { address: String::new(), primary: true, tell: true, codes: true, read: MarkRead::Opened, unread: false, compact: false, buttons: vec![MailButton::Archive, MailButton::Delete], next: false, signature: String::new() }
     }
 }
 /// The iPhone, by way of Phone Link. Nothing of it happens until somebody wants it.
@@ -1035,6 +1281,9 @@ impl Config {
             }
         }
         self.bar.settle();
+        let mut seen = vec![];
+        self.mail.buttons.retain(|b| !seen.contains(b) && { seen.push(*b); true });
+        self.mail.buttons.truncate(Mail::BUTTONS);
         self.bar.gap = if self.bar.gap.is_finite() { self.bar.gap.clamp(0.0, Bar::GAP_MOST).round() } else { Bar::GAP };
         self.bar.spots.retain(|_, v| v.is_finite());
         self.bar.spots.values_mut().for_each(|v| *v = v.clamp(0.0, 1.0));
@@ -1043,6 +1292,7 @@ impl Config {
         self.bar.tiles.retain(|t| !seen.contains(t) && { seen.push(*t); true });
         self.general.step = self.general.step.clamp(1, 20);
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
+        self.look.pointer_size = if self.look.pointer_size.is_finite() { self.look.pointer_size.clamp(0.75, 3.0) } else { 1.0 };
         self.look.picture_strength = if self.look.picture_strength.is_finite() { self.look.picture_strength.clamp(0.05, 1.0) } else { 0.35 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
@@ -1098,6 +1348,73 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn parts_move_from_bubble_to_bubble() {
+        use Island::*;
+        let mut b = Bar { order: vec![Apps, Pill, Status, Mail], power: true, phone: false, calls: false, downloads: false, ..Default::default() };
+        assert!(!b.shares(Status) && b.bubbles().len() == 4);
+        b.take_apart();
+        assert_eq!(b.bubbles(), [vec![Apps], vec![Pill], vec![Weather, Status, Clock, Cog, Power], vec![Mail]]);
+        assert!(b.shares(Cog) && !b.shares(Mail) && b.own_clock);
+        let all = |_| true;
+        // Out to the right, then into the next one.
+        b.step(Power, true, all);
+        assert_eq!(b.bubbles()[2..], [vec![Weather, Status, Clock, Cog], vec![Power], vec![Mail]]);
+        b.step(Power, true, all);
+        assert_eq!(b.bubbles()[3], [Power, Mail]);
+        // All the way to the first one.
+        for _ in 0..20 {
+            b.step(Cog, false, all);
+        }
+        assert_eq!(b.bubbles()[..2], [[Cog], [Apps]], "of its own, as far left as it gets");
+        b.step(Cog, true, all);
+        assert_eq!(b.bubbles()[0], [Cog, Apps]);
+        // One that is not there right now is no step, and stays where it was.
+        b.step(Pill, true, |i| i != Weather);
+        assert_eq!(b.bubbles()[1], [Pill, Status, Clock]);
+        assert_eq!(b.order.iter().filter(|i| **i == Weather).count(), 1);
+        // Switched off it goes, and nobody else moves.
+        b.cog = false;
+        b.settle();
+        assert_eq!(b.bubbles()[0], [Apps]);
+        b.cog = true;
+        b.settle();
+        assert_eq!(b.order.iter().filter(|i| **i == Cog).count(), 1);
+        b.whole = true;
+        assert!(b.bubbles().len() == 1 && b.shares(Mail) && b.floats_at(Some(Mail)));
+        b.put_together();
+        assert!(!b.order.iter().any(|i| i.piece()) && b.bubbles().iter().all(|b| b.len() == 1));
+        // Dragged between two of the same bubble it is a part of it. At the end it is not.
+        let mut b = Bar { order: vec![Apps, Status, Clock, Pill], joined: vec![Clock], own_clock: true, ..Default::default() };
+        b.move_to(Pill, vec![Apps, Status, Pill, Clock]);
+        assert_eq!(b.bubbles(), [vec![Apps], vec![Status, Pill, Clock]]);
+        b.move_to(Status, vec![Status, Apps, Pill, Clock]);
+        assert_eq!(b.bubbles(), [vec![Status], vec![Apps], vec![Pill, Clock]]);
+    }
+    #[test]
+    fn a_bubble_goes_to_another_edge_as_one() {
+        use Island::*;
+        let mut b = Bar { order: vec![Apps, Pill, Status, Clock, Mail], joined: vec![Clock], own_clock: true, phone: false, calls: false, downloads: false, ..Default::default() };
+        assert_eq!(b.edges(), [Edge::Bottom]);
+        b.send(Clock, Edge::Right);
+        assert!(b.edge_of(Status) == Edge::Right && b.edge_of(Apps) == Edge::Bottom && b.floats_at(Some(Clock)) && !b.floats_at(Some(Pill)));
+        b.send(Pill, Edge::Top);
+        assert_eq!(b.edges(), [Edge::Bottom, Edge::Top, Edge::Right]);
+        // Into the bubble with the clock: it goes where that is.
+        b.step(Mail, false, |_| true);
+        assert_eq!((b.bubbles().last().unwrap().len(), b.edge_of(Mail)), (3, Edge::Right));
+        b.whole = true;
+        assert!(b.edges() == [Edge::Bottom] && b.edge_of(Pill) == Edge::Bottom);
+        b.whole = false;
+        b.send(Status, Edge::Bottom);
+        b.send(Pill, Edge::Bottom);
+        assert!(b.elsewhere.is_empty());
+        // The usual edge moves; those elsewhere stay, and one that is there anyway needs no note of it.
+        b.send(Pill, Edge::Top);
+        b.edge = Edge::Top;
+        b.settle();
+        assert!(b.elsewhere.is_empty() && b.edges() == [Edge::Top]);
+    }
     #[test]
     fn folders_and_hidden_apps_are_kept() {
         let mut s = SearchCfg::default();
@@ -1175,7 +1492,7 @@ mod tests {
         let old = Config::parse("[bar]\norder = [\"pill\", \"status\", \"apps\"]\n[home]\nlists = false\n[look]\ntint = 0.5");
         for c in [&old, &Config::default()] {
             let b = &c.bar;
-            assert!(!b.grouped && !b.power && !b.search && !b.task_view && !b.own_clock && !b.alerts && !b.upright && !b.call_bars);
+            assert!(b.grouped && !b.power && !b.search && !b.task_view && !b.own_clock && !b.alerts && !b.upright && !b.call_bars);
             assert!(!c.look.unfold && !c.home.tiles && !c.home.tinted && !c.alerts.corner);
             assert!(!b.order.contains(&Island::Clock) && !b.order.contains(&Island::Alerts));
             assert!(!b.badges && !c.home.apart && !c.alerts.only_ours && !c.alerts.quiet_shared && !c.alerts.finished && !c.hides_banners());

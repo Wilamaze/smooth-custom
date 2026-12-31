@@ -336,6 +336,14 @@ pub fn host() -> Result<isize> {
     }
 }
 
+/// A window that is never shown. Windows keeps a strip of the screen free per window, so every further one needs its own.
+pub fn peg() -> Result<isize> {
+    unsafe {
+        let hi = GetModuleHandleW(None)?;
+        Ok(id(CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, CLASS, w!(""), WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None)?))
+    }
+}
+
 /// A pair of windows for one screen: one covering it that shows things and lets every click through,
 /// and one invisible window sized tightly to its active region so fullscreen detectors (such as live
 /// wallpaper engines and Windows itself) do not mistake a focused panel for a fullscreen app.

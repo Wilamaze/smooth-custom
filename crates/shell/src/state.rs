@@ -88,6 +88,8 @@ pub enum Menu {
     Uninstall(String),
     File(String),
     Bar,
+    /// An empty part of the desktop: everything, or how icons are shown or sorted.
+    Desk(Option<DeskPage>),
     Power,
     /// The languages to choose from.
     Language,
@@ -97,6 +99,12 @@ pub enum Menu {
     Mail(u32),
     /// A program that may have nothing but its icon in the notification area.
     Tray(Option<u32>, String),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeskPage {
+    View,
+    Sort,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -149,6 +157,8 @@ pub enum Field {
     WifiPassword,
     /// The account whose mail is shown, its password, and an answer that is being written.
     MailAddress,
+    /// What goes below an answer.
+    MailSign,
     MailPassword,
     Reply,
     MailFind,
@@ -417,6 +427,9 @@ pub enum Act {
     /// Show an e-mail, or the list again.
     MailOpen(Option<u32>),
     MailSeen(u32, bool),
+    MailStar(u32, bool),
+    /// All of them are read.
+    MailAll,
     /// Archive it, or delete it.
     MailAway(u32, bool),
     /// In the browser: one, or the inbox.
@@ -427,6 +440,13 @@ pub enum Act {
     MailMore,
     MailFind,
     MailUnfind,
+    /// Choose a part of the bar, and move it one step to the right or to the left.
+    Piece(smooth_core::config::Island),
+    /// Something on the desktop itself.
+    Desk(smooth_platform::desk::Do),
+    PieceStep(bool),
+    PieceEdge(smooth_core::config::Edge),
+    PieceSide(smooth_core::config::Side),
     PhoneTab(crate::phone::PhoneTab),
     /// Show a notification of the phone and write an answer, if it takes one.
     PhoneAnswer(Option<u32>),
@@ -690,6 +710,10 @@ pub struct State {
     pub sure: bool,
     /// The row of the settings that somebody was brought to.
     pub led_to: Option<&'static str>,
+    /// The part of the bar that was chosen in the settings.
+    /// Where the desktop was clicked, and how it looked then.
+    pub desk: Option<smooth_platform::desk::Click>,
+    pub piece: Option<smooth_core::config::Island>,
     pub mail: crate::post::Mail,
     pub phone: crate::phone::Phone,
     pub awake: bool,
@@ -945,6 +969,8 @@ impl State {
             all_notes: false,
             sure: false,
             led_to: None,
+            desk: None,
+            piece: None,
             mail: Default::default(),
             phone: Default::default(),
             awake: false,
@@ -1285,7 +1311,7 @@ impl State {
     /// Does the pill lie down over the windows next to an upright bar? It does for what takes words and is soon over, unless
     /// something is open there.
     pub fn pill_lies(&self) -> bool {
-        self.cfg.bar.edge.upright() && !self.crowded && matches!(self.pill(), Pill::Volume | Pill::Shot | Pill::Toast | Pill::Code)
+        self.cfg.bar.edge_of(Island::Pill).upright() && !self.crowded && matches!(self.pill(), Pill::Volume | Pill::Shot | Pill::Toast | Pill::Code)
     }
     pub fn pill(&self) -> Pill {
         let now = Instant::now();

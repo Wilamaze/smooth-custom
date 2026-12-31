@@ -84,6 +84,8 @@ pub struct Brief {
     /// Its conversation, for the browser.
     pub thread: u64,
     pub seen: bool,
+    /// It has a star.
+    pub star: bool,
     pub from: Person,
     /// Where an answer goes.
     pub answer: Person,
@@ -364,10 +366,12 @@ impl<W: Wire> Imap<W> {
         v.sort_unstable();
         let want: Vec<u32> = v.into_iter().rev().take(most).collect();
         let unread = self.search("UNSEEN")?;
+        let stars = self.search("FLAGGED")?;
         let mut out = self.briefs(&want)?;
         out.sort_by_key(|b| std::cmp::Reverse((b.date, b.uid)));
         for b in &mut out {
             b.seen = unread.binary_search(&b.uid).is_err();
+            b.star = stars.binary_search(&b.uid).is_ok();
             b.uid |= FOUND;
             b.code = None;
         }
@@ -410,6 +414,7 @@ impl<W: Wire> Imap<W> {
         let sort = if primary { " X-GM-RAW \"category:primary\"" } else { "" };
         let all = self.search(&format!("ALL{sort}"))?;
         let unread = self.search(&format!("UNSEEN{sort}"))?;
+        let stars = self.search(&format!("FLAGGED{sort}"))?;
         let want: Vec<u32> = all.iter().rev().take(most).copied().collect();
         let fresh: Vec<u32> = want.iter().filter(|u| !known.iter().any(|k| k.uid == **u)).copied().collect();
         let new = self.briefs(&fresh)?;
@@ -417,7 +422,7 @@ impl<W: Wire> Imap<W> {
         for u in want {
             // One that came or went in between is there the next time.
             if let Some(b) = new.iter().chain(known).find(|b| b.uid == u) {
-                list.push(Brief { seen: unread.binary_search(&u).is_err(), ..b.clone() });
+                list.push(Brief { seen: unread.binary_search(&u).is_err(), star: stars.binary_search(&u).is_ok(), ..b.clone() });
             }
         }
         Ok(Inbox { valid: self.valid, more: all.len() > most, list, unread: unread.len() })
@@ -434,6 +439,19 @@ impl<W: Wire> Imap<W> {
     pub fn seen(&mut self, uid: u32, on: bool) -> Res<()> {
         let uid = self.go(uid)?;
         self.ask(&format!("UID STORE {uid} {}FLAGS.SILENT (\\Seen)", if on { '+' } else { '-' })).map_err(plainly).map(drop)
+    }
+    pub fn star(&mut self, uid: u32, on: bool) -> Res<()> {
+        let uid = self.go(uid)?;
+        self.ask(&format!("UID STORE {uid} {}FLAGS.SILENT (\\Flagged)", if on { '+' } else { '-' })).map_err(plainly).map(drop)
+    }
+    /// Several of the inbox at once.
+    pub fn all_seen(&mut self, uids: &[u32]) -> Res<()> {
+        self.go(0)?;
+        for some in uids.chunks(100) {
+            let some = some.iter().map(|u| u.to_string()).collect::<Vec<_>>().join(",");
+            self.ask(&format!("UID STORE {some} +FLAGS.SILENT (\\Seen)")).map_err(plainly)?;
+        }
+        Ok(())
     }
     fn places(&mut self) -> Res<()> {
         if self.places.iter().any(Option::is_some) {
@@ -556,6 +574,7 @@ fn brief(f: &[(String, Val)]) -> Option<Brief> {
         code: crate::codes::mail(&subject, &c.blocks.iter().map(|b| b.text.as_str()).collect::<Vec<_>>()),
         thread: part(f, "X-GM-THRID").and_then(Val::number).unwrap_or(0),
         seen: false,
+        star: false,
         answer: if to.address.contains('@') { to } else { from.clone() },
         from,
         subject,
@@ -781,6 +800,7 @@ mod tests {
             ("SELECT", "* OK [UIDVALIDITY 77] UIDs valid.~* 3 EXISTS~% OK [READ-WRITE]~"),
             ("UID SEARCH ALL", "* SEARCH 3 7 9~% OK~"),
             ("UID SEARCH UNSEEN", "* SEARCH 9~% OK~"),
+            ("UID SEARCH FLAGGED", "* SEARCH 3~% OK~"),
             ("UID FETCH", &format!("{one}% OK~")),
         ]);
         let mut c = Imap::open(f.clone(), "a\"b@x.org", "p\\w\r\nx").unwrap();
@@ -791,6 +811,7 @@ mod tests {
         assert!(!i.more && c.list(&i.list, true, 2).unwrap().more);
         assert!(f.heard().contains("UID SEARCH UNSEEN X-GM-RAW \"category:primary\"\r\n") && f.heard().contains("UID FETCH 9 ("));
         assert_eq!((i.valid, i.unread, i.list.iter().map(|b| (b.uid, b.seen)).collect::<Vec<_>>()), (77, 1, vec![(9, false), (7, true), (3, true)]));
+        assert_eq!(i.list.iter().map(|b| b.star).collect::<Vec<_>>(), [false, false, true]);
         let b = &i.list[0];
         assert_eq!((b.from.name.as_str(), b.from.address.as_str(), b.subject.as_str(), b.thread), ("Ann, B.", "ann@example.org", "Café", 255));
         assert_eq!((b.date, b.preview.as_str()), (Date::new(2026, 12, 31).at(4 * 60 + 13), "Hello (there) \"you\" * 3 EXISTS a4 OK no"));
@@ -821,9 +842,12 @@ mod tests {
         c.away(6, true).unwrap();
         c.seen(7, true).unwrap();
         c.seen(7, false).unwrap();
+        c.star(8, true).unwrap();
+        c.all_seen(&[8, 9]).unwrap();
         let h = f.heard();
         assert!(h.contains("UID MOVE 5 \"[Gmail]/Wszystkie\"\r\n") && h.contains("UID MOVE 6 \"[Gmail]/Kosz\"\r\n"), "{h}");
         assert!(h.contains("UID STORE 7 +FLAGS.SILENT (\\Seen)") && h.contains("UID STORE 7 -FLAGS.SILENT (\\Seen)"));
+        assert!(h.contains("UID STORE 8 +FLAGS.SILENT (\\Flagged)") && h.contains("UID STORE 8,9 +FLAGS.SILENT (\\Seen)"));
         assert_eq!(h.matches("LIST").count(), 1);
         // Nothing is removed for good when there is nowhere to put it.
         let (mut c, f) = opened(&[("LIST", "% OK~")]);
@@ -840,6 +864,7 @@ mod tests {
             ("UID SEARCH CHARSET", "+ go on~"),
             ("Grüße", "* SEARCH 2 4~a5 OK~"),
             ("UID SEARCH UNSEEN", "* SEARCH 4~% OK~"),
+            ("UID SEARCH FLAGGED", "* SEARCH~% OK~"),
             ("UID SEARCH UID 11:*", "* SEARCH 9~% OK~"),
             ("UID FETCH 4", &format!("{one}% OK~")),
             ("UID STORE", "% OK~"),

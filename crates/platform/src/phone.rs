@@ -240,7 +240,7 @@ impl Engine {
         if self.ui.is_none() {
             self.ui = unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) }.ok();
         }
-        self.ui.clone().ok_or("Windows does not let Smooth read other windows".into())
+        self.ui.clone().ok_or("Windows does not let Gumdrop read other windows".into())
     }
     fn root(&mut self) -> Did<(IUIAutomation, IUIAutomationElement)> {
         let h = self.window()?;
@@ -391,7 +391,7 @@ impl Engine {
     fn check(&mut self) -> String {
         let mut out = vec![];
         let ms = |t: Instant| t.elapsed().as_millis();
-        out.push(format!("Smooth {}", env!("CARGO_PKG_VERSION")));
+        out.push(format!("Gumdrop {}", env!("CARGO_PKG_VERSION")));
         out.push(format!("Windows language: {}", crate::util::ui_language()));
         let was = running(&self.to.program);
         out.push(format!("Phone Link running before: {was}"));

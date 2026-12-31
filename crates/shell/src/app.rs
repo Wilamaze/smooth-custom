@@ -78,6 +78,8 @@ pub enum Tick {
     Night,
     /// The PC has woken up: connect to the mail server again.
     Post,
+    /// Somebody has looked at a message for long enough to have read it.
+    Read,
     /// The row somebody was brought to has been seen.
     Sought,
     /// Long enough was said that something is on the clipboard.
@@ -235,6 +237,9 @@ pub struct App {
     pub last: (i32, i32),
     /// Cursor position when the switcher opened; hover selection waits until it moves.
     pub switch_cursor: Option<(i32, i32)>,
+    /// The pointers that Windows shows for us, and whether they hold still.
+    worn: Option<smooth_platform::cursors::Set>,
+    pointer_rests: bool,
     /// Parts of a wheel step not used yet.
     pub turned: i32,
     pub grab: crate::input::Grab,
@@ -390,6 +395,8 @@ impl App {
             pointer: None,
             last: (0, 0),
             switch_cursor: None,
+            worn: None,
+            pointer_rests: false,
             key_used: false,
             turned: 0,
             grab: crate::input::Grab::None,
@@ -572,7 +579,7 @@ impl App {
         let mut failed = false;
         // What the pill of an upright bar says in words would lie on it.
         let crowded = self.shown.panel.as_ref().is_some_and(|p| !in_the_middle(&p.what));
-        if std::mem::replace(&mut self.st.crowded, crowded) != crowded && self.st.cfg.bar.edge.upright() {
+        if std::mem::replace(&mut self.st.crowded, crowded) != crowded && self.st.cfg.bar.edge_of(Island::Pill).upright() {
             dirty |= topic::PILL;
         }
         // Once for every picture, however often the pointer has pulled at the map in between.
@@ -920,6 +927,7 @@ impl App {
                 }
                 self.after(Tick::Agents, 2000);
             }
+            Tick::Read => self.mail_read(),
             Tick::Agents => {
                 (self.agents_at, self.st.agents) = (None, None);
                 self.dirty |= topic::APPS | topic::PILL;
@@ -992,6 +1000,10 @@ impl App {
                 if what == 0x14 {
                     self.wallpaper();
                 }
+                // SPI_SETCURSORS: Windows has read its own again.
+                if what == 0x57 && self.worn.is_some() {
+                    smooth_platform::cursors::again();
+                }
                 let look = util::system_look();
                 if look != self.st.look {
                     self.st.look = look;
@@ -1016,6 +1028,7 @@ impl App {
             Ev::Visible(on) => {
                 self.screen_time();
                 self.visible = on;
+                self.pointers();
                 self.dirty |= topic::CLOCK;
             }
             Ev::Power => {
@@ -1155,6 +1168,7 @@ impl App {
         let st = &mut self.st;
         match m {
             Msg::Key(k) => self.key(k),
+            Msg::Desk(c) => self.on_desk(c),
             Msg::Players(players) => {
                 st.players = players;
                 self.dirty |= topic::PLAYERS;
@@ -1569,7 +1583,7 @@ impl App {
                 self.adopt(*c)
             }
             Msg::NoTab(app) => self.to_player(&app),
-            Msg::Settings(None) => self.say("This file does not contain Smooth settings.", ""),
+            Msg::Settings(None) => self.say("This file does not contain Gumdrop settings.", ""),
         }
     }
 
@@ -1602,6 +1616,7 @@ impl App {
         };
         let pal = cfg.look.colors.on(dark, accent, cfg.look.tint);
         (self.st.pal, self.st.dark, self.st.accent_now) = (pal, dark, accent);
+        self.pointers();
     }
     /// Without transparency in Windows there is nothing to blur.
     fn solid(&self) -> bool {
@@ -1720,6 +1735,7 @@ impl App {
             if self.failed == GIVE_BACK && !self.run.trial {
                 // Nothing to show, so nobody should have to do without the real one.
                 keys::stop();
+                smooth_platform::desk::stop();
                 tray::stop();
                 taskbar::give_back(Duration::ZERO);
             }
@@ -1728,6 +1744,22 @@ impl App {
         self.look_around();
     }
 
+    /// The pointers as somebody wants them, in the colours of now.
+    pub fn pointers(&mut self) {
+        if self.run.trial || self.run.hands_off {
+            return;
+        }
+        let set = crate::views::look::pointer(&self.st);
+        if set != self.worn {
+            self.worn = set;
+            smooth_platform::cursors::wear(set);
+        }
+        let rest = self.game || !self.visible;
+        if set.is_some() && rest != self.pointer_rests {
+            self.pointer_rests = rest;
+            smooth_platform::cursors::rest(rest);
+        }
+    }
     /// Something other than the keys has changed the volume, and Windows is about to say so.
     fn instead_of_bubble(&mut self) {
         // Whoever leaves the volume keys to Windows wants its bubble, and in a game nothing of ours is in the way.
@@ -1757,6 +1789,12 @@ impl App {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
+        }
+        // Never while a game runs.
+        if on && g.desk_menu {
+            smooth_platform::desk::start(self.link.post(Msg::Desk));
+        } else {
+            smooth_platform::desk::stop();
         }
     }
     /// Hide the taskbar, take the keys: whatever the settings say.
@@ -1894,7 +1932,7 @@ impl App {
         let mut covered: Vec<isize> = vec![];
         self.reached.clear();
         for s in &self.screens {
-            let reaches = |w: &wins::Win| !w.minimized && wins::reaches(w.hwnd, s.m.id, s.area(&self.st));
+            let reaches = |w: &wins::Win| !w.minimized && s.areas(&self.st).into_iter().any(|a| wins::reaches(w.hwnd, s.m.id, a));
             if self.st.cfg.bar.hide == Hide::Covered && self.st.wins.iter().any(reaches) {
                 self.reached.push(s.m.id);
             }
@@ -1913,6 +1951,7 @@ impl App {
         let game = step_aside_game(self.st.cfg.games.step_aside, self.game, !covered.is_empty(), front_is_game, front_is_shell_overlay);
         if game != self.game {
             self.game = game;
+            self.pointers();
             if game {
                 self.shut(false);
                 self.take_keys();
@@ -2029,17 +2068,18 @@ impl App {
     /// How far the pointer is from the edge the bar is at, if it is on that screen.
     pub fn depth(&self, s: &Overlay) -> Option<i32> {
         let (x, y) = self.pointer();
-        (util::monitor_at(x, y) == s.m.id).then_some(match self.st.cfg.bar.edge {
+        let from = |e: Edge| match e {
             Edge::Bottom => s.m.y + s.m.h - y,
             Edge::Top => y - s.m.y,
             Edge::Left => x - s.m.x,
             Edge::Right => s.m.x + s.m.w - x,
-        })
+        };
+        self.st.cfg.bar.edges().into_iter().map(from).min().filter(|_| util::monitor_at(x, y) == s.m.id)
     }
-    /// Where along the bar the pointer is, if it is on that screen.
-    fn along(&self, s: &Overlay) -> Option<f32> {
+    /// Where the pointer is, if it is on that screen.
+    fn along(&self, s: &Overlay) -> Option<(f32, f32)> {
         let (x, y) = self.pointer();
-        (util::monitor_at(x, y) == s.m.id).then(|| self.st.cfg.bar.edge.turn(s.point(x - s.m.x, y - s.m.y)).0)
+        (util::monitor_at(x, y) == s.m.id).then(|| s.point(x - s.m.x, y - s.m.y))
     }
     pub fn at_edge(&self, s: &Overlay) -> bool {
         self.depth(s).is_some_and(|d| (d as f32) <= (6.0 * s.scale).max(4.0))
@@ -2118,7 +2158,7 @@ impl App {
         let from = from.or_else(|| self.shown.panel.as_ref().filter(|p| p.monitor == monitor && same(&p.what) && same(&what)).map(|p| p.from));
         let from = from.or_else(|| {
             let s = self.screen(monitor)?;
-            if !self.st.cfg.bar.floats() || crate::overlay::panel_owner(&what).is_none() {
+            if !self.st.cfg.bar.floats_at(owner) || crate::overlay::panel_owner(&what).is_none() {
                 return s.island(island).or_else(|| s.island(Island::Pill));
             }
             // Keyboard shortcuts and deeper Quick settings pages use the same button as a click.
@@ -2276,7 +2316,7 @@ impl App {
                 self.st.pick_for = None;
                 self.st.sure = false;
                 let c = &self.st.cfg;
-                for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::CallKeys, &c.bar.call_keys), (Field::Github, &c.feeds.github)] {
+                for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::CallKeys, &c.bar.call_keys), (Field::Github, &c.feeds.github), (Field::MailSign, &c.mail.signature)] {
                     self.st.drafts.insert(f, TextBox::new(t));
                 }
                 self.show_ink();
@@ -2427,6 +2467,17 @@ impl App {
                 link.send(crate::jobs::Msg::Jumps(turn, Group { title: tr("Recent").into(), jumps: smooth_core::jumps::documents(files) }))
             });
         }
+    }
+    /// The menu of the desktop, at the pointer.
+    fn on_desk(&mut self, c: smooth_platform::desk::Click) {
+        let m = util::monitor_at(c.x, c.y);
+        let Some(s) = self.screen(m) else { return smooth_platform::desk::act(smooth_platform::desk::Do::Windows(c.x, c.y)) };
+        let (x, y) = s.point(c.x - s.m.x, c.y - s.m.y);
+        if !self.panel().is_some_and(|w| matches!(w, What::Settings(_))) {
+            self.close(false);
+        }
+        self.st.desk = Some(c);
+        self.open_menu(What::Menu(Menu::Desk(None)), m, x, y);
     }
     pub fn open_menu(&mut self, what: What, monitor: isize, x: f32, y: f32) {
         self.clear_tray_menu();
@@ -2732,8 +2783,8 @@ impl App {
         self.after(Tick::Clean, 40_000);
         let own = own.to_string();
         match news {
-            Some(News::Updated) => self.say_update(&tr("Smooth was updated to {}").replace("{}", &own), tr("Click to see what's new.")),
-            Some(News::Failed(v)) => self.say_update(&tr("Smooth {} could not start").replace("{}", &v), &tr("Version {} was restored.").replace("{}", &own)),
+            Some(News::Updated) => self.say_update(&tr("Gumdrop was updated to {}").replace("{}", &own), tr("Click to see what's new.")),
+            Some(News::Failed(v)) => self.say_update(&tr("Gumdrop {} could not start").replace("{}", &v), &tr("Version {} was restored.").replace("{}", &own)),
             None => {}
         }
     }
@@ -2831,7 +2882,7 @@ impl App {
             }
             self.after(Tick::Restyle, 25);
         }
-        if was.general.size != now.general.size || was.bar.edge != now.bar.edge || was.bar.all_screens != now.bar.all_screens {
+        if was.general.size != now.general.size || was.bar.edge != now.bar.edge || was.bar.elsewhere != now.bar.elsewhere || was.bar.edges() != now.bar.edges() || was.bar.all_screens != now.bar.all_screens {
             let open = self.shown.panel.clone();
             self.start_over();
             // Stay in the settings while trying things out.
@@ -2856,7 +2907,7 @@ impl App {
         if was.bar.calls != now.bar.calls {
             self.calls();
         }
-        if (was.tools.keys, was.tools.hide_key) != (now.tools.keys, now.tools.hide_key) {
+        if (was.tools.keys, was.tools.hide_key, was.general.desk_menu) != (now.tools.keys, now.tools.hide_key, now.general.desk_menu) {
             self.take_over();
         }
         if was.weather.town != now.weather.town {
@@ -2951,6 +3002,12 @@ impl App {
         self.screen_time();
         self.save();
         audio::stop_listening();
+        if self.worn.take().is_some() {
+            smooth_platform::cursors::wear(None);
+            std::thread::sleep(Duration::from_millis(15));
+            smooth_platform::cursors::restore();
+        }
+        smooth_platform::desk::stop();
         keys::stop();
         tray::stop();
         self.screens.clear();

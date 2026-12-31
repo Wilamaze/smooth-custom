@@ -272,7 +272,8 @@ pub fn tile(ui: &Ui, i: &StashItem, r: Rect, radius: f32) {
 fn closer(ui: &mut Ui, i: &StashItem, a: Rect) {
     let (st, c) = (ui.st, ui.c);
     ui.card(a);
-    let mut a = a.inset(12.0, 12.0);
+    let s = ui.side(a.h, 12.0).min(20.0);
+    let mut a = a.inset(s, s);
     let mut row = a.cut_bottom(36.0);
     let mut more = vec![(g::COPY, tr("Only copy"), Act::StashCopy(i.id))];
     match &i.kind {
