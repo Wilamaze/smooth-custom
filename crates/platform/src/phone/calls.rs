@@ -160,19 +160,22 @@ impl Engine {
         // A number is found by its digits alone.
         let d = digits(q);
         let q = if d.len() >= 3 && !q.chars().any(char::is_alphabetic) { d } else { q.to_string() };
+        let names = |v: &[Hit]| v.iter().map(|h| format!("{} {}", h.1, h.2)).collect::<Vec<_>>();
+        let before = names(&Self::hits(&a, &root));
         if !write(&b, &q) {
             return Err("The box for the name can't be written into".into());
         }
-        self.asked = q;
+        let was = std::mem::replace(&mut self.asked, q);
         let start = Instant::now();
         let mut last: Option<Vec<String>> = None;
         let v = until(6000, || {
             let v = Self::hits(&a, &root);
-            let names: Vec<String> = v.iter().map(|h| format!("{} {}", h.1, h.2)).collect();
-            let same = last.as_ref() == Some(&names);
-            last = Some(names);
-            // Those of the letters before could still be there for a moment.
-            (same && start.elapsed() >= Duration::from_millis(if v.is_empty() { 1600 } else { 180 })).then_some(v)
+            let now = names(&v);
+            let same = last.as_ref() == Some(&now);
+            // Those of the letters before stay for a moment. Typing on too early, they would stay for good.
+            let least = if v.is_empty() { 1600 } else if now == before && self.asked != was { 1100 } else { 180 };
+            last = Some(now);
+            (same && start.elapsed() >= Duration::from_millis(least)).then_some(v)
         });
         Ok((a, root, v.unwrap_or_default()))
     }
