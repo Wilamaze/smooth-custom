@@ -255,6 +255,7 @@ impl Overlay {
     }
     fn inside(gfx: &Rc<Gfx>, st: &State, m: &Monitor, show: isize, input: isize) -> Result<Overlay> {
         let scale = m.scale * st.cfg.general.size.factor();
+        gfx.shared.used_at(scale);
         let c = &gfx.compositor;
         // Not the topmost layer: live pictures of windows go above it.
         let target = unsafe { c.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(smooth_platform::util::hwnd(show), false)? };
@@ -587,13 +588,19 @@ impl Overlay {
         }
         let slots = [(&mut self.pop, floating(&panel, false), None), (&mut self.sheet, floating(&panel, true).or(parked.clone()), Some((0.5, 0.5))), (&mut self.menu, menu, Some((0.0, 0.0))), (&mut self.tip, tip, None)];
         for (slot, want, anchor) in slots {
+            // The line somebody types into stays where it is. What is found comes and goes below it.
+            let anchor = if want.as_ref().is_some_and(|p| p.what == What::Search) { Some((0.5, 0.0)) } else { anchor };
             match (slot.as_mut(), want) {
                 (Some(s), Some(p)) => {
                     let r = rect_of(&p);
                     let jump = matches!(p.what, What::Menu(_)) && s.what != p.what;
                     // From one app to the next the pointer is waiting for the pictures.
                     let quick = s.what == p.what || matches!((&s.what, &p.what), (What::Windows(_) | What::Player, What::Windows(_) | What::Player));
-                    s.update(&cx, &p.what, r, dirty, if jump || shown.sizing && matches!(p.what, What::Settings(_)) { None } else { motion.follow().filter(|_| quick).or(motion.panel()) })?;
+                    let steady = motion.follow().map(|s| smooth_motion::Spring::new(s.omega, 1.0)).filter(|_| p.what == What::Search);
+                    if let Some(a) = anchor.filter(|_| p.what == What::Search) {
+                        s.glass.set_anchor(a.0, a.1)?;
+                    }
+                    s.update(&cx, &p.what, r, dirty, if steady.is_some() { steady } else if jump || shown.sizing && matches!(p.what, What::Settings(_)) { None } else { motion.follow().filter(|_| quick).or(motion.panel()) })?;
                 }
                 (None, Some(p)) => {
                     let r = rect_of(&p);

@@ -1319,6 +1319,23 @@ fn walks_through_everything() {
         w.close();
     }
 
+    w.at("typing into the search");
+    {
+        w.a.act(Act::Open(What::Search), w.a.keyboard());
+        w.wait(500);
+        let top = w.rect(Slot::Pop);
+        for q in ["n", "no", "not", "notep", "zzzz", ""] {
+            w.a.st.drafts.insert(Field::Search, TextBox::new(q));
+            w.a.edited(Field::Search);
+            w.wait(90);
+            let r = w.rect(Slot::Pop);
+            same!(w, (r.x, r.y, r.w), (top.x, top.y, top.w), "the line moves at {q:?}");
+            // It grows downwards from the line, which is painted at its upper end.
+            ok!(w, w.a.screens[0].surface(Slot::Pop).is_some_and(|s| s.glass.anchor() == (0.5, 0.0)), "it hangs at its lower end");
+        }
+        w.close();
+    }
+
     w.at("the pointer in the settings, however far they are scrolled");
     {
         use smooth_core::config::{Burst, Moment, Pointer};
