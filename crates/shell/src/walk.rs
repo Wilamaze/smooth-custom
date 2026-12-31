@@ -301,7 +301,7 @@ fn walks_through_everything() {
     w.at("the highlight is as square as the style");
     w.a.set(|c| c.look.everywhere(Design::Mosaic));
     w.wait(200);
-    for (island, slot) in [Island::Status, Island::Pill, Island::Apps].map(|i| (i, Slot::Bar(i))) {
+    for (_island, slot) in [Island::Status, Island::Pill, Island::Apps].map(|i| (i, Slot::Bar(i))) {
         let round = {
             let s = w.a.screens[0].surface(slot).unwrap();
             s.page.order().into_iter().filter_map(|p| s.page.spot(p).and_then(|s| s.glow)).fold(0.0, f32::max)
@@ -920,7 +920,11 @@ fn walks_through_everything() {
     let (one, two) = ("C:\\Windows\\System32\\notepad.exe".to_string(), "C:\\Windows\\System32\\cmd.exe".to_string());
     let mine = vec![one.clone(), two.clone()];
     // Everybody new has it. Here it is turned on.
-    w.a.set(move |c| (c.bar.pins, c.bar.grouped) = (Some(mine), false));
+    // Without anything else on the bar there is room for all of them, whatever runs here.
+    w.a.set(move |c| {
+        (c.bar.pins, c.bar.grouped) = (Some(mine), false);
+        c.bar.order.retain(|i| i.fixed());
+    });
     w.a.act(Act::Group, w.a.keyboard());
     w.a.act(Act::SpacePin, w.a.keyboard());
     w.wait(700);
@@ -928,7 +932,11 @@ fn walks_through_everything() {
     same!(w, row(&w).last().cloned(), Some(smooth_core::tasks::BIN.to_string()));
     ok!(w, row(&w).contains(&smooth_core::tasks::BEFORE_FOLDERS.to_string()), "{:?}", row(&w));
     w.fits(APPS);
-    let own = w.a.st.tasks.iter().find(|t| !t.pinned && !t.windows.is_empty()).map(|t| t.id.clone());
+    let seen: Vec<String> = {
+        let s = w.a.screens[0].surface(APPS).unwrap();
+        s.page.order().into_iter().filter_map(|p| s.page.spot(p)).filter_map(|s| if let Act::App(x) = &s.act { Some(x.clone()) } else { None }).collect()
+    };
+    let own = w.a.st.tasks.iter().find(|t| !t.pinned && !t.windows.is_empty() && seen.contains(&t.id)).map(|t| t.id.clone());
     ok!(w, own.is_some(), "no program to try it with");
     if let Some(id) = own {
         let here = |w: &Walk, id: &str| w.find(APPS, |a| matches!(a, Act::App(x) if x == id));

@@ -225,7 +225,14 @@ impl Engine {
             }
         }
         let go = |s: &mut Self| -> Did<IUIAutomationElement> {
-            let (a, root, hits) = s.suggest(number)?;
+            let mut found = s.suggest(number)?;
+            // The list can miss what was typed right after something else. Looking twice changes nothing.
+            if !found.2.iter().any(|h| same_number(&h.2, number)) {
+                s.tidy();
+                std::thread::sleep(Duration::from_millis(400));
+                found = s.suggest(number)?;
+            }
+            let (a, root, hits) = found;
             let mut fit = hits.iter().filter(|h| same_number(&h.2, number) && (who.is_empty() || h.1 == who));
             let row = match (fit.next(), fit.next()) {
                 (Some(h), None) => h,

@@ -16,5 +16,5 @@ jobs:
           persist-credentials: false
       - run: rustup update stable --no-self-update && rustup default stable
       - name: phone
-        timeout-minutes: 15
-        run: cargo test --locked -p smooth-platform -- --ignored --nocapture reads_and_answers_a_chat
+        timeout-minutes: 20
+        run: cargo test --locked -p smooth-platform -- --ignored --nocapture reads_and_answers_a_chat || exit 1; for i in 1 2 3; do cargo test --locked -p smooth-platform -- --ignored --nocapture reads_and_answers_a_chat || exit 1; done
