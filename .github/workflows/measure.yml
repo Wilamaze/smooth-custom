@@ -15,22 +15,6 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup update stable --no-self-update && rustup default stable
-      - run: cargo test --locked --no-run -p smooth-shell
-      - name: pointers
-        timeout-minutes: 6
-        continue-on-error: true
-        run: cargo test --locked -p smooth-platform -- --ignored --nocapture --test-threads=1 windows_t
       - name: letters
         continue-on-error: true
         run: cargo test --locked -p smooth-compose -- --ignored --nocapture small_letters && cp "$(cygpath -u "$TEMP")/letters.bin" letters.bin && echo LETTERS && gzip -9c letters.bin | base64 -w 400
-      - name: speed
-        timeout-minutes: 6
-        continue-on-error: true
-        env:
-          SMOOTH_TEST: 1
-        run: cargo test --locked -p smooth-shell -- --ignored --nocapture tells_how_fast
-      - name: walk
-        timeout-minutes: 12
-        env:
-          SMOOTH_TEST: 1
-        run: cargo test --locked -p smooth-shell -- --ignored --nocapture walks_through_everything

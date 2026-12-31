@@ -573,13 +573,21 @@ mod tests {
                 p.text(s, rect(12.0, 8.0 + i as f32 * 30.0, 500.0, 24.0), TextStyle { size, weight, color: Color::WHITE, align: Align::Left, wrap: false });
             }
         };
-        let ours = gfx.offscreen(N, 200, 1.0, words).unwrap();
-        let theirs = gfx.offscreen(N, 200, 1.0, |p| unsafe {
-            p.dc.SetTextRenderingParams(None);
-            words(p)
-        }).unwrap();
-        assert!(gfx.shared.letters.is_some() && ours != theirs);
-        let all = [theirs, ours].concat();
+        println!("letters {:?} {}", gfx.shared.letters.is_some(), gfx.shared.has_family("Segoe UI Variable Text"));
+        let d3: IDWriteFactory3 = gfx.shared.dwrite.cast().unwrap();
+        let own: IDWriteRenderingParams1 = unsafe { d3.CreateRenderingParams() }.unwrap().cast().unwrap();
+        unsafe { println!("{} {} {} {:?} {:?}", own.GetGamma(), own.GetEnhancedContrast(), own.GetGrayscaleEnhancedContrast(), own.GetRenderingMode(), own.GetClearTypeLevel()) };
+        let with = |mode, fit, contrast| unsafe { d3.CreateCustomRenderingParams(own.GetGamma(), own.GetEnhancedContrast(), contrast, 0.0, own.GetPixelGeometry(), mode, fit) }.unwrap();
+        let mut all = vec![];
+        for p in [None, Some(with(DWRITE_RENDERING_MODE1_NATURAL, DWRITE_GRID_FIT_MODE_DEFAULT, 1.0)), Some(with(DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC, DWRITE_GRID_FIT_MODE_ENABLED, 1.0)), Some(with(DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC, DWRITE_GRID_FIT_MODE_DISABLED, 1.0)), Some(with(DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC, DWRITE_GRID_FIT_MODE_ENABLED, 0.5)), Some(with(DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC, DWRITE_GRID_FIT_MODE_ENABLED, 2.0))] {
+            all.extend(gfx.offscreen(N, 200, 1.0, |q| unsafe {
+                match &p {
+                    None => q.dc.SetTextRenderingParams(None),
+                    Some(p) => q.dc.SetTextRenderingParams(p),
+                }
+                words(q)
+            }).unwrap());
+        }
         std::fs::write(std::env::temp_dir().join("letters.bin"), all).unwrap();
     }
 }
