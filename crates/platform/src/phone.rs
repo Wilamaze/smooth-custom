@@ -179,6 +179,12 @@ impl Engine {
                     if GetForegroundWindow() == h && !front.is_invalid() {
                         let _ = SetForegroundWindow(front);
                     }
+                    // Windows does not always allow that. Nobody may go on typing into something that can't be seen: a
+                    // window that is minimized hands the keyboard back, and `park` opens it again without taking it.
+                    if GetForegroundWindow() == h {
+                        let _ = ShowWindow(h, SW_MINIMIZE);
+                        std::thread::sleep(Duration::from_millis(120));
+                    }
                 }
                 h
             }
