@@ -1011,7 +1011,7 @@ fn walks_through_everything() {
     w.a.st.cfg.phone.chats = true;
     w.a.dirty |= topic::ALL;
     w.wait(500);
-    let phone = Slot::Bar(Island::Phone);
+    ok!(w, w.a.screens[0].island(Island::Phone).is_some(), "no button for it");
     // Somebody is calling: the pill has the buttons of the notification, and nothing else gets in between.
     let ring = w.a.st.notes.iter().find(|n| n.id == 75).cloned().unwrap();
     let other = w.a.st.notes.iter().find(|n| n.id == 71).cloned().unwrap();
@@ -1022,7 +1022,8 @@ fn walks_through_everything() {
     same!(w, w.a.st.toast.as_ref().map(|t| t.note.id), Some(75));
     w.press(Slot::Bar(Island::Pill), |a| matches!(a, Act::PhonePress(75, 1)));
     ok!(w, w.a.st.toast.is_none(), "still ringing");
-    // An answer to a message starts in the pill and goes on in the panel.
+    // An answer to a message starts in the pill and goes on in the panel, which opens out of it.
+    let phone = Slot::Bar(Island::Pill);
     w.a.toast(smooth_platform::notify::Note { body: "Something else".into(), ..other.clone() });
     w.wait(300);
     w.press(Slot::Bar(Island::Pill), |a| matches!(a, Act::PhoneAnswer(Some(71))));
@@ -1056,9 +1057,11 @@ fn walks_through_everything() {
     w.a.phone_news(chat(Ok(said)));
     w.wait(300);
     w.fits(phone);
+    w.a.set_field(Some(Field::PhoneReply));
     for c in "Yes".chars() {
         w.a.input(Ev::Char(c));
     }
+    w.wait(300);
     w.press(phone, |a| matches!(a, Act::PhoneSend));
     same!(w, w.a.st.phone.sending.clone(), Some(crate::phone::Told::Going));
     w.a.phone_news(sent(smooth_platform::phone::Outcome::Failed("No".into())));
@@ -1080,6 +1083,15 @@ fn walks_through_everything() {
     same!(w, w.a.st.draft(Field::PhoneNumber), "+49");
     w.fits(phone);
     w.a.st.drafts.remove(&Field::PhoneNumber);
+    w.close();
+    w.wait(500);
+    // From its own button.
+    let phone = Slot::Bar(Island::Phone);
+    w.press(phone, |a| matches!(a, Act::Toggle(What::Widget(Island::Phone))));
+    w.wait(300);
+    same!(w, w.a.panel().cloned(), Some(What::Widget(Island::Phone)));
+    w.fits(phone);
+    w.close();
     (w.a.st.cfg.phone, w.a.st.phone, w.a.st.notes, w.a.st.toast) = (was, Default::default(), notes, None);
     w.a.dirty |= topic::ALL;
     w.close();
