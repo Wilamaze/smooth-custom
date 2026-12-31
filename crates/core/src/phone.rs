@@ -191,6 +191,10 @@ pub fn message(name: &str, body: &str) -> Option<Said> {
     let mine = who.trim().eq_ignore_ascii_case("you");
     Some(Said { mine, who: who.trim().into(), text: body, when: when.chars().take(40).collect(), sent })
 }
+/// The same words. Lines may end differently, or not at all, where they are read again.
+pub fn same(a: &str, b: &str) -> bool {
+    clean(a).split_whitespace().eq(clean(b).split_whitespace())
+}
 /// Whether the box one writes into is that of this chat.
 pub fn addressed(label: &str, who: &str) -> bool {
     let (l, w) = (clean(label), clean(who));
@@ -213,6 +217,10 @@ pub fn number(s: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn words_that_come_back() {
+        assert!(same("At one.\nBring Ann ", "At one. Bring Ann") && same("a\r\nb", "a\rb") && !same("ab", "a b") && !same("", "a"));
+    }
     #[test]
     fn what_a_notification_offers() {
         let o = offer(r#"<?xml version="1.0"?><toast launch="a=1" activationType="background"><visual><binding template="ToastGeneric"><text>Ann &lt;3</text></binding></visual>

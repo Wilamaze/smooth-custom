@@ -5,7 +5,7 @@
 use crate::discord::pattern;
 use crate::util::process_path;
 use crate::Post;
-use smooth_core::phone::{self, addressed, clean, message, Said, Thread};
+use smooth_core::phone::{self, addressed, clean, message, same, Said, Thread};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 use windows::core::*;
@@ -278,11 +278,6 @@ fn written(e: &IUIAutomationElement) -> Option<String> {
 }
 fn write(e: &IUIAutomationElement, t: &str) -> bool {
     pattern::<IUIAutomationValuePattern>(e, UIA_ValuePatternId).is_some_and(|v| unsafe { v.SetValue(&BSTR::from(t)) }.is_ok())
-}
-/// Line ends are written in many ways.
-fn same(a: &str, b: &str) -> bool {
-    let n = |s: &str| clean(&s.replace("\r\n", "\n").replace('\r', "\n"));
-    n(a) == n(b)
 }
 
 /// How many lines are read at once. The list only has those near what can be seen.
@@ -601,7 +596,12 @@ mod tests {
         }
         assert_eq!((who.as_str(), said.unwrap().iter().map(|s| (s.mine, s.text.clone())).collect::<Vec<_>>()), ("Ann Miller", vec![(false, "Hi there".to_string())]));
         phone.send(Cmd::Send("Tom".into(), "At one.\nBring Ann".into())).unwrap();
-        hear("an answer", &|e| matches!(e, Event::Sent(w, Outcome::Sent) if w == "Tom"));
+        let Event::Sent(_, how) = hear("an answer", &|e| matches!(e, Event::Sent(..))) else { return };
+        if how != Outcome::Sent {
+            let mut e = Engine { to: to.clone(), ui: None, hold: None, parked: None };
+            let (a, root) = e.root().unwrap();
+            panic!("{how:?}: {:?}, {:?}", Engine::said(&a, &root), items(&a, &root).iter().map(name).collect::<Vec<_>>());
+        }
         let Event::Chat(_, said) = hear("the chat after it", &|e| matches!(e, Event::Chat(..))) else { return };
         let said = said.unwrap();
         assert_eq!((said.len(), said[1].mine, said[1].sent), (2, true, true), "{said:?}");
