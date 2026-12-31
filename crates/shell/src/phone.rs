@@ -290,7 +290,7 @@ impl App {
                 }
             }
             News::Engine(Event::Book(b, done)) => {
-                if done && b.people.len() >= 3 {
+                if done && b.read > 0 && b.people.len() >= 3 {
                     p.book.renew(b, os::util::now());
                 } else {
                     for x in &b.people {

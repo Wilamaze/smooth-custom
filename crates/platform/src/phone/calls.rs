@@ -201,6 +201,8 @@ impl Engine {
     pub(super) fn step(&mut self, r: &mut Reading) -> bool {
         let Some(q) = r.todo.pop_front().filter(|_| r.asked < Reading::MOST && r.failed < 3) else {
             self.tidy();
+            // Given up halfway it is not all of them, and must not take the place of what is known.
+            r.book.read = (r.failed < 3) as i64;
             return true;
         };
         r.asked += 1;

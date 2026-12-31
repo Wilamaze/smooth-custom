@@ -281,10 +281,14 @@ pub fn kind(s: &str) -> Option<(String, String)> {
 /// A name and a number that are read out as one: `Ann Miller (301) 555-0134 (Mobile)`.
 pub fn both(s: &str) -> Option<(String, String, String)> {
     let s = clean(s);
-    let from = s.char_indices().filter(|(i, c)| *i > 0 && (c.is_ascii_digit() || matches!(c, '+' | '(')) && s[..*i].ends_with([' ', ',']));
-    from.map(|(i, _)| (s[..i].trim().trim_end_matches(',').trim(), &s[i..])).filter(|x| x.0.chars().any(char::is_alphabetic)).find_map(|(who, rest)| {
-        let (n, k) = kind(rest)?;
-        Some((who.to_string(), n, k))
+    // A bracket or a plus is where a number begins. A digit could still be part of the name.
+    let begins: [fn(char) -> bool; 2] = [|c| matches!(c, '+' | '('), |c| c.is_ascii_digit()];
+    begins.iter().find_map(|begin| {
+        let at = s.char_indices().filter(|(i, c)| *i > 0 && begin(*c) && s[..*i].ends_with([' ', ',']));
+        at.map(|(i, _)| (s[..i].trim().trim_end_matches(',').trim(), &s[i..])).filter(|x| x.0.chars().any(char::is_alphabetic)).find_map(|(who, rest)| {
+            let (n, k) = kind(rest)?;
+            Some((who.to_string(), n, k))
+        })
     })
 }
 

@@ -770,7 +770,7 @@ mod tests {
                     d.innerHTML = '<span>' + w + '</span> <span>' + k + '</span>'; d.onclick = () => { typed.value = ''; hits.innerHTML = ''; const b = document.createElement('button'); b.id = 'RemoveButton'; b.setAttribute('aria-label', 'Remove recipient ' + w + ' - 1 of 1'); b.textContent = 'x'; b.onclick = () => b.remove(); chips.append(b); open = w; all[w] ??= []; }; hits.append(d) } }, 250) }
             function ring(){ document.title = 'Phone Link ' + dialbox.value; dialbox.value = ''; calling.disabled = true; live.hidden = false; let s = 0; setTimeout(() => tick = setInterval(() => time.textContent = '0:0' + s++ % 10, 1000), 1500) }
             box.oninput = () => button.disabled = !box.value;
-            function go(){ const t = box.value, k = open; box.value = ''; button.disabled = true; if (t == 'lost') return; setTimeout(() => { all[k].push(['you', t, 'Sent']); show() }, 700) }
+            function go(){ const t = box.value, k = open; box.value = ''; whom.hidden = true; chips.innerHTML = ''; button.disabled = true; if (t == 'lost') return; setTimeout(() => { all[k].push(['you', t, 'Sent']); show() }, 700) }
             show()</script>"#).unwrap();
         let edge = [r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe", r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"].into_iter().find(|p| std::path::Path::new(p).exists()).expect("no Edge");
         let run = std::process::Command::new(edge)
