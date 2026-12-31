@@ -447,6 +447,13 @@ impl Overlay {
             match old.iter().position(|b| b.0 == *i) {
                 Some(k) => {
                     let (_, mut s) = old.remove(k);
+                    // It has gone to another edge of the screen.
+                    if s.page.at_edge() != at(*i) {
+                        s.glass.set_anchor(at(*i).anchor().0, at(*i).anchor().1)?;
+                        if s.page.at_edge().upright() != at(*i).upright() {
+                            s.redo(&cx, &self.style)?;
+                        }
+                    }
                     let held = shown.held.is_some_and(|h| h.0 == *i);
                     let opens = matches!(s.what, What::Island(_)) && !matches!(what, What::Island(_));
                     // Growing swings a little, going back does not.
@@ -618,6 +625,8 @@ impl Overlay {
             let p = match at {
                 Some(at) => {
                     let p = Plate { of, rect: r, ..old.remove(at) };
+                    let (ax, ay) = st.cfg.bar.edge_of(of).anchor();
+                    p.glass.set_anchor(ax, ay)?;
                     p.glass.move_to(p.shape(st, k), if first { None } else { motion.panel() })?;
                     p
                 }
@@ -840,15 +849,18 @@ impl Overlay {
     }
 
     /// Put the settings with their upper left corner there, or as near as the screen allows. Nothing is painted again.
+    /// Where it takes clicks follows when it is let go: until then the pointer belongs to it anyway, and asking Windows for
+    /// that at every step is what would make it stutter.
     pub fn move_sheet(&mut self, st: &State, motion: Motion, x: f32, y: f32) -> Result<Option<Rect>> {
         let ctx = self.ctx;
         let moved = self.with(st, motion, Slot::Sheet, |cx, s| {
             let r = layout::on_screen(ctx, x, y, (s.rect.w, s.rect.h));
-            let what = s.what.clone();
-            s.update(cx, &what, r, 0, None).map(|_| r)
+            s.place(cx, r).map(|_| r)
         });
-        self.mask(st);
         moved.transpose()
+    }
+    pub fn moved_sheet(&mut self, st: &State) {
+        self.mask(st);
     }
 
     /// Take clicks exactly where there is glass.

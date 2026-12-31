@@ -163,9 +163,30 @@ pub fn pointer(st: &State) -> Option<smooth_platform::cursors::Set> {
     let calm = !st.look.animations || l.style == MotionStyle::Calm;
     paint(st, l.pointer).map(|paint| smooth_platform::cursors::Set { paint, size: l.pointer_size, sway: l.pointer_sway && !calm })
 }
+/// A pointer to look at. Working one out takes a moment, so each is only drawn once.
+fn small(k: Shape, paint: Paint) -> Rc<Bitmap> {
+    type Known = Vec<((Shape, Paint), Rc<Bitmap>)>;
+    thread_local!(static KNOWN: std::cell::RefCell<Known> = const { std::cell::RefCell::new(vec![]) });
+    KNOWN.with_borrow_mut(|all| {
+        if let Some(b) = all.iter().find(|x| x.0 == (k, paint)) {
+            return b.1.clone();
+        }
+        let mut d = picture(k, 96, &paint, 0.0, 1.0);
+        d.bgra.as_chunks_mut::<4>().0.iter_mut().for_each(|v| (0..3).for_each(|i| v[i] = (v[i] as u32 * v[3] as u32 / 255) as u8));
+        let b = Bitmap::new(96, 96, d.bgra);
+        if all.len() > 120 {
+            all.clear();
+        }
+        all.push(((k, paint), b.clone()));
+        b
+    })
+}
 /// Four sets to choose from, each with what it looks like.
 pub const POINTERS: f32 = 92.0;
 pub fn pointers(ui: &mut Ui, r: Rect) {
+    if !ui.p.sees(r) {
+        return;
+    }
     let (st, c) = (ui.st, ui.c);
     let all = [("Windows", Pointer::Windows), ("White", Pointer::White), ("Black", Pointer::Black), ("Accent", Pointer::Accent)];
     for ((name, p), cell) in all.into_iter().zip(r.columns(all.len(), 8.0)) {
@@ -180,9 +201,7 @@ pub fn pointers(ui: &mut Ui, r: Rect) {
         match paint(st, p) {
             Some(paint) => {
                 for (k, x) in [(Shape::Arrow, -17.0), (Shape::Hand, 17.0)] {
-                    let mut d = picture(k, 96, &paint, 0.0, 1.0);
-                    d.bgra.as_chunks_mut::<4>().0.iter_mut().for_each(|v| (0..3).for_each(|i| v[i] = (v[i] as u32 * v[3] as u32 / 255) as u8));
-                    ui.p.image(&Bitmap::new(96, 96, d.bgra), rect(a.cx() + x - 17.0, a.cy() - 17.0, 34.0, 34.0), 0.0, 1.0);
+                    ui.p.image(&small(k, paint), rect(a.cx() + x - 17.0, a.cy() - 17.0, 34.0, 34.0), 0.0, 1.0);
                 }
             }
             None => ui.p.icon(g::MOUSE, a, 22.0, c.dim),
@@ -207,7 +226,9 @@ pub fn page(ui: &mut Ui, mut a: Rect) {
         all.cut_left(10.0);
         ui.p.fill(stage, round, c.track);
         ui.p.clip(stage);
-        preview(ui, stage.inset(16.0, 16.0), at, now);
+        if ui.p.sees(stage) {
+            preview(ui, stage.inset(16.0, 16.0), at, now);
+        }
         ui.p.unclip();
     }
     let mut designs = Design::ALL.iter();

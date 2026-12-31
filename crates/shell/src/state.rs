@@ -732,6 +732,8 @@ pub struct State {
     /// Where the desktop was clicked, and how it looked then.
     pub desk: Option<smooth_platform::desk::Click>,
     pub piece: Option<smooth_core::config::Island>,
+    /// The same, while the page for it is open.
+    pub marked: Option<smooth_core::config::Island>,
     pub mail: crate::post::Mail,
     pub phone: crate::phone::Phone,
     pub awake: bool,
@@ -989,6 +991,7 @@ impl State {
             led_to: None,
             desk: None,
             piece: None,
+            marked: None,
             mail: Default::default(),
             phone: Default::default(),
             awake: false,

@@ -132,6 +132,10 @@ pub fn pill_height(st: &State) -> f32 {
 pub fn draw(ui: &mut Ui, i: Island) {
     let (st, ctx) = (ui.st, ui.ctx);
     let (sh, upright, tall) = (ui.p.shared(), st.cfg.bar.edge_of(i).upright(), ui.p.area().h);
+    if st.marked == Some(i) {
+        let a = ui.p.area().inset(1.0, 1.0);
+        ui.out.ring = Some((a, super::radius(st, &What::Island(i), (ui.p.area().w, tall)) - 1.0));
+    }
     if let Some(whole) = whole(st, i) {
         let a = ui.p.area();
         let s = ui.spot(a, &whole.0, a.h.min(a.w) / 2.0, whole.1);

@@ -700,6 +700,7 @@ impl App {
             Grab::Window => self.drop_window(),
             Grab::Edge(..) => self.sized(),
             Grab::Sheet(..) => {
+                self.screens.iter_mut().for_each(|s| s.moved_sheet(&self.st));
                 // On another screen now: that one gets the keyboard and the pointer.
                 let there = self.shown.panel.as_ref().map(|p| p.monitor);
                 if let Some(k) = self.screens.iter().position(|s| Some(s.m.id) == there).filter(|k| *k != n) {
@@ -750,7 +751,8 @@ impl App {
                 self.st.sliding = false;
                 self.dirty |= topic::VIEW;
             }
-            Grab::Text(..) | Grab::Sheet(..) | Grab::Map(..) | Grab::Wheel(..) => {}
+            Grab::Sheet(..) => self.screens.iter_mut().for_each(|s| s.moved_sheet(&self.st)),
+            Grab::Text(..) | Grab::Map(..) | Grab::Wheel(..) => {}
         }
     }
 

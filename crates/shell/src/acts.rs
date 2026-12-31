@@ -797,8 +797,7 @@ impl App {
                 if let Some(i) = self.st.piece {
                     let mut b = self.st.cfg.bar.clone();
                     b.take_apart();
-                    // Only those at the same edge are neighbours.
-                    let seen: Vec<_> = b.order.iter().copied().filter(|x| crate::layout::there(&self.st, *x) && b.edge_of(*x) == b.edge_of(i)).collect();
+                    let seen: Vec<_> = b.order.iter().copied().filter(|x| crate::layout::there(&self.st, *x)).collect();
                     b.step(i, right, |x| seen.contains(&x));
                     self.set(|c| c.bar = b);
                     self.dirty |= topic::VIEW;

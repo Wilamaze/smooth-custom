@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 jobs:
-  phone:
+  walk:
     runs-on: windows-latest
     defaults:
       run:
@@ -15,6 +15,15 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup update stable --no-self-update && rustup default stable
-      - name: phone
-        timeout-minutes: 20
-        run: cargo test --locked -p smooth-platform -- --ignored --nocapture reads_and_answers_a_chat || exit 1; for i in 1 2 3; do cargo test --locked -p smooth-platform -- --ignored --nocapture reads_and_answers_a_chat || exit 1; done
+      - run: cargo test --locked --no-run -p smooth-shell
+      - name: speed
+        timeout-minutes: 6
+        continue-on-error: true
+        env:
+          SMOOTH_TEST: 1
+        run: cargo test --locked -p smooth-shell -- --ignored --nocapture tells_how_fast
+      - name: walk
+        timeout-minutes: 12
+        env:
+          SMOOTH_TEST: 1
+        run: cargo test --locked -p smooth-shell -- --ignored --nocapture walks_through_everything

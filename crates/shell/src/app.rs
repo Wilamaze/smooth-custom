@@ -119,6 +119,8 @@ pub enum Tick {
     Clean,
     Save,
     Restyle,
+    /// Other edges have a part of the bar now.
+    Reserve,
     Display,
     Trim,
     /// The second click of a double click on a tray icon did not come.
@@ -586,6 +588,11 @@ impl App {
         if std::mem::replace(&mut self.st.crowded, crowded) != crowded && self.st.cfg.bar.edge_of(Island::Pill).upright() {
             dirty |= topic::PILL;
         }
+        // The part that is chosen in the settings is marked on the bar itself.
+        let marked = self.st.piece.filter(|_| matches!(self.shown.panel.as_ref().map(|p| &p.what), Some(What::Settings(Page::Bar))));
+        if std::mem::replace(&mut self.st.marked, marked) != marked {
+            dirty = topic::ALL;
+        }
         // Once for every picture, however often the pointer has pulled at the map in between.
         let m = &mut self.st.map;
         if let Some(v) = m.view.filter(|v| m.drawn != Some(*v)) {
@@ -944,6 +951,7 @@ impl App {
             Tick::Clean => crate::update::clean(),
             Tick::Save => self.save(),
             Tick::Restyle => self.restyle(),
+            Tick::Reserve => self.reserve(),
             Tick::Display => self.rebuild(),
             Tick::Trim => {
                 if self.shown.panel.is_none() && self.shown.parked.is_none() {
@@ -2893,13 +2901,17 @@ impl App {
             }
             self.after(Tick::Restyle, 25);
         }
-        if was.general.size != now.general.size || was.bar.edge != now.bar.edge || was.bar.elsewhere != now.bar.elsewhere || was.bar.edges() != now.bar.edges() || was.bar.all_screens != now.bar.all_screens {
+        if was.general.size != now.general.size || was.bar.edge != now.bar.edge || was.bar.all_screens != now.bar.all_screens {
             let open = self.shown.panel.clone();
             self.start_over();
             // Stay in the settings while trying things out.
             if let Some(p) = open {
                 self.open(p.what, Some(p.monitor), None);
             }
+        }
+        // A bubble went to another edge: it glides there. Windows make room for it when somebody is done with that.
+        if was.bar.edge == now.bar.edge && was.bar.edges() != now.bar.edges() {
+            self.after(Tick::Reserve, 350);
         }
         let g = |c: &Config| {
             let g = &c.general;

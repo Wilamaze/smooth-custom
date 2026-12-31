@@ -569,19 +569,19 @@ impl<'u, 'a, 'p> List<'u, 'a, 'p> {
         if st.led_to == Some("Arrange") {
             self.ui.out.ring = Some((r, self.ui.round() * 0.88));
         }
+        let bubbles: Vec<Vec<Island>> = bar.bubbles().into_iter().map(|b| b.into_iter().filter(|i| crate::layout::there(st, *i)).collect::<Vec<_>>()).filter(|b| !b.is_empty()).collect();
         let mut a = r.inset(pad, 14.0);
         let mut head = a.cut_top(34.0);
         if st.cfg.bar.apart || !st.cfg.bar.elsewhere.is_empty() {
             self.ui.button(head.cut_right(70.0).center(70.0, 32.0), None, "Reset", Kind::Quiet, Act::Set(Rc::new(|c| c.bar.put_together())));
         }
         self.ui.text(picked.map_or("Arrange", part_name), head.cut_top(18.0), 13.5, if picked.is_some() { 600 } else { 400 }, c.text);
-        self.ui.text(if picked.is_some() { "Drag it on the bar, or move it here." } else { "Select a part to move it." }, head.cut_top(16.0), 12.0, 400, c.dim);
+        self.ui.text(if picked.is_none() { "Select a part to move it." } else if bar.whole { "It is marked on your bar, too." } else if picked.is_some_and(|i| bubbles.iter().any(|b| b.len() > 1 && b.contains(&i))) { "Its bubble moves along. Use the arrows to take it out." } else { "Drag it on the bar, or move it here." }, head.cut_top(16.0), 12.0, 400, c.dim);
         a.cut_top(12.0);
         let screen = a.cut_top(HIGH);
         let q = self.ui.small_round(40.0).max(8.0);
         self.ui.p.fill(screen, q, c.well);
         self.ui.p.stroke(screen, q, 1.0, c.line);
-        let bubbles: Vec<Vec<Island>> = bar.bubbles().into_iter().map(|b| b.into_iter().filter(|i| crate::layout::there(st, *i)).collect::<Vec<_>>()).filter(|b| !b.is_empty()).collect();
         let edges = bar.edges();
         for edge in &edges {
             let mine: Vec<&Vec<Island>> = bubbles.iter().filter(|b| bar.edge_of(b[0]) == *edge).collect();
@@ -620,7 +620,12 @@ impl<'u, 'a, 'p> List<'u, 'a, 'p> {
                     };
                     let w = long(b);
                     let round = self.ui.small_round(thick);
+                    let mine = picked.is_some_and(|i| b.contains(&i));
                     self.ui.plate(place(x, w, 0.0), round, c.raised);
+                    // What moves along with it.
+                    if mine {
+                        self.ui.p.stroke(place(x, w, 0.75), round - 0.75, 1.5, c.accent);
+                    }
                     for (k, i) in b.iter().enumerate() {
                         let p = place(x + 3.0 + k as f32 * cell, cell, 2.0);
                         let on = picked == Some(*i);
@@ -951,9 +956,7 @@ fn rows(l: &mut List, p: Page) {
             }
             l.pick("Spacing", "", picks!(bar.gap, bar.gap; "Small" => 4.0, "Default" => Bar::GAP, "Large" => 16.0, "Extra large" => 28.0));
             l.toggle("Separators", "Shows a thin line between bubbles.", bar.dividers, |c| c.bar.dividers ^= true);
-            if !upright {
-                l.toggle("Detached panels", "Panels open next to the bar, and icons stay in place.", bar.floating_panels, |c| c.bar.floating_panels ^= true);
-            }
+            l.toggle("Detached panels", "Panels open next to the bar. When off, a bubble grows into its panel.", bar.floating_panels, |c| c.bar.floating_panels ^= true);
             l.note("You can also drag a bubble on the bar itself, or across the screen to another side. Drag your apps by the Start button.");
             l.section("Displays");
             l.toggle("Show on all displays", "", bar.all_screens, |c| c.bar.all_screens ^= true);

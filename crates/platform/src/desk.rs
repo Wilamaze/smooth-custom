@@ -74,11 +74,13 @@ pub enum Do {
 /// Marks our own clicks.
 const OURS: usize = 0x5300_4445;
 static THREAD: AtomicU32 = AtomicU32::new(0);
-/// The click that was taken: still down, or let go already.
+/// The click that was taken: still down, let go already, or down and answered. The last one is still ours when it is
+/// let go: Windows would open its menu for that alone.
 static TAKEN: AtomicU8 = AtomicU8::new(NONE);
 const NONE: u8 = 0;
 const DOWN: u8 = 1;
 const UP: u8 = 2;
+const KEPT: u8 = 3;
 
 thread_local! {
     static ASK: Cell<Option<Sender<POINT>>> = const { Cell::new(None) };
@@ -110,7 +112,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                             return LRESULT(1);
                         }
                     }
-                } else if TAKEN.compare_exchange(DOWN, UP, Relaxed, Relaxed).is_ok() {
+                } else if TAKEN.compare_exchange(DOWN, UP, Relaxed, Relaxed).is_ok() || TAKEN.compare_exchange(KEPT, NONE, Relaxed, Relaxed).is_ok() {
                     return LRESULT(1);
                 }
             }
@@ -139,7 +141,9 @@ pub fn start(post: Post<Click>) {
         while let Ok(p) = asked.recv() {
             match ui.as_ref().is_some_and(|ui| empty(ui, p)) {
                 true => {
-                    TAKEN.store(NONE, Relaxed);
+                    if TAKEN.compare_exchange(DOWN, KEPT, Relaxed, Relaxed).is_err() {
+                        TAKEN.store(NONE, Relaxed);
+                    }
                     post(Click { x: p.x, y: p.y, look: look() });
                 }
                 false => give_back(),

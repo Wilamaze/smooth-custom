@@ -343,6 +343,10 @@ impl Page {
         })
     }
 
+    /// The edge of the screen it was painted for.
+    pub fn at_edge(&self) -> Edge {
+        self.edge
+    }
     fn drop_part(&self, v: &impl Interface) {
         if let Ok(v) = v.cast::<Visual>() {
             let _ = self.root.Children().and_then(|c| c.Remove(&v));
@@ -1103,6 +1107,11 @@ impl Surface {
         }
         self.rect = r;
         self.glass.move_to(self.shape(cx, r), spring)
+    }
+    /// The same, somewhere else.
+    pub fn place(&mut self, cx: &Cx, r: Rect) -> Result<()> {
+        self.rect = r;
+        self.glass.move_to(self.shape(cx, r), None)
     }
     /// Colours or sizes changed: start over, without a transition.
     pub fn redo(&mut self, cx: &Cx, style: &GlassStyle) -> Result<()> {

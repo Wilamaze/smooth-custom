@@ -89,7 +89,8 @@ fn along(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f3
         }
         room
     });
-    if let Some((i, s)) = grown.filter(|_| !edge.upright()) {
+    if let Some((i, s)) = grown {
+        let s = edge.turn(s);
         // A panel stays over its island: one in the middle opens to both sides, one further out towards its own side.
         let at = placed.iter().find(|p| p.kind == i).map_or(0.5, |p| (p.x + p.w / 2.0) / width.max(1.0));
         let hold = if at < 0.42 { 1.0 } else if at > 0.58 { 0.0 } else { 0.5 };
@@ -115,8 +116,8 @@ fn along(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f3
     let place = |p: Placed<Island>| {
         let rest = if p.kind == Island::Pill { bar::PILL_H } else { bar::H };
         let deep = match grown {
+            Some((i, s)) if i == p.kind => edge.turn(s).1,
             _ if edge.upright() => rest,
-            Some((i, s)) if i == p.kind => s.1,
             _ if p.kind == Island::Pill => bar::pill_height(st),
             _ => bar::H,
         };
@@ -126,7 +127,7 @@ fn along(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f3
     let mut out: Vec<_> = placed.into_iter().map(place).collect();
     // The pill of an upright bar lies down over the windows for what takes words, around its place in the column. So
     // nothing that it tells moves the others.
-    if let Some((_, r)) = out.iter_mut().find(|p| p.0 == Island::Pill && st.pill_lies()) {
+    if let Some((_, r)) = out.iter_mut().find(|p| p.0 == Island::Pill && st.pill_lies() && grown.is_none_or(|g| g.0 != Island::Pill)) {
         let (len, deep) = edge.turn(bar::size(st, sh, *ctx, Island::Pill));
         let at = (edge.seat(screen, *r).middle() - len / 2.0).round().clamp(MARGIN, (edge.turn(screen).0 - MARGIN - len).max(MARGIN));
         *r = edge.place(screen, Seat { at, len, off: MARGIN, deep });

@@ -1171,8 +1171,10 @@ fn walks_through_everything() {
     let was = w.rect(Slot::Bar(Island::Pill));
     for left in [true, false] {
         use smooth_core::config::Edge;
-        w.a.set(move |c| c.bar.edge = if left { Edge::Left } else { Edge::Right });
+        // Once with panels that come out of the bar, once with panels next to it.
+        w.a.set(move |c| (c.bar.edge, c.bar.floating_panels) = (if left { Edge::Left } else { Edge::Right }, !left));
         w.wait(700);
+        let at = |i: Island| if left { Slot::Bar(i) } else { Slot::Pop };
         let c = w.a.screens[0].ctx;
         for s in [APPS, STATUS, Slot::Bar(Island::Pill)] {
             w.fits(s);
@@ -1181,16 +1183,16 @@ fn walks_through_everything() {
         }
         let button = w.find(APPS, start);
         w.click(button);
-        same!(w, w.what(Slot::Pop), Some(What::Start));
+        same!(w, w.what(at(Island::Apps)), Some(What::Start));
         w.wait(300);
-        w.fits(Slot::Pop);
-        let (r, b) = (w.rect(Slot::Pop), w.rect(APPS));
-        ok!(w, if left { r.x >= b.right() } else { r.right() <= b.x }, "Start {r:?} covers the bar {b:?}");
+        w.fits(at(Island::Apps));
+        let (r, b) = (w.rect(at(Island::Apps)), w.rect(APPS));
+        ok!(w, if left { r.x < 20.0 && r.w > 300.0 } else { r.right() <= b.x }, "Start {r:?} covers the bar {b:?}");
         w.close();
-        for p in [What::Home, What::Quick(Quick::Main), What::Settings(Page::Bar)] {
+        for (p, own) in [(What::Home, Island::Pill), (What::Quick(Quick::Main), Island::Status), (What::Settings(Page::Bar), Island::Pill)] {
             w.a.act(Act::Open(p.clone()), w.a.keyboard());
             w.wait(400);
-            let slot = if matches!(p, What::Settings(_)) { Slot::Sheet } else { Slot::Pop };
+            let slot = if matches!(p, What::Settings(_)) { Slot::Sheet } else { at(own) };
             same!(w, w.what(slot), Some(p));
             w.fits(slot);
             if slot == Slot::Sheet {
@@ -1199,7 +1201,7 @@ fn walks_through_everything() {
             w.close();
         }
     }
-    w.a.set(|c| c.bar.edge = smooth_core::config::Edge::Bottom);
+    w.a.set(|c| (c.bar.edge, c.bar.floating_panels) = (smooth_core::config::Edge::Bottom, false));
     w.wait(700);
     same!(w, w.rect(Slot::Bar(Island::Pill)), was, "it did not come back");
 
@@ -1221,15 +1223,15 @@ fn walks_through_everything() {
         let c = w.a.screens[0].ctx;
         let (pill, status, apps) = (w.rect(Slot::Bar(Island::Pill)), w.rect(STATUS), w.rect(APPS));
         ok!(w, pill.y < 60.0 && status.x > c.w - 80.0 && apps.y > c.h - 100.0, "{pill:?} {status:?} {apps:?}");
-        for (what, at) in [(What::Home, pill), (What::Quick(Quick::Main), status)] {
+        for (what, own) in [(What::Home, Island::Pill), (What::Quick(Quick::Main), Island::Status)] {
             w.a.act(Act::Toggle(what.clone()), w.a.keyboard());
             w.wait(500);
-            let slot = [Slot::Pop, Slot::Bar(Island::Pill)].into_iter().find(|s| w.what(*s) == Some(what.clone()));
+            let slot = [Slot::Pop, Slot::Bar(own)].into_iter().find(|s| w.what(*s) == Some(what.clone()));
             ok!(w, slot.is_some(), "{what:?} did not open");
             if let Some(s) = slot {
                 w.fits(s);
                 let r = w.rect(s);
-                ok!(w, if what == What::Home { r.y < 80.0 } else { r.right() <= at.x }, "{what:?} {r:?} is not next to {at:?}");
+                ok!(w, if what == What::Home { r.y < 80.0 } else { r.right() > c.w - 80.0 }, "{what:?} {r:?} is not at its edge");
             }
             w.close();
         }
@@ -1310,11 +1312,16 @@ fn walks_through_everything() {
         if matches!(class.as_str(), "Progman" | "WorkerW") {
             smooth_platform::desk::start(w.a.link.post(crate::jobs::Msg::Desk));
             let click = |f| INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { dwFlags: f, ..Default::default() } } };
+            // As long as a hand holds it. Let go alone it must not get to Windows, which would open its own menu then.
             unsafe {
                 let _ = SetCursorPos(p.x, p.y);
-                SendInput(&[click(MOUSEEVENTF_RIGHTDOWN), click(MOUSEEVENTF_RIGHTUP)], size_of::<INPUT>() as i32);
+                SendInput(&[click(MOUSEEVENTF_RIGHTDOWN)], size_of::<INPUT>() as i32);
             }
-            w.wait(2500);
+            w.wait(400);
+            unsafe { SendInput(&[click(MOUSEEVENTF_RIGHTUP)], size_of::<INPUT>() as i32) };
+            w.wait(2100);
+            let other = unsafe { FindWindowW(windows::core::w!("#32768"), None) }.is_ok_and(|h| unsafe { IsWindowVisible(h) }.as_bool());
+            ok!(w, !other, "the menu of Windows is there as well");
             same!(w, w.what(Slot::Menu), Some(What::Menu(Menu::Desk(None))), "a click on the desktop does nothing");
             println!("the desktop: {:?}", w.a.st.desk);
             smooth_platform::desk::stop();
@@ -1370,5 +1377,42 @@ fn tells_how_fast_it_is() {
         }
         out += &format!("{name} {:.1}/{:.1} ms; ", v[0], v[1..].iter().sum::<f64>() / 3.0);
     }
+    w.a.open(What::Settings(Page::Look), None, None);
+    w.wait(700);
+    let time = |w: &mut Walk, n: usize, mut f: Box<dyn FnMut(&mut Walk, usize)>| {
+        let mut v = vec![];
+        for i in 0..n {
+            let t = Instant::now();
+            f(w, i);
+            w.a.settle();
+            v.push(t.elapsed().as_secs_f64() * 1000.0);
+            std::thread::sleep(Duration::from_millis(6));
+        }
+        v.sort_by(f64::total_cmp);
+        format!("{:.2}/{:.2} ms; ", v.iter().sum::<f64>() / n as f64, v[n * 9 / 10])
+    };
+    let s = w.rect(Slot::Sheet);
+    let grip = (s.x + 24.0, s.y + s.h - 6.0);
+    w.move_to(grip);
+    w.button(true, grip);
+    out += "settings: dragged ";
+    out += &time(&mut w, 60, Box::new(move |w, i| w.move_to((grip.0 + (i as f32 * 0.2).sin() * 60.0, grip.1 - i as f32))));
+    w.button(false, grip);
+    w.wait(300);
+    out += "a slider ";
+    out += &time(&mut w, 30, Box::new(|w, i| {
+        w.a.slide_to(&Slide::Round, 0.4 + 0.01 * i as f32);
+        w.wait(26);
+    }));
+    out += "painted again ";
+    out += &time(&mut w, 20, Box::new(|w, _| w.a.dirty |= topic::ALL));
+    w.close();
+    w.a.act(Act::Close, w.a.keyboard());
+    w.a.st.piece = Some(Island::Status);
+    out += "to another edge ";
+    out += &time(&mut w, 8, Box::new(|w, i| {
+        use smooth_core::config::Edge;
+        w.a.act(Act::PieceEdge([Edge::Top, Edge::Right, Edge::Left, Edge::Bottom][i % 4]), w.a.keyboard())
+    }));
     println!("::notice::{out}");
 }
