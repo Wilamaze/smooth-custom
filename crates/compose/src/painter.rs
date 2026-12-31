@@ -579,13 +579,22 @@ mod tests {
         unsafe { println!("{} {} {} {:?} {:?}", own.GetGamma(), own.GetEnhancedContrast(), own.GetGrayscaleEnhancedContrast(), own.GetRenderingMode(), own.GetClearTypeLevel()) };
         let with = |mode, fit, contrast| unsafe { d3.CreateCustomRenderingParams(own.GetGamma(), own.GetEnhancedContrast(), contrast, 0.0, own.GetPixelGeometry(), mode, fit) }.unwrap();
         let mut all = vec![];
-        for p in [None, Some(with(DWRITE_RENDERING_MODE1_NATURAL, DWRITE_GRID_FIT_MODE_DEFAULT, 1.0)), Some(with(DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC, DWRITE_GRID_FIT_MODE_ENABLED, 1.0)), Some(with(DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC, DWRITE_GRID_FIT_MODE_DISABLED, 1.0)), Some(with(DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC, DWRITE_GRID_FIT_MODE_ENABLED, 0.5)), Some(with(DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC, DWRITE_GRID_FIT_MODE_ENABLED, 2.0))] {
-            all.extend(gfx.offscreen(N, 200, 1.0, |q| unsafe {
-                match &p {
-                    None => q.dc.SetTextRenderingParams(None),
-                    Some(p) => q.dc.SetTextRenderingParams(p),
+        for (n, (gdi, more)) in [(false, 0), (false, 40), (false, 80), (true, 0), (true, 40), (true, 80)].into_iter().enumerate() {
+            let _ = (n, &with);
+            all.extend(gfx.offscreen(N, 200, 1.0, |p| unsafe {
+                p.dc.SetTextRenderingParams(None);
+                p.fill(p.area(), 0.0, Color::parse("#17181A").unwrap());
+                let b = p.brush(Color::WHITE.alpha(0.93)).unwrap();
+                for (i, (s, size, weight)) in [("Used in the greeting.", 12.0, 400), ("Language and interface size", 13.5, 400), ("Right-click the desktop to open the menu", 12.0, 400), ("Automatic", 13.0, 600), ("First day of the week 0123456789", 13.5, 400), ("Notifications", 13.5, 600)].into_iter().enumerate() {
+                    let sh = &gfx.shared;
+                    let f = sh.format(size, if weight == 400 { weight + more } else { weight }, Align::Left, false, false).unwrap();
+                    let u: Vec<u16> = s.encode_utf16().collect();
+                    let l = if gdi { sh.dwrite.CreateGdiCompatibleTextLayout(&u, &f, 500.0, 24.0, 1.0, None, true) } else { sh.dwrite.CreateTextLayout(&u, &f, 500.0, 24.0) }.unwrap();
+                    let mut m = DWRITE_TEXT_METRICS::default();
+                    l.GetMetrics(&mut m).unwrap();
+                    println!("{gdi} {more} {s}: {}", m.width);
+                    p.dc.DrawTextLayout(v2(12.0, 8.0 + i as f32 * 30.0), &l, &b, D2D1_DRAW_TEXT_OPTIONS_CLIP);
                 }
-                words(q)
             }).unwrap());
         }
         std::fs::write(std::env::temp_dir().join("letters.bin"), all).unwrap();
