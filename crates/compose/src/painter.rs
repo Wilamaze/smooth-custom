@@ -562,6 +562,9 @@ mod tests {
     #[test]
     #[ignore]
     fn small_letters_are_smooth() {
+        use windows::Win32::System::WinRT::*;
+        let queue = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
+        let _queue = unsafe { CreateDispatcherQueueController(queue) }.unwrap();
         let gfx = Gfx::new().unwrap();
         const N: u32 = 520;
         let words = |p: &mut Painter| {
