@@ -1,19 +1,19 @@
-# Smooth, modified
+# Gumdrop
 
 A taskbar, Start menu and Alt+Tab replacement for Windows 11.
 
-**This is an unofficial, modified copy of [Smooth by fursonek and contributors](https://github.com/fursonek/smooth).**
+**Gumdrop is an unofficial, modified copy of [Smooth by fursonek and contributors](https://github.com/fursonek/smooth).**
 It is not made or supported by them, so please don't report its problems there. It is based on their version 0.6.0; their
 own description is in [docs/ORIGINAL-README.md](docs/ORIGINAL-README.md).
 
 ## Install or update
 
-1. Download [Smooth.zip](https://github.com/Wilamaze/smooth-custom/releases/latest/download/Smooth.zip).
+1. Download [Gumdrop.zip](https://github.com/Wilamaze/smooth-custom/releases/latest/download/Gumdrop.zip).
 2. Right-click it and choose **Extract All**.
-3. Open the folder and double-click **Install or Update Smooth**.
+3. Open the folder and double-click **Install or Update Gumdrop**.
 4. Delete the zip and the folder.
 
-Settings are kept. After that, updates are under **Settings → About → Check for updates**.
+Settings are kept, also those from when it was called Smooth. After that, updates are under **Settings → About → Check for updates**.
 
 It needs Windows 11 on a 64-bit Intel or AMD PC. The program is not signed, so Windows may warn you. If your antivirus
 blocks it, leave it blocked and open an issue here.
@@ -22,10 +22,10 @@ blocks it, leave it blocked and open an issue here.
 
 **The bar**
 
-- Placed at the bottom, top, left, or right of the screen, with sections together, at the sides, or anywhere you drag them.
+- Separate bubbles or one connected bar. Every bubble can go to any side of the screen, and every part into any bubble.
 - Folders, the Recycle Bin, dividers, a power button, and more than ten widgets.
 - Icons that grow under the pointer, with unread counts and progress if you like.
-- Right-click menus with private windows, folders, and recent files. Files can be dropped on apps and folders.
+- Right-click menus with private windows, folders, and recent files, and a menu for the desktop. Files can be dropped on apps and folders.
 - Apps in groups like in a dock: pinned, open, and folders with the Recycle Bin at the end.
 
 **Panels**
@@ -34,8 +34,9 @@ blocks it, leave it blocked and open an issue here.
 - Quick settings with the buttons you choose, including night light, hotspot, airplane mode, and VPN.
 - A home panel as a list or in tiles, with music, a timer, to-dos, notifications, and your calendar.
 - Start with folders, an alphabetical list of apps, and search.
-- A mail panel for Gmail to read, search, answer, archive, and delete messages.
-- An iPhone panel with notifications, replies, recent chats, and a dialer, by way of Phone Link.
+- A mail panel for Gmail to read, search, answer, star, archive, and delete messages.
+- An iPhone panel by way of Phone Link: call and text your contacts by name, answer calls, and see your notifications.
+- Rounded pointers in white, black, or your accent color.
 - A weather map with rain, temperature, and wind, and shared calendars such as Apple Calendar.
 
 **Media and calls**
@@ -83,9 +84,15 @@ Updates are only checked when you click the button. Every version is explained u
 - With a Gmail account, which you add yourself, it keeps an encrypted connection to `imap.gmail.com` and sends your replies through
   `smtp.gmail.com`. The app password is in the Credential Manager of Windows. Messages stay in memory, pictures in them are never loaded,
   and links open in your browser only when you click them.
-- With the iPhone switched on, it starts Phone Link in the background and shows its notifications. A reply goes to Phone Link the way
-  Windows itself passes it on. With Messages switched on, it also moves the window of Phone Link off the screen and reads the chats there
-  as a screen reader does. It sends no key presses, changes nothing in Phone Link, and keeps all of this in memory only.
+- With the iPhone switched on, it starts Phone Link in the background, keeps its window out of sight, and shows its notifications. A reply
+  goes to Phone Link the way Windows itself passes it on. For calls, contacts, and messages it reads the window of Phone Link and presses
+  its buttons as a screen reader does. It sends no key presses and changes nothing in Phone Link itself. Contacts, recent calls, and the list
+  of chats are kept in a file that Windows encrypts for your account. Messages are not written down.
+- While it runs, it turns off the banners and sounds of Phone Link in the notification settings of Windows, and turns them on again when it
+  closes. This can be switched off.
+- With the menu for the desktop switched on, it notices right-clicks with the mouse. All other clicks are passed on as they are, and
+  nothing is written down. It is off during games and can be switched off.
+- If you choose one of its pointers, it replaces the pointers of Windows until it closes. If it is closed by force, they are put back too.
 - It goes online for the weather (Open-Meteo) once you search for a town, for calendar links you add, for mail once you add an account,
   and to GitHub when you check for updates. The town you search for and its coordinates go to Open-Meteo, and when
   you open the weather map also those of points on it, wherever you move it.

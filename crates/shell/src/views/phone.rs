@@ -1,11 +1,14 @@
-//! The iPhone panel: how it is connected, its notifications, recent chats and a keypad.
-use crate::phone::{from, PhoneTab, Told};
+//! The iPhone panel: how it is connected, whom one can call, recent chats, and its notifications.
+use crate::phone::{from, trouble as in_the_way, OnCall, PhoneTab, Told};
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
+use smooth_core::book::{initials, pretty, whole, Way};
 use smooth_core::config::Island;
+use smooth_core::phone::{Part, Problem};
 use smooth_core::{rect, Rect};
 use smooth_platform::notify::Note;
+use smooth_platform::phone::Stage;
 
 const PAD: f32 = 16.0;
 const WIDE: f32 = 400.0;
@@ -24,7 +27,7 @@ pub fn there(st: &State) -> bool {
 /// Which page of it is shown.
 pub fn page(st: &State) -> String {
     let p = &st.phone;
-    format!("{:?}{:?}", p.tab, p.chat.as_ref().map(|c| &c.0))
+    format!("{:?}{:?}{}{}", p.tab, p.chat.as_ref().map(|c| &c.0), p.writing, p.call.is_some())
 }
 
 /// How it is with the phone, in words, and whether that is well.
@@ -32,28 +35,32 @@ pub fn status(st: &State) -> (String, bool) {
     if st.net.bluetooth == Some(false) {
         return ("Bluetooth is off".into(), false);
     }
-    if !st.phone.state.running {
-        return ("Phone Link is not running".into(), false);
-    }
-    match st.iphone() {
-        None => ("iPhone not found".into(), false),
-        Some(d) if !d.connected => ("Not connected".into(), false),
-        Some(d) => (d.battery.map_or("Connected".into(), |b| format!("Connected  \u{b7}  {b}%")), true),
+    let battery = st.iphone().and_then(|d| d.battery);
+    let fine = || (battery.map_or("Connected".into(), |b| format!("Connected  \u{b7}  {b}%")), true);
+    match (st.phone.health.connected, st.iphone()) {
+        (Some(true), _) => fine(),
+        (Some(false), Some(d)) if d.connected => ("Reconnecting\u{2026}".into(), false),
+        (Some(false), _) => ("Disconnected".into(), false),
+        _ if !st.phone.state.running => ("Starting\u{2026}".into(), false),
+        (_, None) => ("iPhone not found".into(), false),
+        (_, Some(d)) if !d.connected => ("Disconnected".into(), false),
+        _ => fine(),
     }
 }
 fn tabs(st: &State) -> Vec<(PhoneTab, &'static str)> {
     let c = &st.cfg.phone;
-    [(PhoneTab::Notes, "Notifications", true), (PhoneTab::Chats, "Messages", c.chats), (PhoneTab::Dial, "Call", c.dial)].into_iter().filter(|t| t.2).map(|t| (t.0, t.1)).collect()
+    [(PhoneTab::Calls, "Calls", c.dial), (PhoneTab::Chats, "Messages", c.chats), (PhoneTab::Notes, "Notifications", true)].into_iter().filter(|t| t.2).map(|t| (t.0, t.1)).collect()
 }
 /// The page that is shown. One that was switched off is not.
 fn tab(st: &State) -> PhoneTab {
-    tabs(st).into_iter().map(|t| t.0).find(|t| *t == st.phone.tab).unwrap_or_default()
+    tabs(st).into_iter().map(|t| t.0).find(|t| *t == st.phone.tab).unwrap_or(PhoneTab::Notes)
 }
 
 /// Where one writes when nothing else is chosen.
 pub fn home_field(st: &State) -> Option<Field> {
     match tab(st) {
-        PhoneTab::Dial => Some(Field::PhoneNumber),
+        PhoneTab::Calls if st.phone.call.is_none() => Some(Field::PhoneFind),
+        PhoneTab::Chats if st.phone.writing => Some(Field::PhoneFind),
         PhoneTab::Chats if st.phone.chat.is_some() => Some(Field::PhoneReply),
         PhoneTab::Notes if st.phone.answer.is_some() => Some(Field::PhoneReply),
         _ => None,
@@ -65,7 +72,7 @@ pub fn draw(ui: &mut Ui) {
     let mut a = ui.p.area().inset(PAD, PAD);
     let mut h = a.cut_top(36.0);
     ui.icon_button(h.cut_right(30.0).center(30.0, 30.0), g::SETTINGS, "iPhone settings", Act::Open(What::Settings(Page::Phone)));
-    ui.icon_button(h.cut_right(32.0).center(30.0, 30.0), g::WINDOW, "Open Phone Link", Act::PhoneShow).tip = Some("Open Phone Link".into());
+    ui.icon_button(h.cut_right(32.0).center(30.0, 30.0), g::REFRESH, "Refresh", Act::PhoneLook).tip = Some("Refresh".into());
     if let Some(p) = st.phone.photos.as_ref().filter(|_| st.cfg.phone.photos) {
         ui.icon_button(h.cut_right(32.0).center(30.0, 30.0), g::PICTURE, "Recent photos", Act::Open(What::Files(p.clone()))).tip = Some("Recent photos".into());
     }
@@ -79,6 +86,9 @@ pub fn draw(ui: &mut Ui) {
     ui.p.circle(h.x + 4.0, h.y + 28.0, 3.4, if well { c.good } else { c.warn });
     ui.text(&how, rect(h.x + 14.0, h.y + 18.0, h.w - 14.0, 18.0), 12.0, 400, c.dim);
     a.cut_top(12.0);
+    if let Some(x) = in_the_way(st).filter(|_| st.phone.call.is_none()) {
+        hint(ui, &mut a, x);
+    }
     let all = tabs(st);
     if all.len() > 1 {
         let now = tab(st);
@@ -90,10 +100,38 @@ pub fn draw(ui: &mut Ui) {
         PhoneTab::Notes => notes(ui, a),
         PhoneTab::Chats => match &st.phone.chat {
             Some((who, said)) => chat(ui, a, who, said),
+            None if st.phone.writing => whom(ui, a),
             None => chats(ui, a),
         },
-        PhoneTab::Dial => dial(ui, a),
+        PhoneTab::Calls => match &st.phone.call {
+            Some(c) => on_call(ui, a, c),
+            None => people(ui, a),
+        },
     }
+}
+
+/// What is in the way, and the button that helps.
+fn hint(ui: &mut Ui, a: &mut Rect, x: Problem) {
+    let c = ui.c;
+    let side = 14.0;
+    let words = ui.p.shared().measure(x.help(), 12.0, 400, Some(a.w - 2.0 * side - 26.0)).1.ceil();
+    let r = a.cut_top(12.0 + 19.0 + words + 10.0 + 30.0 + 12.0);
+    a.cut_top(10.0);
+    ui.card(r);
+    let mut q = r.inset(side, 0.0);
+    q.cut_top(12.0);
+    ui.p.icon(g::INFO, rect(q.x, q.y + 1.0, 16.0, 17.0), 15.0, c.warn);
+    q.cut_left(26.0);
+    ui.text(x.title(), q.cut_top(19.0), 13.0, 600, c.text);
+    ui.para(x.help(), q.cut_top(words + 1.0), 12.0, c.dim);
+    q.cut_top(9.0);
+    let (label, act) = match x.fix() {
+        Some((label, to)) => (label, Act::Url(to.into())),
+        // Only for what nobody else can do.
+        None => ("Show Phone Link", Act::PhoneShow),
+    };
+    let w = ui.p.measure(label, 13.0, 600) + 28.0;
+    ui.button(q.cut_top(30.0).cut_left(w), None, label, Kind::Normal, act);
 }
 
 // Notifications.
@@ -115,9 +153,12 @@ fn notes(ui: &mut Ui, a: Rect) {
         return ui.empty(a, g::BELL, "Notifications can\u{2019}t be read", "Windows does not allow it on this PC.");
     }
     if st.phone_notes().next().is_none() {
-        let sub = if status(st).1 { "New notifications from your iPhone appear here." } else { "Check the connection in Phone Link." };
+        let sub = if status(st).1 { "New notifications from your iPhone appear here." } else { "They appear here once your iPhone is connected." };
         return ui.empty(a, g::BELL, "No notifications", sub);
     }
+    let mut a = a;
+    ui.button(a.cut_bottom(34.0), None, "Clear all", Kind::Normal, Act::PhoneClear);
+    a.cut_bottom(8.0);
     let sh = ui.p.shared();
     let tall: f32 = groups(st).iter().map(|x| HEAD + x.1.iter().map(|n| height(st, sh, n, a.w)).sum::<f32>()).sum();
     ui.out.body = Some((a, tall));
@@ -150,6 +191,8 @@ pub fn body(ui: &mut Ui) {
     let st = ui.st;
     match tab(st) {
         PhoneTab::Notes => note_list(ui),
+        PhoneTab::Calls if st.phone.call.is_none() => person_list(ui),
+        PhoneTab::Chats if st.phone.writing && st.phone.chat.is_none() => person_list(ui),
         PhoneTab::Chats if st.phone.chat.is_none() => chat_list(ui),
         _ => {}
     }
@@ -222,7 +265,7 @@ fn answer(ui: &mut Ui, mut q: Rect, n: &Note) {
     if how == Some(&Told::Handed) {
         ui.p.icon(g::CHECK, f.cut_left(16.0), 12.0, c.good);
         f.cut_left(6.0);
-        return ui.text("Passed to Phone Link", f, 12.5, 400, c.dim);
+        return ui.text("Sent to your iPhone", f, 12.5, 400, c.dim);
     }
     if !st.cfg.phone.answer {
         return;
@@ -251,9 +294,11 @@ fn trouble(ui: &mut Ui, a: Rect, title: &str, why: &str) {
     let mut b = a.cut_top(34.0).center(266.0, 34.0);
     ui.button(b.cut_left(129.0), None, "Try again", Kind::Normal, Act::PhoneLook);
     b.cut_left(8.0);
-    ui.button(b, None, "Open Phone Link", Kind::Normal, Act::PhoneShow);
+    ui.button(b, None, "Show Phone Link", Kind::Quiet, Act::PhoneShow);
 }
-fn chats(ui: &mut Ui, a: Rect) {
+fn chats(ui: &mut Ui, mut a: Rect) {
+    ui.button(a.cut_bottom(34.0), Some(g::EDIT), "New message", Kind::Normal, Act::PhoneNew);
+    a.cut_bottom(8.0);
     match &ui.st.phone.threads {
         None => ui.empty(a, g::CHAT, "Loading your messages\u{2026}", "This can take a few seconds."),
         Some(Err(why)) => trouble(ui, a, "Messages can\u{2019}t be shown", why),
@@ -284,6 +329,11 @@ fn chat(ui: &mut Ui, mut a: Rect, who: &str, said: &Option<Result<Vec<smooth_cor
     ui.icon_button(h.cut_right(30.0).center(30.0, 30.0), g::REFRESH, "Refresh", Act::PhoneLook).tip = Some("Refresh".into());
     ui.text(who, h, 14.0, 600, c.text);
     a.cut_top(8.0);
+    if let Some(n) = st.phone.to.as_ref().filter(|_| matches!(said, Some(Ok(v)) if v.is_empty())) {
+        let mut b = a;
+        b.cut_bottom(FIELD);
+        ui.empty(b, g::CHAT, "New message", &if n == who { String::new() } else { pretty(n) });
+    }
     let said = match said {
         None => return ui.empty(a, g::CHAT, "Loading\u{2026}", ""),
         Some(Err(why)) => return trouble(ui, a, "This chat can\u{2019}t be shown", why),
@@ -326,25 +376,272 @@ fn chat(ui: &mut Ui, mut a: Rect, who: &str, said: &Option<Result<Vec<smooth_cor
 
 // Calls.
 
-fn dial(ui: &mut Ui, a: Rect) {
+const LINE: f32 = 58.0;
+const MORE: f32 = 36.0;
+const STAR_H: f32 = 86.0;
+/// A round picture with the first letters: the phone does not hand out others.
+fn face(ui: &mut Ui, r: Rect, name: &str) {
     let c = ui.c;
-    let mut a = a.center(252.0, 392.0f32.min(a.h));
-    ui.field(a.cut_top(40.0), Field::PhoneNumber, "Phone number", None, 15.0);
-    a.cut_top(12.0);
-    let foot = a.cut_bottom(36.0);
-    ui.p.text("Calls open in Phone Link, where you can mute and hang up.", foot, smooth_compose::TextStyle { size: 12.0, weight: 400, align: smooth_compose::Align::Center, color: c.dim, wrap: true });
-    a.cut_bottom(10.0);
-    let ready = smooth_core::phone::number(ui.st.draft(Field::PhoneNumber)).is_some();
-    ui.button(a.cut_bottom(40.0), Some(g::CALL), "Call", if ready { Kind::Primary } else { Kind::Normal }, Act::PhoneCall);
-    a.cut_bottom(12.0);
-    let (w, h) = (a.w / 3.0, (a.h / 4.0).min(58.0));
-    for (i, k) in "123456789+0".chars().enumerate() {
-        let r = rect(a.x + (i % 3) as f32 * w, a.y + (i / 3) as f32 * h, w, h).inset(4.0, 4.0);
-        ui.p.fill(r, ui.lit_round(12.0), c.track);
-        ui.center(&k.to_string(), r, 17.0, 600, c.text);
-        ui.spot(r, &k.to_string(), ui.lit_round(12.0), Act::PhoneKey(k));
+    ui.p.fill(r, r.h / 2.0, c.accent.mix(c.track, 0.72));
+    if name.is_empty() {
+        ui.p.icon(g::PERSON, r, r.h * 0.42, c.text);
+    } else {
+        ui.center(&initials(name), r, r.h * 0.36, 600, c.text);
     }
-    let r = rect(a.x + 2.0 * w, a.y + 3.0 * h, w, h).inset(4.0, 4.0);
-    ui.p.icon(g::ERASE, r, 17.0, c.dim);
-    ui.spot(r, "Delete the last digit", ui.lit_round(12.0), Act::PhoneKey('\u{8}'));
+}
+fn finder(ui: &mut Ui, a: &mut Rect) -> bool {
+    ui.field(a.cut_top(38.0), Field::PhoneFind, "Name or number", Some(g::SEARCH), 14.0);
+    a.cut_top(10.0);
+    !ui.st.draft(Field::PhoneFind).trim().is_empty()
+}
+/// How far down the lines of what was found reach. The chosen one can have several numbers.
+fn found_height(st: &State) -> f32 {
+    let p = &st.phone;
+    let more = p.hits.get(p.pick).and_then(|m| p.book.people.get(m.at)).is_some_and(|x| x.lines.len() > 1);
+    p.hits.len() as f32 * LINE + if more { MORE } else { 0.0 }
+}
+fn people(ui: &mut Ui, mut a: Rect) {
+    let st = ui.st;
+    let p = &st.phone;
+    let typed = finder(ui, &mut a);
+    if let Some(why) = &p.failed {
+        let c = ui.c;
+        let words = format!("The call was not placed. {why}.");
+        let h = ui.p.shared().measure(&words, 12.5, 400, Some(a.w - 6.0)).1.ceil();
+        ui.para(&words, rect(a.x + 3.0, a.y, a.w - 6.0, h), 12.5, c.bad);
+        a.cut_top(h + 8.0);
+    }
+    if typed {
+        return found(ui, a);
+    }
+    let stars = p.book.stars(smooth_platform::util::now()).len().min(8);
+    if stars == 0 && p.book.calls.is_empty() {
+        let sub = if p.reading { "Your contacts are being loaded. You can search already." } else { "Type a name or a number and press Enter to call." };
+        return ui.empty(a, g::CALL, "Call from your PC", sub);
+    }
+    let tall = if stars > 0 { HEAD + (stars as f32 / 4.0).ceil() * STAR_H } else { 0.0 } + if p.book.calls.is_empty() { 0.0 } else { HEAD + p.book.calls.len() as f32 * LINE };
+    ui.out.body = Some((a, tall));
+}
+fn found(ui: &mut Ui, mut a: Rect) {
+    let st = ui.st;
+    let p = &st.phone;
+    if !p.hits.is_empty() {
+        ui.out.body = Some((a, found_height(st)));
+        return;
+    }
+    match whole(st.draft(Field::PhoneFind)) {
+        Some(n) => {
+            let r = a.cut_top(LINE).inset(0.0, 3.0);
+            person(ui, r, &Row { name: "", title: &pretty(&n), sub: "Not in your contacts", number: &n, warn: false, on: true });
+        }
+        None if p.reading => ui.empty(a, g::PERSON, "Still loading your contacts", "This happens once and takes a few minutes."),
+        None => ui.empty(a, g::PERSON, "No one found", "Check the spelling, or enter a full number."),
+    }
+}
+/// To whom a new message goes.
+fn whom(ui: &mut Ui, mut a: Rect) {
+    let c = ui.c;
+    let mut h = a.cut_top(30.0);
+    ui.icon_button(h.cut_left(32.0).center(30.0, 30.0), g::BACK, "Back to all messages", Act::PhoneChat(None));
+    ui.text("New message", h, 14.0, 600, c.text);
+    a.cut_top(8.0);
+    if finder(ui, &mut a) {
+        found(ui, a);
+    } else {
+        ui.empty(a, g::CHAT, "To whom?", "Type a name or a number.");
+    }
+}
+/// One line: who it is, and what one can do.
+struct Row<'a> {
+    name: &'a str,
+    title: &'a str,
+    sub: &'a str,
+    number: &'a str,
+    /// A call that was missed.
+    warn: bool,
+    /// It is the chosen one.
+    on: bool,
+}
+fn person(ui: &mut Ui, r: Rect, x: &Row) {
+    let (st, c) = (ui.st, ui.c);
+    if x.on {
+        ui.p.fill(r, ui.round(), c.raised);
+    } else {
+        ui.card(r);
+    }
+    let side = ui.side(r.h, 10.0);
+    let mut q = r.inset(side, 0.0);
+    face(ui, q.cut_left(36.0).center(36.0, 36.0), x.name);
+    q.cut_left(11.0);
+    let new = st.phone.writing;
+    let who = if x.name.is_empty() { pretty(x.number) } else { x.name.to_string() };
+    let mut all = vec![];
+    if !x.number.is_empty() && st.cfg.phone.dial && !new {
+        all.push((g::CALL, format!("Call {who}"), Act::PhoneCall(x.name.into(), x.number.into()), x.on));
+    }
+    if !x.number.is_empty() && st.cfg.phone.chats {
+        all.push((g::CHAT, format!("Message {who}"), Act::PhoneSay(x.name.into(), x.number.into()), x.on && new));
+    }
+    for (glyph, label, act, main) in all {
+        let b = q.cut_right(36.0).center(34.0, 34.0);
+        q.cut_right(4.0);
+        ui.p.fill(b, 17.0, if main { c.accent } else { c.track });
+        ui.p.icon(glyph, b, 14.0, if main { c.on_accent } else { c.text });
+        ui.spot(b, &label, 17.0, act).tip = Some(label.clone());
+    }
+    q.cut_right(4.0);
+    ui.text(x.title, rect(q.x, r.y + r.h / 2.0 - 19.0, q.w, 20.0), 13.5, 600, if x.warn { c.bad } else { c.text });
+    ui.text(x.sub, rect(q.x, r.y + r.h / 2.0 + 1.0, q.w, 18.0), 12.0, 400, c.dim);
+}
+fn person_list(ui: &mut Ui) {
+    let (st, c) = (ui.st, ui.c);
+    let p = &st.phone;
+    let mut a = ui.p.area();
+    if !st.draft(Field::PhoneFind).trim().is_empty() {
+        for (i, m) in p.hits.iter().enumerate() {
+            let Some(x) = p.book.people.get(m.at) else { continue };
+            let on = i == p.pick;
+            let r = a.cut_top(LINE).inset(0.0, 3.0);
+            let l = x.best();
+            let sub = match (l, x.company.as_str()) {
+                (Some(l), "") if l.label.is_empty() => pretty(&l.number),
+                (Some(l), "") => format!("{}  \u{b7}  {}", capital(&l.label), pretty(&l.number)),
+                (Some(l), firm) => format!("{firm}  \u{b7}  {}", pretty(&l.number)),
+                _ => String::new(),
+            };
+            person(ui, r, &Row { name: &x.name, title: &x.name, sub: &sub, number: l.map_or("", |l| &l.number), warn: false, on });
+            // Behind the name.
+            let side = ui.side(r.h, 10.0) + 47.0;
+            let room = r.w - side - ui.side(r.h, 10.0) - 88.0 - 24.0;
+            let w = ui.p.measure(&x.name, 13.5, 600).min(room);
+            starred(ui, rect(r.x + side + w + 3.0, r.cy() - 20.0, 22.0, 22.0), x.star, &x.name);
+            if on && x.lines.len() > 1 {
+                let now = l.map(|l| l.number.clone());
+                let name = |l: &smooth_core::book::Line| if l.label.is_empty() { pretty(&l.number) } else { capital(&l.label) };
+                let items: Vec<(String, bool, Act)> = x.lines.iter().take(4).map(|l| (name(l), now.as_ref() == Some(&l.number), Act::PhoneLine(x.name.clone(), l.number.clone()))).collect();
+                ui.segments(a.cut_top(MORE).inset(0.0, 2.0), &items);
+            }
+        }
+        return;
+    }
+    let stars = p.book.stars(smooth_platform::util::now());
+    if !stars.is_empty() {
+        ui.text("Favorites", a.cut_top(HEAD).inset(3.0, 0.0), 12.0, 600, c.dim);
+        for row in stars[..stars.len().min(8)].chunks(4) {
+            let r = a.cut_top(STAR_H);
+            for (x, cell) in row.iter().zip(r.columns(4, 4.0)) {
+                let Some(l) = x.best() else { continue };
+                face(ui, rect(cell.cx() - 25.0, cell.y + 4.0, 50.0, 50.0), &x.name);
+                ui.center(x.name.split_whitespace().next().unwrap_or(&x.name), rect(cell.x, cell.y + 58.0, cell.w, 18.0), 12.0, 400, c.text);
+                ui.spot(cell, &format!("Call {}", x.name), 14.0, Act::PhoneCall(x.name.clone(), l.number.clone())).tip = Some(format!("Call {}", x.name));
+            }
+        }
+    }
+    if p.book.calls.is_empty() {
+        return;
+    }
+    ui.text("Recent", a.cut_top(HEAD).inset(3.0, 0.0), 12.0, 600, c.dim);
+    for x in &p.book.calls {
+        let r = a.cut_top(LINE).inset(0.0, 3.0);
+        let title = if x.name.is_empty() { pretty(&x.number) } else { x.name.clone() };
+        let how = match x.way {
+            Way::Out => "Outgoing",
+            Way::In => "Incoming",
+            Way::Missed => "Missed",
+        };
+        // Without a number, that of the contact is meant.
+        let own = p.book.person(&x.name).and_then(|p| p.best()).map_or("", |l| &l.number);
+        person(ui, r, &Row { name: &x.name, title: &title, sub: &format!("{how}  \u{b7}  {}", super::home::ago(st, x.at)), number: if x.number.is_empty() { own } else { &x.number }, warn: x.way == Way::Missed, on: false });
+    }
+}
+fn capital(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
+}
+fn starred(ui: &mut Ui, r: Rect, on: bool, name: &str) {
+    let c = ui.c;
+    ui.p.icon(if on { g::STARRED } else { g::STAR }, r, 11.5, if on { c.warn } else { c.faint });
+    let label = if on { "Remove from favorites" } else { "Add to favorites" };
+    ui.spot(r, &format!("{label}: {name}"), 10.0, Act::PhoneStar(name.into())).tip = Some(label.into());
+}
+
+/// How a call is going, in a word or as a time.
+pub fn going(c: &OnCall) -> String {
+    match c.live.stage {
+        Stage::Asked | Stage::Rings => "Calling\u{2026}".into(),
+        Stage::On(s) => smooth_core::date::countdown(s as i64),
+        Stage::Unsure => "Not confirmed".into(),
+        Stage::Over => "Call ended".into(),
+    }
+}
+fn on_call(ui: &mut Ui, a: Rect, o: &OnCall) {
+    let c = ui.c;
+    let mut a = a.inset(0.0, 4.0);
+    let who = if !o.name.is_empty() { o.name.clone() } else if !o.number.is_empty() { pretty(&o.number) } else { "On a call".into() };
+    if !o.keys {
+        a.cut_top(14.0);
+        face(ui, a.cut_top(84.0).center(84.0, 84.0), &o.name);
+        a.cut_top(14.0);
+    }
+    ui.center(&who, a.cut_top(28.0), 19.0, 600, c.text);
+    let label = ui.st.phone.book.person(&o.name).and_then(|p| p.lines.iter().find(|l| l.number == o.number)).map_or(String::new(), |l| capital(&l.label));
+    let sub = [label, if o.name.is_empty() { String::new() } else { pretty(&o.number) }].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("  \u{b7}  ");
+    if !sub.is_empty() {
+        ui.center(&sub, a.cut_top(20.0), 12.5, 400, c.dim);
+    }
+    a.cut_top(6.0);
+    let on = matches!(o.live.stage, Stage::On(_));
+    let words = if o.keys && !o.typed.is_empty() { o.typed.clone() } else { going(o) };
+    ui.center(&words, a.cut_top(24.0), 15.0, 600, if on { c.good } else if o.live.stage == Stage::Unsure { c.warn } else { c.dim });
+    let more = match (&o.note, o.live.stage) {
+        (Some(n), _) => Some(format!("{n}.")),
+        (_, Stage::Unsure) => Some("No call can be seen. Check your iPhone before you call again.".to_string()),
+        _ => None,
+    };
+    if let Some(m) = more {
+        a.cut_top(4.0);
+        ui.p.text(&m, a.cut_top(34.0), smooth_compose::TextStyle { size: 12.0, weight: 400, align: smooth_compose::Align::Center, color: c.dim, wrap: true });
+    }
+    let has = |p: Part| o.live.can.contains(&p);
+    let mut all: Vec<(char, &str, Act, bool)> = vec![];
+    if has(Part::Unmute) {
+        all.push((g::MIC, "Unmute", Act::PhoneHold(Part::Unmute), true));
+    } else if has(Part::Mute) {
+        all.push((g::MIC, "Mute", Act::PhoneHold(Part::Mute), false));
+    }
+    if on {
+        all.push((g::KEYBOARD, "Keypad", Act::PhoneKeys, o.keys));
+    }
+    if has(Part::Move) {
+        all.push((g::PHONE, "To iPhone", Act::PhoneHold(Part::Move), false));
+    }
+    let lost = o.live.stage == Stage::Unsure;
+    a.cut_bottom(8.0);
+    let foot = a.cut_bottom(80.0);
+    let n = all.len() + 1;
+    for (i, cell) in foot.center((n as f32 * 82.0).min(foot.w), 80.0).columns(n, 0.0).into_iter().enumerate() {
+        let b = rect(cell.cx() - 27.0, cell.y, 54.0, 54.0);
+        let (glyph, name, act, lit, bad) = match all.get(i) {
+            Some((glyph, name, act, lit)) => (*glyph, *name, act.clone(), *lit, false),
+            None => (if lost { g::CLOSE } else { g::HANG_UP }, if lost { "Close" } else if on { "End" } else { "Cancel" }, Act::PhoneHold(Part::End), false, !lost),
+        };
+        ui.p.fill(b, 27.0, if bad { c.bad } else if lit { c.accent } else { c.track });
+        ui.p.icon(glyph, b, 20.0, if bad { smooth_core::color::Color::WHITE } else if lit { c.on_accent } else { c.text });
+        ui.center(name, rect(cell.x, cell.y + 59.0, cell.w, 18.0), 12.0, 400, c.dim);
+        ui.spot(b, name, 27.0, act);
+    }
+    if !o.keys {
+        return;
+    }
+    a.cut_top(10.0);
+    a.cut_bottom(12.0);
+    let pad = a.center(216.0, a.h.min(216.0));
+    let (w, h) = (pad.w / 3.0, pad.h / 4.0);
+    for (i, k) in "123456789*0#".chars().enumerate() {
+        let r = rect(pad.x + (i % 3) as f32 * w, pad.y + (i / 3) as f32 * h, w, h).inset(4.0, 4.0);
+        let q = ui.small_round(r.h);
+        ui.p.fill(r, q, c.track);
+        ui.center(&k.to_string(), r, 17.0, 600, c.text);
+        ui.spot(r, &k.to_string(), q, Act::PhoneKey(k));
+    }
 }

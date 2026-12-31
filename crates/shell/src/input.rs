@@ -1368,7 +1368,8 @@ impl App {
             Field::Line => self.note_typed(),
             Field::NoteFind => self.dirty |= topic::LISTS,
             Field::Reply => self.dirty |= topic::MAIL,
-            Field::PhoneReply | Field::PhoneNumber => self.dirty |= topic::PHONE,
+            Field::PhoneReply => self.dirty |= topic::PHONE,
+            Field::PhoneFind => self.phone_typed(),
             // Emptied, it shows the inbox again.
             Field::MailFind if self.st.draft(f).trim().is_empty() => {
                 self.st.mail.found = None;
@@ -1396,7 +1397,7 @@ impl App {
             VK_ESCAPE if menu => return self.close_menu(),
             VK_ESCAPE => {
                 match self.st.field {
-                    Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips | Field::Settings | Field::MailFind) => {
+                    Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips | Field::Settings | Field::MailFind | Field::PhoneFind) => {
                         self.st.drafts.insert(f, TextBox::default());
                         self.dirty |= topic::EDIT;
                         self.edited(f);
@@ -1412,6 +1413,7 @@ impl App {
                             self.act(a, self.keyboard());
                         }
                     }
+                    _ if self.panel() == Some(&crate::views::phone::PANEL) && self.st.phone.writing => self.act(Act::PhoneChat(None), self.keyboard()),
                     _ if self.panel() == Some(&crate::views::phone::PANEL) && (self.st.phone.chat.is_some() || self.st.phone.answer.is_some()) => {
                         let a = if self.st.phone.chat.is_some() { Act::PhoneChat(None) } else { Act::PhoneAnswer(None) };
                         self.act(a, self.keyboard());
@@ -1443,6 +1445,15 @@ impl App {
                 if n > 0 {
                     self.st.selected = (self.st.selected + if k == VK_UP { n - 1 } else { 1 }) % n;
                     self.dirty |= topic::SEARCH;
+                }
+                return;
+            }
+            VK_UP | VK_DOWN if !menu && self.focus.is_none() && self.st.field == Some(Field::PhoneFind) => {
+                let p = &mut self.st.phone;
+                if !p.hits.is_empty() {
+                    let n = p.hits.len();
+                    p.pick = (p.pick + if k == VK_UP { n - 1 } else { 1 }) % n;
+                    self.dirty |= topic::PHONE | topic::SIZE;
                 }
                 return;
             }

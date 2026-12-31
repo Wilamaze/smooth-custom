@@ -214,6 +214,142 @@ pub fn number(s: &str) -> Option<String> {
     (3..=16).contains(&d.len()).then(|| format!("{}{d}", if plus { "+" } else { "" })).filter(|n| !n.contains(['*', '#']))
 }
 
+/// Something in the window of Phone Link that can be pressed or written into, as far as it has to do with calls.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    /// Where a name or a number is typed.
+    Search,
+    Dial,
+    End,
+    Mute,
+    Unmute,
+    /// The call goes on at the phone.
+    Move,
+    Keypad,
+    Answer,
+    Decline,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sort {
+    Edit,
+    Button,
+}
+/// What a control is for. Its name for programs comes first, for it does not depend on the language. Anything that is not
+/// surely one of these is `None`.
+pub fn part(sort: Sort, id: &str, name: &str) -> Option<Part> {
+    let id: String = id.to_lowercase().chars().filter(char::is_ascii_alphabetic).collect();
+    let name = clean(name).to_lowercase();
+    let name = name.trim_end_matches(['.', '\u{2026}']).trim();
+    let is = |all: &[&str]| all.contains(&name);
+    // Two of them that say the opposite must never be mixed up, so whole words only.
+    let called = |all: &[&str]| all.iter().any(|w| id == format!("{w}button") || id == *w || id == format!("{w}togglebutton") || id == format!("{w}btn"));
+    if sort == Sort::Edit {
+        let fits = is(&["search contacts", "search your contacts", "search contacts or dial", "phone number", "enter a phone number", "enter a name or number", "search for a contact", "name or number"]);
+        return (fits || ["contactsearch", "searchcontact", "dialpadinput", "phonenumber", "dialertextbox", "callsearch"].iter().any(|w| id.contains(w))).then_some(Part::Search);
+    }
+    Some(match () {
+        _ if called(&["dial", "call", "placecall", "makecall", "startcall", "dialpadcall"]) || is(&["dial", "call", "place call", "make a call", "start call", "make call"]) => Part::Dial,
+        _ if called(&["endcall", "hangup", "hangupcall", "end"]) || is(&["end call", "hang up", "end", "end the call"]) => Part::End,
+        _ if called(&["unmute", "unmutecall"]) || is(&["unmute", "unmute call", "unmute microphone", "turn on microphone"]) => Part::Unmute,
+        // One button for both says in its name what it would do.
+        _ if is(&["mute", "mute call", "mute microphone", "turn off microphone"]) => Part::Mute,
+        _ if called(&["mute", "mutecall"]) => Part::Mute,
+        _ if called(&["transfercall", "transfer", "usemobiledevice", "transfertophone"]) || is(&["use mobile device", "use phone", "use iphone", "transfer to phone", "transfer to mobile device", "transfer to iphone", "transfer call", "transfer to mobile", "switch to phone"]) => Part::Move,
+        _ if called(&["dialpad", "keypad", "showdialpad", "showkeypad"]) || is(&["dial pad", "keypad", "dialpad", "show dial pad", "show keypad", "open dial pad"]) => Part::Keypad,
+        _ if called(&["answer", "accept", "answercall", "acceptcall"]) || is(&["answer", "accept", "answer call", "accept call"]) => Part::Answer,
+        _ if called(&["decline", "reject", "declinecall", "rejectcall"]) || is(&["decline", "reject", "decline call", "reject call", "ignore"]) => Part::Decline,
+        _ => return None,
+    })
+}
+/// How long a call has lasted, from `0:05` or `1:02:33`. As long as nobody has answered there is no such thing.
+pub fn lasted(s: &str) -> Option<u32> {
+    let s = clean(s);
+    let v: Vec<&str> = s.split(':').collect();
+    let ok = (2..=3).contains(&v.len()) && v.iter().enumerate().all(|(i, p)| !p.is_empty() && p.len() <= 2 && (i == 0 || p.len() == 2) && p.chars().all(|c| c.is_ascii_digit()));
+    ok.then(|| v.iter().fold(0, |a, p| a * 60 + p.parse::<u32>().unwrap_or(0)))
+}
+/// `(301) 555-0134 (Mobile)` below a name in a list: the number and what kind it is.
+pub fn kind(s: &str) -> Option<(String, String)> {
+    let s = clean(s);
+    let (n, k) = match s.rsplit_once('(') {
+        Some((n, k)) if s.ends_with(')') && k.chars().any(char::is_alphabetic) => (n.trim(), k.trim_end_matches(')').trim()),
+        _ => (s.as_str(), ""),
+    };
+    Some((number(n)?, k.to_lowercase()))
+}
+
+/// What is in the way, in words that help.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Problem {
+    /// Windows does not let apps make calls.
+    Privacy,
+    Bluetooth,
+    Away,
+    /// Windows wants an update first.
+    Update,
+    Contacts,
+    Alerts,
+    /// Another program has the phone for calls.
+    Taken,
+    /// There is no phone yet, or it has to be set up again.
+    Pair,
+    SignIn,
+}
+impl Problem {
+    pub fn title(self) -> &'static str {
+        match self {
+            Problem::Privacy => "Windows is blocking phone calls",
+            Problem::Bluetooth => "Bluetooth is off",
+            Problem::Away => "Your iPhone is out of reach",
+            Problem::Update => "Windows needs an update",
+            Problem::Contacts => "Your contacts aren\u{2019}t shared",
+            Problem::Alerts => "Notifications aren\u{2019}t shared",
+            Problem::Taken => "Another app uses your iPhone for calls",
+            Problem::Pair => "Your iPhone isn\u{2019}t paired",
+            Problem::SignIn => "Sign in is needed",
+        }
+    }
+    pub fn help(self) -> &'static str {
+        match self {
+            Problem::Privacy => "Turn on Phone call access and Let apps make phone calls.",
+            Problem::Bluetooth => "Turn on Bluetooth on this PC.",
+            Problem::Away => "Bring it closer and check that Bluetooth is on.",
+            Problem::Update => "Calls work again after the update. Messages may keep working.",
+            Problem::Contacts => "On your iPhone, open Settings, Bluetooth, tap the info button next to this PC, and turn on Sync Contacts.",
+            Problem::Alerts => "On your iPhone, open Settings, Bluetooth, tap the info button next to this PC, and turn on Show Notifications.",
+            Problem::Taken => "Remove other apps that connect to your iPhone, then refresh.",
+            Problem::Pair => "Pair it once. After that everything happens here.",
+            Problem::SignIn => "Sign in once with your Microsoft account.",
+        }
+    }
+    /// What the button says, and the page of Windows it opens. Nothing: only Phone Link itself can help.
+    pub fn fix(self) -> Option<(&'static str, &'static str)> {
+        match self {
+            Problem::Privacy => Some(("Open privacy settings", "ms-settings:privacy-phonecalls")),
+            Problem::Bluetooth | Problem::Away | Problem::Contacts | Problem::Alerts | Problem::Taken => Some(("Open Bluetooth settings", "ms-settings:bluetooth")),
+            Problem::Update => Some(("Open Windows Update", "ms-settings:windowsupdate")),
+            Problem::Pair | Problem::SignIn => None,
+        }
+    }
+}
+/// What a text in the window of Phone Link means. `None`: nothing that is known.
+pub fn problem(s: &str) -> Option<Problem> {
+    let s = clean(s).to_lowercase();
+    let has = |w: &str| s.contains(w);
+    Some(match () {
+        _ if has("windows version needs an update") || has("windows needs an update") || has("update windows") => Problem::Update,
+        _ if has("already set") && has("another app") => Problem::Taken,
+        _ if has("sync contacts") || has("access to your contacts") || has("contacts permission") => Problem::Contacts,
+        _ if has("show notifications") => Problem::Alerts,
+        _ if has("phone call access") || has("let apps make phone calls") => Problem::Privacy,
+        _ if has("bluetooth is turned on") || has("turn on bluetooth") || has("bluetooth is off") => Problem::Bluetooth,
+        _ if has("use your mobile device from your pc") || has("pair your") || has("link your mobile device") || has("add a new device") => Problem::Pair,
+        _ if has("sign in") && s.len() < 80 => Problem::SignIn,
+        _ if has("able to connect to your mobile device") || has("unable to connect") || has("not connected to your") || s == "disconnected" => Problem::Away,
+        _ => return None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -268,5 +404,42 @@ mod tests {
         for bad in ["", "12", "Ann", "*#06#", "555;ext=1", "tel:555"] {
             assert_eq!(number(bad), None, "{bad}");
         }
+    }
+    #[test]
+    fn controls_of_a_call() {
+        use super::{part, Part, Sort};
+        let b = |id: &str, n: &str| part(Sort::Button, id, n);
+        for (id, n, is) in [
+            ("DialButton", "", Part::Dial), ("", "Call", Part::Dial), ("EndCallButton", "", Part::End), ("", "Hang up", Part::End), ("HangUpButton", "End call", Part::End),
+            ("MuteButton", "Mute", Part::Mute), ("MuteButton", "Unmute", Part::Unmute), ("", "Use mobile device", Part::Move), ("", "Keypad", Part::Keypad), ("AnswerButton", "", Part::Answer), ("", "Decline", Part::Decline),
+        ] {
+            assert_eq!(b(id, n), Some(is), "{id} {n}");
+        }
+        // Close, but not it.
+        for (id, n) in [("CallsNavButton", "Calls (Ctrl+2). No unread items"), ("", "Call Ann Miller"), ("", "Calls"), ("VideoCallButton", "Video call"), ("", "Muted chats"), ("CallHistoryButton", ""), ("SendMessageButton", "Send"), ("", ""), ("", "Endless")] {
+            assert_eq!(b(id, n), None, "{id} {n}");
+        }
+        assert_eq!(part(Sort::Edit, "", "Search contacts"), Some(Part::Search));
+        assert_eq!(part(Sort::Edit, "InputTextBox", "Send a message"), None);
+        assert_eq!((lasted("0:05"), lasted("1:02:33"), lasted("4:21 PM"), lasted("Calling\u{2026}"), lasted("0:5")), (Some(5), Some(3753), None, None, None));
+        assert_eq!(kind("(301) 555-0134 (Mobile)"), Some(("3015550134".into(), "mobile".into())));
+        assert_eq!(kind("+49 30 5550134"), Some(("+49305550134".into(), "".into())));
+        assert_eq!((kind("(301) 555-0134"), kind("Ann")), (Some(("3015550134".into(), "".into())), None));
+    }
+    #[test]
+    fn errors_in_words_that_help() {
+        use super::{problem, Problem};
+        for (s, is) in [
+            ("Have you already set a mobile device up with another app?", Problem::Taken),
+            ("We weren't able to connect to your mobile device. Your Windows version needs an update.", Problem::Update),
+            ("Disconnected. Check that Bluetooth is turned on and click Refresh", Problem::Bluetooth),
+            ("Use your mobile device from your PC", Problem::Pair),
+            ("Disconnected", Problem::Away),
+            ("Turn on Sync Contacts on your iPhone", Problem::Contacts),
+        ] {
+            assert_eq!(problem(s), Some(is), "{s}");
+        }
+        assert_eq!((problem("Connected"), problem("Ann: can you sign in for me at the front desk of the building that we talked about yesterday evening?"), problem("")), (None, None, None));
+        assert!([Problem::Privacy, Problem::Update, Problem::Contacts].iter().all(|p| p.fix().is_some_and(|f| f.1.starts_with("ms-settings:")) && p.help().ends_with('.')));
     }
 }

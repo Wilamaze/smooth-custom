@@ -85,7 +85,7 @@ fn about(p: Page) -> &'static str {
         Page::Keys => "Keyboard, Alt+Tab, and window tools",
         Page::Feeds => "Location, units, and shared calendars",
         Page::Mail => "Gmail account and notifications",
-        Page::Phone => "Notifications, messages, and calls through Phone Link",
+        Page::Phone => "Calls, messages, and notifications",
         Page::Ai => "Usage limits of your AI plans",
         Page::Privacy => "What stays on this PC and what goes online",
         Page::Story => "What changed in each version",
@@ -197,6 +197,8 @@ struct List<'u, 'a, 'p> {
     /// How far from the side of a card its words begin, and how far from its first and last edge: more, the rounder it is.
     pad: f32,
     lip: f32,
+    /// How much more room the control of the next row takes.
+    taller: f32,
 }
 
 type Pick<'x> = (&'x str, bool, Change);
@@ -206,7 +208,7 @@ impl<'u, 'a, 'p> List<'u, 'a, 'p> {
         let find = query(ui.st);
         let q = ui.round() * 0.88;
         let (pad, lip) = (ROW_PAD.max(q * 0.72).round(), ((q - 16.0) * 0.3).max(0.0).round());
-        List { ui, a, dry, find, page: "", part: String::new(), told: false, card: None, cards: vec![], pad, lip }
+        List { ui, a, dry, find, page: "", part: String::new(), told: false, card: None, cards: vec![], pad, lip, taller: 0.0 }
     }
     /// The rows of a page, or of every page those that somebody is looking for.
     fn all(&mut self, p: Page) {
@@ -298,7 +300,7 @@ impl<'u, 'a, 'p> List<'u, 'a, 'p> {
         let first = self.card.is_none();
         let lip = if first { self.lip } else { 0.0 };
         self.a.cut_top(lip);
-        let r = self.a.cut_top(words + if below { 42.0 } else { 0.0 });
+        let r = self.a.cut_top(words + if below { 42.0 + self.taller } else { 0.0 });
         let all = self.card.get_or_insert(rect(r.x, r.y - lip, r.w, 0.0));
         all.h = r.bottom() - all.y;
         if self.dry {
@@ -362,6 +364,48 @@ impl<'u, 'a, 'p> List<'u, 'a, 'p> {
         self.ui.segments(r, items);
         // Whoever cannot see the row hears which one it is.
         self.ui.out.spots[from..].iter_mut().for_each(|s| s.detail = title.into());
+    }
+    /// Several things in one row, each on or off by itself. In more than one line when there are many.
+    fn many(&mut self, title: &str, sub: &str, items: &[Pick]) {
+        const LINE: f32 = 34.0;
+        let w = items.iter().map(|i| self.ui.p.measure(i.0, 12.5, 600)).fold(0.0, f32::max) + 26.0;
+        let inner = self.a.w - 2.0 * self.pad;
+        let across = ((inner / w) as usize).clamp(1, items.len());
+        if across == items.len() {
+            let from = self.ui.out.spots.len();
+            self.pick(title, sub, items);
+            self.ui.out.spots[from..].iter_mut().zip(items).for_each(|(s, i)| s.role = Role::Toggle(i.1));
+            return;
+        }
+        // As even as it gets: six are three and three, not five and one.
+        let lines = items.len().div_ceil(across);
+        let across = items.len().div_ceil(lines);
+        let labels = items.iter().map(|i| i.0).collect::<Vec<_>>().join(" ");
+        self.taller = (LINE + 6.0) * (lines - 1) as f32;
+        let q = self.place(title, sub, inner, true, &labels);
+        self.taller = 0.0;
+        let Some(q) = q.map(|r| r.inset(self.pad, 0.0)) else { return };
+        for (n, part) in items.chunks(across).enumerate() {
+            let r = rect(q.x, q.y + 1.0 + (LINE + 6.0) * n as f32, q.w * part.len() as f32 / across as f32, LINE);
+            let from = self.ui.out.spots.len();
+            self.ui.segments(r, &part.iter().map(|(l, on, f)| (l.to_string(), *on, Act::Set(f.clone()))).collect::<Vec<_>>());
+            for (s, i) in self.ui.out.spots[from..].iter_mut().zip(part) {
+                (s.role, s.detail) = (Role::Toggle(i.1), title.into());
+            }
+        }
+    }
+    /// A few buttons next to each other.
+    fn buttons(&mut self, title: &str, sub: &str, items: &[(&str, Act)]) {
+        const GAP: f32 = 6.0;
+        let w: Vec<f32> = items.iter().map(|i| self.ui.p.measure(i.0, 13.0, 600) + 28.0).collect();
+        let all = w.iter().sum::<f32>() + GAP * (items.len() - 1) as f32;
+        let labels = items.iter().map(|i| i.0).collect::<Vec<_>>().join(" ");
+        let Some(q) = self.place(title, sub, all, false, &labels).map(|r| r.inset(self.pad, 0.0)) else { return };
+        let mut x = q.right() - all;
+        for ((label, act), w) in items.iter().zip(w) {
+            self.ui.button(rect(x, q.cy() - 16.0, w, 32.0), None, label, Kind::Normal, act.clone()).detail = title.into();
+            x += w + GAP;
+        }
     }
     /// A version and what it brought. Closed it is only a line.
     fn version(&mut self, i: usize, v: &crate::story::Version) {
@@ -522,6 +566,9 @@ impl<'u, 'a, 'p> List<'u, 'a, 'p> {
         let Some(r) = self.block("Layout, arrange bubbles, move settings, power, weather, clock, music, apps to the top, bottom, left, right", HIGH + 74.0 + ctl) else { return };
         let (c, pad) = (self.ui.c, self.pad);
         self.ui.plate(r, self.ui.round() * 0.88, c.card);
+        if st.led_to == Some("Arrange") {
+            self.ui.out.ring = Some((r, self.ui.round() * 0.88));
+        }
         let mut a = r.inset(pad, 14.0);
         let mut head = a.cut_top(34.0);
         if st.cfg.bar.apart || !st.cfg.bar.elsewhere.is_empty() {
@@ -757,8 +804,10 @@ fn rows(l: &mut List, p: Page) {
             l.switch("Keep this PC awake", "Prevents sleep until you turn this off or quit Gumdrop.", st.awake, Act::Awake);
             l.section("Volume");
             l.pick("Volume step", "How much each key press or scroll changes the volume.", picks!(cfg.general.step, general.step; "1%" => 1, "2%" => 2, "5%" => 5, "10%" => 10));
-            l.toggle("Scroll on the bar", "Changes the system volume over the clock, and the music volume over the song.", cfg.general.wheel, |c| c.general.wheel ^= true);
-            l.toggle("Scroll on an app", "Changes the volume of that app only.", cfg.tools.wheel, |c| c.tools.wheel ^= true);
+            l.many("Scroll to change volume", "Over the clock for the PC, over the song for music, or over an app for that app only.", &[
+                ("On the bar", cfg.general.wheel, Rc::new(|c| c.general.wheel ^= true)),
+                ("On an app", cfg.tools.wheel, Rc::new(|c| c.tools.wheel ^= true)),
+            ]);
             l.section("Backup and reset");
             l.button("Export settings", "Saves a file to Downloads. It includes your calendar links, so keep it private.", "Export", Act::Export);
             l.button("Import settings", "Replaces your current settings with a saved file.", "Import", Act::Import);
@@ -951,83 +1000,83 @@ fn rows(l: &mut List, p: Page) {
                 let color = l.ui.c.text;
                 l.ui.right(&format!("{} px", size as u32), rect(q.right() - 58.0, q.y, 58.0, q.h), 12.5, 400, color);
             }
-            l.toggle("Magnification", "Icons grow under the pointer.", bar.magnify, |c| c.bar.magnify ^= true);
+            let wave = |w: Option<Wave>| -> Change {
+                Rc::new(move |c| {
+                    c.bar.magnify = w.is_some();
+                    c.bar.wave = w.unwrap_or(c.bar.wave);
+                })
+            };
+            let now = bar.magnify.then_some(bar.wave);
+            let ways = [(tr("Off"), None), ("Narrow", Some(Wave::Narrow)), ("Default", Some(Wave::Normal)), ("Wide", Some(Wave::Wide)), ("Flat", Some(Wave::Flat))];
+            l.pick("Magnification", "Icons grow under the pointer, together with those next to them.", &ways.map(|(n, w)| -> Pick { (n, now == w, wave(w)) }));
             if bar.magnify {
-                l.pick("Magnification range", "How many neighboring icons grow as well.", picks!(bar.wave, bar.wave; "Narrow" => Wave::Narrow, "Default" => Wave::Normal, "Wide" => Wave::Wide, "Flat" => Wave::Flat));
                 l.toggle("Expand the bar", if bar.magnify_bar { "The bar grows to fit magnified icons." } else { "Magnified icons stay within the bar." }, bar.magnify_bar, |c| c.bar.magnify_bar ^= true);
             }
-            l.toggle("App names", "Shows the name when you point at an icon.", bar.labels, |c| c.bar.labels ^= true);
-            l.toggle("Window previews", "Shows open windows when you point at an app.", bar.previews, |c| c.bar.previews ^= true);
+            l.many("When you point at an app", "", &[("Show its name", bar.labels, Rc::new(|c| c.bar.labels ^= true)), ("Preview windows", bar.previews, Rc::new(|c| c.bar.previews ^= true))]);
             l.toggle("Badges and progress", "Shows unread counts and the progress of downloads and file transfers.", bar.badges, |c| c.bar.badges ^= true);
+            l.switch("Group apps", "Pinned apps first, then other open apps, then folders, with a line between them. Drag an app over the line to pin or unpin it.", bar.grouped, Act::Group);
+            l.section("Mouse");
             l.toggle("Quick actions", "Right-click an app for options such as a private window or recent files.", bar.jumps, |c| c.bar.jumps ^= true);
-            l.toggle("Middle-click to close", "Closes all windows of an app. When off, a middle-click opens a new window.", bar.middle_click_closes, |c| c.bar.middle_click_closes ^= true);
-            l.toggle("Drop files on apps", "Opens files in the app, or copies them when you drop them on a folder.", bar.drop_files, |c| c.bar.drop_files ^= true);
-            l.toggle("Drag to remove", "Drag an app away from the bar to unpin it.", bar.drag_off, |c| c.bar.drag_off ^= true);
+            l.pick("Middle-click an app", "", picks!(bar.middle_click_closes, bar.middle_click_closes; "New window" => false, "Close its windows" => true));
+            l.many("Drag and drop", "Drop a file on an app to open it, or drag an app away from the bar to unpin it.", &[
+                ("Open files", bar.drop_files, Rc::new(|c| c.bar.drop_files ^= true)),
+                ("Unpin apps", bar.drag_off, Rc::new(|c| c.bar.drag_off ^= true)),
+            ]);
             for id in &bar.hidden_apps {
                 let k = id.clone();
                 l.button(&st.app_name(id), "Hidden from the bar.", "Show", Act::Set(Rc::new(move |c| c.bar.hidden_apps.retain(|x| *x != k))));
             }
-            l.section("Groups");
-            l.switch("Group apps", "Shows pinned apps first, then other open apps, then folders and the Recycle Bin, with a line between each group. Drag an open app over the line to pin or unpin it.", bar.grouped, Act::Group);
-            l.section("Buttons and folders");
-            l.toggle("Search button", "", bar.search, |c| c.bar.search ^= true);
-            l.toggle("Task View button", "Shows all open windows and virtual desktops.", bar.task_view, |c| c.bar.task_view ^= true);
-            let bin = smooth_core::tasks::BIN.to_string();
-            let on = st.pins().contains(&bin);
-            l.switch("Recycle Bin", "Click to open it, or drop files on it to delete them.", on, if on { Act::Unpin(bin) } else { Act::Pin(bin) });
-            l.button("Folder", "Shows the newest files in a folder with one click.", "Add", Act::FolderPin);
-            l.button("Divider", "Adds a thin line between apps.", "Add", Act::LinePin);
-            l.button("Spacer", "Adds an empty space between apps.", "Add", Act::SpacePin);
-            l.note("Drag these to reorder them. Right-click one to remove it.");
-            l.section("Clock and music");
-            l.toggle("Date", "", cfg.general.date, |c| c.general.date ^= true);
-            l.toggle(tr("Weather"), if cfg.weather.town.is_some() { "" } else { "Choose a location under Weather & Calendar first." }, bar.sky, |c| {
-                c.bar.sky ^= true;
-                c.bar.settle();
-            });
-            l.toggle("Settings button", "", bar.cog, |c| {
-                c.bar.cog ^= true;
-                c.bar.settle();
-            });
-            l.toggle("Power button", "Lock, sleep, restart, or shut down.", bar.power, |c| {
-                c.bar.power ^= true;
-                c.bar.settle();
-            });
+            l.section("Buttons");
+            l.many("Next to the apps", "", &[("Search", bar.search, Rc::new(|c| c.bar.search ^= true)), ("Task View", bar.task_view, Rc::new(|c| c.bar.task_view ^= true))]);
+            let settled = |f: fn(&mut Config)| -> Change {
+                Rc::new(move |c| {
+                    f(c);
+                    c.bar.settle();
+                })
+            };
+            l.many("Next to the clock", if bar.sky && cfg.weather.town.is_none() { "Choose a location under Weather & Calendar to see the weather." } else { "" }, &[
+                ("Date", cfg.general.date, Rc::new(|c| c.general.date ^= true)),
+                (tr("Weather"), bar.sky, settled(|c| c.bar.sky ^= true)),
+                ("Settings", bar.cog, settled(|c| c.bar.cog ^= true)),
+                ("Power", bar.power, settled(|c| c.bar.power ^= true)),
+            ]);
             if !bar.apart {
                 l.toggle("Separate clock", "Shows the clock and the quick settings icons as two sections.", bar.own_clock, |c| {
                     c.bar.own_clock ^= true;
                     c.bar.settle();
                 });
             }
-            l.toggle("Mini player", "Shows playback controls when you point at the song.", bar.player, |c| c.bar.player ^= true);
+            let bin = smooth_core::tasks::BIN.to_string();
+            let on = st.pins().contains(&bin);
+            l.switch("Recycle Bin", "Click to open it, or drop files on it to delete them.", on, if on { Act::Unpin(bin) } else { Act::Pin(bin) });
+            l.buttons("Add to your apps", "Drag it to where you want it. Right-click it to remove it.", &[("Folder", Act::FolderPin), ("Divider", Act::LinePin), ("Spacer", Act::SpacePin)]);
             l.section("Quick settings");
             l.button("Buttons", "Choose which buttons appear in quick settings.", "Edit", Act::Choosing);
-            l.toggle("Vertical sliders", "Shows volume and brightness as tall sliders.", bar.upright, |c| c.bar.upright ^= true);
+            l.pick("Sliders", "Volume and brightness.", picks!(bar.upright, bar.upright; "Horizontal" => false, "Vertical" => true));
             l.section("Widgets");
-            for i in Island::ALL.iter().copied().filter(|i| !i.fixed() && !i.piece() && !i.comes_and_goes() && !matches!(i, Island::Tray | Island::Github)) {
-                let on = bar.order.contains(&i);
-                l.switch(island_name(i), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));
-                if i == Island::Disk && on {
-                    l.pick("Disk information", "", picks!(bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
-                }
+            let all = Island::ALL.iter().copied().filter(|i| !i.fixed() && !i.piece() && !i.comes_and_goes() && !matches!(i, Island::Tray | Island::Github));
+            let each: Vec<Pick> = all
+                .map(|i| {
+                    let on = bar.order.contains(&i);
+                    let turn: Change = Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) });
+                    (island_name(i), on, turn)
+                })
+                .collect();
+            l.many("Show on the bar", "", &each);
+            if bar.order.contains(&Island::Disk) {
+                l.pick("Disk information", "", picks!(bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
             }
-            l.section("Shown when active");
-            l.toggle("Discord calls", "Mute, deafen, and adjust the volume during a call.", bar.calls, |c| {
-                c.bar.calls ^= true;
-                c.bar.settle();
-            });
+            l.many("Shown when active", "These appear on the bar only while there is something to show.", &[
+                ("Discord calls", bar.calls, settled(|c| c.bar.calls ^= true)),
+                ("Downloads", bar.downloads, settled(|c| c.bar.downloads ^= true)),
+                (tr("Notifications"), bar.alerts, settled(|c| c.bar.alerts ^= true)),
+            ]);
+            l.section("Music and calls");
+            l.toggle("Mini player", "Shows playback controls when you point at the song.", bar.player, |c| c.bar.player ^= true);
             if bar.calls {
-                l.toggle("Voice activity", "Shows when you or others are speaking.", bar.call_bars, |c| c.bar.call_bars ^= true);
+                l.toggle("Voice activity", "Shows when you or others are speaking in a Discord call.", bar.call_bars, |c| c.bar.call_bars ^= true);
                 l.field("Discord mute shortcut", "Only needed if the mute button does not respond. Enter the shortcut set in Discord under Keybinds.", Field::CallKeys, "Ctrl+Shift+M");
             }
-            l.toggle("Downloads", "Shows progress for your Downloads folder and Steam.", bar.downloads, |c| {
-                c.bar.downloads ^= true;
-                c.bar.settle();
-            });
-            l.toggle(tr("Notifications"), "Shows recent senders and the number of notifications.", bar.alerts, |c| {
-                c.bar.alerts ^= true;
-                c.bar.settle();
-            });
             let icons = super::quick::tray(st);
             if !icons.is_empty() {
                 l.section(tr("Tray icons"));
@@ -1039,8 +1088,7 @@ fn rows(l: &mut List, p: Page) {
         }
         Page::Home => {
             l.section("Start menu");
-            l.toggle(tr("Show all apps"), "Lists every app alphabetically below your folders.", cfg.search.all_apps, |c| c.search.all_apps ^= true);
-            l.toggle(tr("Show recent files"), "", cfg.search.recent, |c| c.search.recent ^= true);
+            l.many("Show below your folders", "", &[(tr("All apps"), cfg.search.all_apps, Rc::new(|c| c.search.all_apps ^= true)), ("Recent files", cfg.search.recent, Rc::new(|c| c.search.recent ^= true))]);
             l.section(tr("Search"));
             l.pick(
                 "Search engine",
@@ -1052,39 +1100,47 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Home panel"));
             l.pick("Layout", if cfg.home.tiles { "Shows the timer, to-do list, system status, and week side by side." } else { "Shows sections one below another." }, picks!(cfg.home.tiles, home.tiles; "List" => false, "Tiles" => true));
             l.pick("Open music in", if cfg.home.apart { "Clicking the song opens a separate music panel with a large cover and app volumes." } else { "Clicking the song opens the home panel." }, picks!(cfg.home.apart, home.apart; "Home panel" => false, "Music panel" => true));
-            l.toggle(tr("Music"), "", cfg.home.media, |c| c.home.media ^= true);
+            l.many("Show", "", &[
+                (tr("Music"), cfg.home.media, Rc::new(|c| c.home.media ^= true)),
+                ("Timer", cfg.home.timer, Rc::new(|c| c.home.timer ^= true)),
+                (tr("Stash"), cfg.home.stash, Rc::new(|c| c.home.stash ^= true)),
+                ("To-do list", cfg.home.todo, Rc::new(|c| c.home.todo ^= true)),
+                (tr("Notifications"), cfg.home.notifications, Rc::new(|c| c.home.notifications ^= true)),
+                (tr("Calendar"), cfg.home.calendar, Rc::new(|c| c.home.calendar ^= true)),
+            ]);
             if cfg.home.media {
                 l.toggle("Tint the player", "Uses the color of the album cover as its background.", cfg.home.tinted, |c| c.home.tinted ^= true);
             }
-            l.toggle(tr("Timer and focus"), "", cfg.home.timer, |c| c.home.timer ^= true);
             if cfg.home.timer {
                 l.pick("Focus length", "In minutes.", picks!(cfg.home.focus_minutes, home.focus_minutes; "15" => 15, "25" => 25, "45" => 45, "60" => 60, "90" => 90));
             }
-            l.toggle(tr("Stash"), "Keeps text, pictures, and files you recently copied.", cfg.home.stash, |c| c.home.stash ^= true);
-            l.toggle("To-do list", "", cfg.home.todo, |c| c.home.todo ^= true);
-            l.toggle(tr("Notifications"), "", cfg.home.notifications, |c| c.home.notifications ^= true);
-            l.toggle(tr("Calendar"), "", cfg.home.calendar, |c| c.home.calendar ^= true);
         }
         Page::Alerts => {
             l.section("Notifications");
             l.toggle(tr("Do not disturb"), "Notifications stay silent and are kept in the home panel.", cfg.alerts.do_not_disturb, |c| c.alerts.do_not_disturb ^= true);
-            l.toggle("Show notifications", "Shows new notifications briefly as they arrive.", cfg.alerts.in_pill, |c| c.alerts.in_pill ^= true);
+            let at = cfg.alerts.in_pill.then_some(cfg.alerts.corner);
+            let to = |w: Option<bool>| -> Change {
+                Rc::new(move |c| {
+                    c.alerts.in_pill = w.is_some();
+                    c.alerts.corner = w.unwrap_or(c.alerts.corner);
+                })
+            };
+            let how = match at {
+                Some(true) => "They slide in with a ring that shows the time left.",
+                Some(false) => "They appear on the bar.",
+                None => "They are only kept in the home panel.",
+            };
+            l.pick("Show notifications", how, &[("On the bar", Some(false)), ("In a corner", Some(true)), (tr("Off"), None)].map(|(n, w)| -> Pick { (n, at == w, to(w)) }));
             if cfg.alerts.in_pill {
-                l.pick("Position", if cfg.alerts.corner { "Notifications slide in with a ring that shows the time left." } else { "Notifications appear on the bar." }, picks!(cfg.alerts.corner, alerts.corner; "On the bar" => false, "Screen corner" => true));
+                l.pick("Duration", "", picks!(cfg.alerts.seconds, alerts.seconds; tr("4 s") => 4, tr("6 s") => 6, tr("10 s") => 10, tr("20 s") => 20));
                 l.toggle("Hide Windows banners", "Prevents duplicates. Calls, alarms, and reminders still appear.", cfg.alerts.only_ours, |c| c.alerts.only_ours ^= true);
             }
             l.toggle("Silence while sharing your screen", "Also applies to screen recordings and projectors.", cfg.alerts.quiet_shared, |c| c.alerts.quiet_shared ^= true);
-            l.pick("Duration", "", picks!(cfg.alerts.seconds, alerts.seconds; tr("4 s") => 4, tr("6 s") => 6, tr("10 s") => 10, tr("20 s") => 20));
-            l.section("Also show");
-            l.toggle("Sign-in codes", "Copy a code from a message with one click.", cfg.alerts.codes, |c| c.alerts.codes ^= true);
-            l.toggle(tr("Screenshots"), "Drag a new screenshot from the bar into any app.", cfg.alerts.shots, |c| c.alerts.shots ^= true);
-            l.toggle("Finished downloads", "Open a download from the bar, or drag it into any app.", cfg.alerts.finished, |c| c.alerts.finished ^= true);
-            l.section("T3 Code");
-            l.pick(
-                "Agent status",
-                if st.found.t3.is_some() { "Shows on the bar when an agent needs you." } else { "T3 Code is not installed on this PC." },
-                picks!(cfg.alerts.agents, alerts.agents; tr("Off") => Agents::Off, tr("When needed") => Agents::Needed, "Always" => Agents::All),
-            );
+            l.many("Also show", "Copy a code with one click, or drag a new file from the bar into any app.", &[
+                ("Sign-in codes", cfg.alerts.codes, Rc::new(|c| c.alerts.codes ^= true)),
+                (tr("Screenshots"), cfg.alerts.shots, Rc::new(|c| c.alerts.shots ^= true)),
+                ("Downloads", cfg.alerts.finished, Rc::new(|c| c.alerts.finished ^= true)),
+            ]);
             l.section("App notifications");
             for id in &cfg.alerts.muted {
                 let k = id.clone();
@@ -1146,7 +1202,12 @@ fn rows(l: &mut List, p: Page) {
             match st.found.t3 {
                 Some(n) => {
                     let sub = format!("{}.", plural(n as u64, "account with limits", "accounts with limits"));
-                    l.toggle("T3 Code", &sub, cfg.ai.t3, |c| c.ai.t3 ^= true)
+                    l.toggle("T3 Code", &sub, cfg.ai.t3, |c| c.ai.t3 ^= true);
+                    l.pick(
+                        "Agent status",
+                        "Shows on the bar when an agent of T3 Code needs you.",
+                        picks!(cfg.alerts.agents, alerts.agents; tr("Off") => Agents::Off, tr("When needed") => Agents::Needed, "Always" => Agents::All),
+                    );
                 }
                 None => {
                     l.row("T3 Code", "Not installed on this PC.", 0.0);
@@ -1252,49 +1313,51 @@ fn rows(l: &mut List, p: Page) {
         Page::Phone => {
             let p = &cfg.phone;
             let there = st.apps.iter().any(|a| smooth_core::phone::is(&a.id));
-            l.section("Phone Link");
+            l.section("Connection");
             if !there {
-                l.button("Get Phone Link", "Gumdrop reaches your iPhone through Phone Link, which was not found on this PC.", "Open Store", Act::Url(super::phone::STORE.into()));
+                l.button("Get Phone Link", "Windows connects to an iPhone through this free app. It works in the background, and you won\u{2019}t see it.", "Open Store", Act::Url(super::phone::STORE.into()));
             }
-            l.toggle("Use iPhone", "Keeps Phone Link running in the background. Pair your iPhone in Phone Link first.", p.on, |c| c.phone.on ^= true);
+            l.toggle("Use iPhone", "Calls, messages, and notifications from your iPhone.", p.on, |c| c.phone.on ^= true);
             if p.on {
-                let (how, _) = super::phone::status(st);
+                let (how, well) = super::phone::status(st);
                 let name = st.iphone().map_or("iPhone", |d| d.name.as_str()).to_string();
-                l.button(&name, &format!("{}.", how.replace("  \u{b7}  ", ", ")), "Open Phone Link", Act::PhoneShow);
-                let others: Vec<_> = st.net.devices.iter().map(|d| d.name.clone()).filter(|d| !d.is_empty()).collect();
-                if st.iphone().is_none() && !others.is_empty() {
-                    let mut names: Vec<(String, bool, Act)> = vec![];
-                    for d in others.into_iter().take(4) {
-                        let own = p.device == d;
-                        names.push((d.clone(), own, Act::Set(Rc::new(move |c| c.phone.device = d.clone()))));
-                    }
-                    for (d, _, a) in names {
-                        l.button(&d, "Bluetooth device.", "Use as iPhone", a);
-                    }
+                l.button(&name, &format!("{}.", how.replace("  \u{b7}  ", ", ").trim_end_matches('\u{2026}')), "Refresh", Act::PhoneLook);
+                if let Some(x) = crate::phone::trouble(st) {
+                    let (label, act) = x.fix().map_or(("Show Phone Link", Act::PhoneShow), |f| (f.0, Act::Url(f.1.into())));
+                    l.button(x.title(), x.help(), label, act);
+                } else if !well {
+                    l.button("Pair your iPhone", "Needed once. Follow the steps in Phone Link, then close it.", "Show Phone Link", Act::PhoneShow);
+                }
+                let own: Vec<_> = st.net.devices.iter().filter(|d| d.phone && !d.name.is_empty()).map(|d| d.name.clone()).collect();
+                if own.len() > 1 {
+                    let items: Vec<(String, bool, Act)> = own.into_iter().take(3).map(|d| (d.clone(), name == d, Act::Set(Rc::new(move |c| c.phone.device = d.clone())))).collect();
+                    l.choose("Phone", "", &items);
                 }
             }
             l.section("Features");
-            l.toggle("Replies and actions", "Shows the reply field and buttons that a notification offers, including those for calls.", p.answer, |c| c.phone.answer ^= true);
-            l.toggle("Messages", "Shows recent chats and sends messages through the Phone Link window, which stays out of sight. Requires Phone Link in English.", p.chats, |c| c.phone.chats ^= true);
-            l.toggle("Dialer", "Adds a keypad. Calls open in Phone Link.", p.dial, |c| c.phone.dial ^= true);
+            l.toggle("Calls", "Search your contacts and call them. Press Win+Alt+P, type a name, and press Enter.", p.dial, |c| c.phone.dial ^= true);
+            l.toggle("Messages", "Shows recent chats and sends texts. Requires English as the Windows language.", p.chats, |c| c.phone.chats ^= true);
+            if p.on && (p.chats || p.dial) {
+                let n = st.phone.book.people.len();
+                let how = if st.phone.reading { format!("{n} loaded so far.") } else if n == 0 { "Not loaded yet.".into() } else { format!("{n} contacts, encrypted on this PC.") };
+                l.button("Contacts", &how, if st.phone.reading { "Loading\u{2026}" } else { "Update" }, if st.phone.reading { Act::None } else { Act::PhoneContacts });
+            }
             l.toggle("Recent photos", "Shows your newest photos if iCloud for Windows saves them on this PC.", p.photos, |c| c.phone.photos ^= true);
-            l.toggle("iPhone button", "Shows the connection, battery, and new notifications on the bar.", cfg.bar.phone, |c| {
+            l.toggle("iPhone button", "Shows the connection, battery, and calls on the bar.", cfg.bar.phone, |c| {
                 c.bar.phone ^= true;
                 c.bar.settle();
             });
-            l.section("Privacy");
-            l.toggle("Hide previews", "Shows only the app name on the bar. Open the iPhone panel to read the notification.", p.hide, |c| c.phone.hide ^= true);
-            l.section("Muted");
+            l.section("Notifications");
+            l.toggle("Replies and actions", "Answer calls and reply to messages from a notification.", p.answer, |c| c.phone.answer ^= true);
+            l.toggle("Hide previews", "Shows only the app name on the bar.", p.hide, |c| c.phone.hide ^= true);
+            l.toggle("Silence Phone Link", "Turns off the app\u{2019}s own banners and sounds, so nothing appears twice.", p.quiet, |c| c.phone.quiet ^= true);
             for m in &p.muted {
-                l.button(m, "Does not appear on the bar.", "Unmute", Act::PhoneMute(m.clone()));
+                l.button(m, "Muted.", "Unmute", Act::PhoneMute(m.clone()));
             }
-            if p.muted.is_empty() {
-                l.note("To mute an app, select the bell next to its name in the iPhone panel.");
-            }
+            l.note("To mute an app, select the bell next to its name in the iPhone panel. Win+Alt+A answers a call, and Win+Alt+X declines or ends it.");
             l.section("Support");
             let going = st.phone.checking;
-            l.button("Check Phone Link", "Saves a report to Downloads that shows which features work on this PC. It contains no names, numbers, or messages.", if going { "Checking\u{2026}" } else { "Check" }, if going || !p.on { Act::None } else { Act::PhoneCheck });
-            l.note("To avoid seeing notifications twice, turn on Hide Windows banners under Notifications. Screen mirroring, group chats, and pictures in messages are not available.");
+            l.button("Test the connection", "Saves a report to Downloads that shows what works on this PC. It contains no names, numbers, or messages.", if going { "Testing\u{2026}" } else { "Test" }, if going || !p.on { Act::None } else { Act::PhoneCheck });
         }
         Page::Feeds => {
             l.section(tr("Weather"));
@@ -1345,14 +1408,16 @@ fn rows(l: &mut List, p: Page) {
             l.about(tr("Notifications"), "Read only while the home panel, the bar, or sign-in codes need them. Codes are deleted when Gumdrop closes, unless you pin them.");
             l.about("Discord calls", "During a call, Gumdrop reads whether you are muted or deafened and whether the call is active, and uses the buttons in Discord for you.");
             l.about("Browser tabs", "To open the tab that is playing, Gumdrop compares the title with the names of your open tabs. It never reads web pages.");
-            l.about("iPhone", "Notifications and chats come from Phone Link on this PC. They are kept in memory only and never sent anywhere else.");
+            l.about("iPhone", "Everything comes from Phone Link on this PC and stays here. Contacts, recent calls, and the list of chats are saved encrypted for your Windows account. Messages are never saved.");
+            l.about("Desktop menu", "Gumdrop notices right-clicks so it can open its menu on the desktop. All other clicks go straight through, and this is off while you play.");
+            l.about("Pointer", "Shown only while Gumdrop is running. Your Windows pointer returns when it closes.");
             l.about("Quick actions", "Right-click menus show the lists that apps and Windows keep on this PC. Gumdrop does not store them.");
             l.about("Text in pictures", "Recognized by Windows on this PC, and only when you ask for it.");
             l.section("Online");
             l.about(tr("Weather"), "Once you choose a location, Gumdrop sends its coordinates to Open-Meteo, as well as the city names you search for and the areas you view on the map.");
             l.about(tr("Calendars"), "Gumdrop downloads the links you add every 30 minutes and sends nothing else.");
             l.about("Mail", "After you add an account, Gumdrop connects directly to Gmail. Messages are kept in memory only, and pictures in them are never loaded.");
-            l.about("GitHub", "Smooth looks for a new version only when you select Check for updates. If you set up the GitHub widget in the original Smooth, it also downloads the public activity of that profile.");
+            l.about("GitHub", "Gumdrop looks for a new version only when you select Check for updates. If you set up the GitHub widget in the original Smooth, it also downloads the public activity of that profile.");
             l.about("Web search", "Searches and links open in your browser.");
             l.note("Gumdrop does not go online for anything else.");
         }

@@ -123,14 +123,14 @@ jobs:
         with:
           name: release
           path: out
-      - run: packaging/pack.sh out/smooth.exe "$VERSION" "$GITHUB_REPOSITORY" out/Smooth.zip
-      - run: sha256sum smooth.exe Smooth.zip > SHA256SUMS.txt
+      - run: packaging/pack.sh out/smooth.exe "$VERSION" "$GITHUB_REPOSITORY" out/Gumdrop.zip
+      - run: sha256sum smooth.exe Gumdrop.zip > SHA256SUMS.txt
         working-directory: out
       - name: Attest that these were built here
         uses: actions/attest@v4
         with:
           subject-path: |
             out/smooth.exe
-            out/Smooth.zip
+            out/Gumdrop.zip
       # Running copies look for a file called smooth.exe, and compare it with the sum GitHub keeps.
-      - run: gh release create "v$VERSION" out/Smooth.zip out/smooth.exe out/SHA256SUMS.txt --target "$GITHUB_SHA" --title "Smooth $VERSION" --notes-file out/notes.md
+      - run: gh release create "v$VERSION" out/Gumdrop.zip out/smooth.exe out/SHA256SUMS.txt --target "$GITHUB_SHA" --title "Gumdrop $VERSION" --notes-file out/notes.md

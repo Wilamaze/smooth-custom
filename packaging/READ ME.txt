@@ -1,23 +1,24 @@
-SMOOTH @VERSION@ (modified copy)
+GUMDROP @VERSION@
 
-A taskbar replacement for Windows 11. This is an unofficial, modified copy.
+A taskbar replacement for Windows 11. Gumdrop is an unofficial,
+modified copy of Smooth.
 Original project: https://github.com/fursonek/smooth
 This copy:        https://github.com/@REPO@
 
 INSTALL OR UPDATE (same steps for both)
 1. Right-click the zip and choose Extract All.
-2. Open the folder and double-click "Install or Update Smooth".
+2. Open the folder and double-click "Install or Update Gumdrop".
 3. Delete the zip and the folder. Delete any older Smooth folder too.
 Your settings are kept.
 
 LATER UPDATES
-Open Smooth's Settings > About and click "Check for updates".
+Open Gumdrop's Settings > About and click "Check for updates".
 
 IF YOUR TASKBAR GOES MISSING
 Double-click "Bring taskbar back" in the "App files" folder.
 
 TO REMOVE IT
-Windows Settings > Apps > Installed apps > Smooth > Uninstall.
+Windows Settings > Apps > Installed apps > Gumdrop > Uninstall.
 
 GOOD TO KNOW
 - Needs Windows 11 on a 64-bit Intel or AMD PC. Don't use it on a work or
@@ -25,7 +26,7 @@ GOOD TO KNOW
 - It is not signed, so Windows may warn you. If your antivirus blocks it,
   leave it blocked and tell the person who gave it to you.
 - By itself it only goes online for the weather (Open-Meteo), once you search
-  for a town, and for calendar links that you add. It asks GitHub for a new
+  for a town, for calendar links and a mail account that you add. It asks GitHub for a new
   version only when you click the button.
 - It watches the keyboard for shortcuts, reads notifications and saves
   clipboard history on your PC. You can turn clipboard history off in Settings.

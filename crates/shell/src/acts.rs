@@ -824,7 +824,7 @@ impl App {
                     self.dirty |= topic::VIEW;
                 }
             }
-            Act::PhoneTab(_) | Act::PhoneAnswer(_) | Act::PhoneSend | Act::PhonePress(..) | Act::PhoneChat(_) | Act::PhoneKey(_) | Act::PhoneCall | Act::PhoneMute(_) | Act::PhoneShow | Act::PhoneLook | Act::PhoneCheck => self.phone_act(a, at),
+            Act::PhoneTab(_) | Act::PhoneAnswer(_) | Act::PhoneSend | Act::PhonePress(..) | Act::PhoneChat(_) | Act::PhoneNew | Act::PhoneSay(..) | Act::PhoneOpen(_) | Act::PhoneLine(..) | Act::PhoneStar(_) | Act::PhoneContacts | Act::PhoneGo | Act::PhoneCall(..) | Act::PhoneHold(_) | Act::PhoneKeys | Act::PhoneKey(_) | Act::PhoneClear | Act::PhoneMute(_) | Act::PhoneShow | Act::PhoneLook | Act::PhoneCheck => self.phone_act(a, at),
             Act::Unfold(i) => {
                 let v = &mut self.st.unfolded;
                 match v.iter().position(|x| *x == i) {
@@ -1171,7 +1171,7 @@ impl App {
             Field::MailPassword => self.mail_sign_in(),
             Field::Reply => {}
             Field::PhoneReply => self.act(Act::PhoneSend, self.keyboard()),
-            Field::PhoneNumber => self.act(Act::PhoneCall, self.keyboard()),
+            Field::PhoneFind => self.act(Act::PhoneGo, self.keyboard()),
             Field::MailFind => self.act(Act::MailFind, self.keyboard()),
             Field::Limits => {
                 // Explorer copies paths in quotes.

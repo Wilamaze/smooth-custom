@@ -120,7 +120,7 @@ pub fn draw(k: Kind, size: u32, paint: &Paint, lean: f32, press: f32) -> Picture
         let q = turn((x, y), h, -lean);
         (h.0 + (q.0 - h.0) / press, h.1 + (q.1 - h.1) / press)
     };
-    const SMALL: P = (25.2, 23.6);
+    const SMALL: P = (24.0, 23.4);
     for (i, px) in bgra.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         let (x, y) = (((i as u32 % size) as f32 + 0.5) / s, ((i as u32 / size) as f32 + 0.5) / s);
         let p = back(x, y);
@@ -140,7 +140,7 @@ pub fn draw(k: Kind, size: u32, paint: &Paint, lean: f32, press: f32) -> Picture
         match k {
             Kind::Busy(at) => over(paint.mark, cover(ring(p, MID, 8.4, 2.2)) * lit(p, MID, at)),
             Kind::Working(at) => {
-                let r = ring(p, SMALL, 4.4, 1.5);
+                let r = ring(p, SMALL, 4.2, 1.4);
                 over(paint.edge, cover(r - edge));
                 over(paint.fill, cover(r));
                 over(paint.mark, cover(r) * lit(p, SMALL, at));

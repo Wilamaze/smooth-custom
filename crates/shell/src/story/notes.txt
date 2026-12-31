@@ -7,6 +7,33 @@
 - Quick settings | Click the Wi-Fi and volume icons for network, sound, brightness, and more. | Quick settings
 - Appearance | Choose a style and a color, or create your own. | Settings › Appearance
 
+# 5.0.0 | Gumdrop | December 31, 2026
+> gumdrop
+= Smooth is now Gumdrop, with a new name and a new logo. You can place every part of the bar where you want it, call and text from your iPhone by name, and find settings faster. Your existing settings do not change.
+@ New
+- Bubbles on any side | Put some parts at the top, some at the bottom, and some at the sides. Drag a bubble across the screen, or select it in the small screen under Arrange. | Settings › Bar › Arrange
+- One bar | Shows everything on one connected bar instead of separate bubbles. | Settings › Bar › Style
+- Movable parts | Move the weather, clock, settings button, power button, and quick settings icons into any bubble, or give each one its own. | Settings › Bar › Arrange
+- Desktop menu | Right-click the desktop for icon size, sorting, new folders, and display settings. Hold Shift for the Windows menu. | Settings › General › Desktop menu
+- Pointer | Rounded pointers in white, black, or your accent color, in three sizes. The springy pointer leans as you move it. Off until you choose one. | Settings › Appearance › Pointer
+- Call by name | Press Win+Alt+P, type part of a name, and press Enter. It finds contacts even with a small typo and remembers which number you use. | Settings › iPhone › Calls
+- Call controls | See the caller and the time, and mute, use the keypad, move the call to your iPhone, or hang up. Win+Alt+A answers, and Win+Alt+X declines or ends a call. | iPhone panel
+- Favorites and recent calls | Select the star next to a contact to keep it at the top. Contacts also appear when you search in Start. | iPhone panel
+- New message | Search for a contact and write to them, even without an earlier chat. | Settings › iPhone › Messages
+- Unread filter and stars | Show only unread mail, mark all messages as read, and star the important ones. | Mail panel
+- Quick buttons | Choose up to three buttons for each message: archive, delete, read, or star. | Settings › Mail › Quick buttons
+- Mark as read | Choose when a message counts as read: when you open it, after 3 seconds, or only when you say so. | Settings › Mail › Mark as read
+- Compact list and signature | Fit more messages in the mail panel, and add a signature to your replies. | Settings › Mail › List
+@ Improved
+- Simpler settings | Related settings now share one row, and pages are shorter. Everything is still there. | Settings › Apps & Widgets
+- Faster response | Clicks, menus, and panels react sooner. The Alt+Tab pictures move on springs, and the selected window stands out more. | Settings › Shortcuts › Alt+Tab style
+- Phone Link stays hidden | Its window never appears by itself, and its banners and sounds are off while Gumdrop is running. They return when you close Gumdrop. | Settings › iPhone › Silence Phone Link
+- Clear iPhone messages | If something does not work, the panel names the cause and has a button to fix it. A call or message is never sent twice. | iPhone panel
+- Rounder corners | Text and buttons keep the right distance from the edge, however round your panels are. | Settings › Appearance
+- New installations | Apps are grouped like in a dock and codes from email are on from the start. If you update, turn them on yourself. | Settings › Apps & Widgets › Group apps
+@ Removed
+- Number pad for new calls | Calls now start with a name or number in the search field. The keypad appears during a call. | iPhone panel
+
 # 4.0.0 | iPhone, and a better mail panel | December 31, 2026
 > phone
 = Use your iPhone from the bar through Phone Link, and find, refresh, and search your mail more easily. The iPhone panel and codes from email are off until you turn them on.
@@ -14,10 +41,10 @@
 - iPhone panel | Shows the notifications of your iPhone grouped by app, with its connection and battery on the bar. Phone Link runs in the background. Pair your iPhone in Phone Link once, then turn this on. | Settings › iPhone › Use iPhone
 - Replies and calls on the bar | When Phone Link offers a reply field, you can answer in Smooth. Incoming calls show the Accept and Decline buttons of Phone Link. | Settings › iPhone › Replies and actions
 - Messages | An early version that shows recent chats and sends messages while Phone Link stays out of sight. It says Sent only when the message appears in the chat. Requires Phone Link in English. | Settings › iPhone › Messages
-- Dialer | Enter a number and start the call. The call itself opens in Phone Link, where you can mute and hang up. | Settings › iPhone › Dialer
+- Dialer | Enter a number and start the call. The call itself opens in Phone Link, where you can mute and hang up. | Settings › iPhone › Calls
 - Recent photos | Opens your newest photos if iCloud for Windows saves them on this PC. | Settings › iPhone › Recent photos
 - Muted apps and hidden previews | Mute an iPhone app with the bell next to its name, or show only app names on the bar. | Settings › iPhone › Hide previews
-- Phone Link check | Saves a report that shows which features work on your PC. It contains no names, numbers, or messages. | Settings › iPhone › Check Phone Link
+- Phone Link check | Saves a report that shows which features work on your PC. It contains no names, numbers, or messages. | Settings › iPhone › Test the connection
 - Codes from email | Shows a sign-in code from a new message on the bar, so you can copy it with one click. It checks the whole inbox, on this PC only. | Settings › Mail › Codes from email
 - Search all mail | The search field in the mail panel finds messages in your whole mailbox, including archived ones. | Mail panel
 @ Improved
@@ -33,7 +60,7 @@
 - New mail notifications | Shows the sender and subject for a moment when new mail arrives. | Settings › Mail › New mail notifications
 - Private by design | Pictures in messages are never loaded, so senders can't tell that you opened them. Your app password is encrypted by Windows, and messages are not saved to the disk. | Settings › Privacy
 - App groups | Pinned apps come first, then other open apps, then folders and the Recycle Bin, with a line between each group. Drag an open app over the line to pin or unpin it. | Settings › Apps & Widgets › Group apps
-- Spacers | Add empty space between apps to form your own groups. Right-click a spacer to remove it. | Settings › Apps & Widgets › Spacer
+- Spacers | Add empty space between apps to form your own groups. Right-click a spacer to remove it. | Settings › Apps & Widgets › Add to your apps
 - Open buttons in the patch notes | Select Open next to a change to go straight to its setting. The option is highlighted for a moment. |
 @ Improved
 - App shortcuts | Win+1 to Win+9 no longer count dividers between apps. |
@@ -58,7 +85,7 @@
 - Badges and progress | App icons can show the number of unread messages and the progress of downloads and file transfers. | Settings › Apps & Widgets › Badges and progress
 - Hide Windows banners | Prevents notifications from appearing twice. Calls, alarms, and reminders still appear. | Settings › Notifications › Hide Windows banners
 - Silence while sharing your screen | Notifications stay silent during screen sharing, recording, or while using a projector. | Settings › Notifications › Silence while sharing your screen
-- Finished downloads | A finished download can appear on the bar for a moment, so you can open it or drag it into an app. | Settings › Notifications › Finished downloads
+- Finished downloads | A finished download can appear on the bar for a moment, so you can open it or drag it into an app. | Settings › Notifications › Also show
 - Copy text from pictures | Copies the text in a screenshot or picture. Windows recognizes the text on your PC, and nothing is uploaded. | Clipboard history
 @ Improved
 - Airplane mode, hotspot, and VPN | These buttons now turn the feature on or off. Before, they only opened Windows settings. | Quick settings
@@ -72,7 +99,7 @@
 
 # 3.1.1 | Power button | December 29, 2026
 @ New
-- Power button | Adds a button next to the clock to lock, sleep, sign out, restart, or shut down. | Settings › Apps & Widgets › Power button
+- Power button | Adds a button next to the clock to lock, sleep, sign out, restart, or shut down. | Settings › Apps & Widgets › Next to the clock
 @ Improved
 - Recycle Bin | Files dropped on the Recycle Bin are always deleted. This no longer depends on another setting. | Settings › Apps & Widgets › Recycle Bin
 
@@ -81,13 +108,13 @@
 = Adds alternative layouts for the home panel, notifications, and the bar. All of them are off until you turn them on.
 @ New
 - Tile layout for the home panel | Shows the timer, to-dos, system status, and your week side by side. | Settings › Start & Home › Layout
-- Notifications in the screen corner | Notifications can slide in at the corner with a ring that shows the time left. They stay while you point at them. | Settings › Notifications › Position
-- Notifications on the bar | Shows who sent something and how many notifications there are. | Settings › Apps & Widgets › Notifications
+- Notifications in the screen corner | Notifications can slide in at the corner with a ring that shows the time left. They stay while you point at them. | Settings › Notifications › Show notifications
+- Notifications on the bar | Shows who sent something and how many notifications there are. | Settings › Apps & Widgets › Shown when active
 - Separate clock | Shows the clock and the quick settings icons as two sections, so you can place each one where you like. | Settings › Apps & Widgets › Separate clock
-- Search and Task View buttons | Can be added next to Start. | Settings › Apps & Widgets › Search button
-- Vertical sliders | Shows volume and brightness as tall sliders. | Settings › Apps & Widgets › Vertical sliders
+- Search and Task View buttons | Can be added next to Start. | Settings › Apps & Widgets › Next to the apps
+- Vertical sliders | Shows volume and brightness as tall sliders. | Settings › Apps & Widgets › Sliders
 - Tinted player | Uses the color of the album cover as the background of the player. | Settings › Start & Home › Tint the player
-- Voice activity | Small bars show when you or others speak in a Discord call. | Settings › Apps & Widgets › Discord calls
+- Voice activity | Small bars show when you or others speak in a Discord call. | Settings › Apps & Widgets › Shown when active
 - Animated panel content | Content appears in sequence when a panel opens. | Settings › Appearance › Advanced › Animate panel content
 - More quick settings buttons | Added VPN, hotspot, airplane mode, and displays. | Quick settings
 
@@ -95,12 +122,12 @@
 > arrange
 = The bar can be arranged freely, and the settings were reorganized.
 @ New
-- Section placement | Place each section of the bar on the left, in the center, or on the right, or drag it anywhere. Other sections stay in place when you open more apps. | Settings › Bar › Arrangement
+- Section placement | Place each section of the bar on the left, in the center, or on the right, or drag it anywhere. Other sections stay in place when you open more apps. | Settings › Bar › Alignment
 - Spacing and separators | Change the distance between sections and add thin lines between them. | Settings › Bar › Spacing
-- Folders on the bar | Click a folder to see its newest files, then open them or drag them into an app. | Settings › Apps & Widgets › Folder
+- Folders on the bar | Click a folder to see its newest files, then open them or drag them into an app. | Settings › Apps & Widgets › Add to your apps
 - Recycle Bin and dividers | Both can be added next to your apps. | Settings › Apps & Widgets › Recycle Bin
-- Drop files on apps | Drop a file on an app to open it there, or on a folder to copy it. | Settings › Apps & Widgets › Drop files on apps
-- Drag to remove | Drag an app away from the bar to unpin it. | Settings › Apps & Widgets › Drag to remove
+- Drop files on apps | Drop a file on an app to open it there, or on a folder to copy it. | Settings › Apps & Widgets › Drag and drop
+- Drag to remove | Drag an app away from the bar to unpin it. | Settings › Apps & Widgets › Drag and drop
 - Hide and show delay | Choose how long the bar waits before it hides or appears. | Settings › Bar › Automatically hide
 - Shortcut to hide the bar | Win+Alt+H hides or shows the bar and its notifications. | Settings › Bar › Shortcut to hide the bar
 @ Improved
@@ -161,7 +188,7 @@
 - Mini player | Point at the song on the bar for playback controls and a list of everything that is playing. | Settings › Apps & Widgets › Mini player
 - Custom quick settings | Choose which buttons appear in quick settings. | Settings › Apps & Widgets › Buttons
 - Liquid material | A clearer type of glass with light along its edges. | Settings › Appearance › Material
-- App volume indicator | Shows the app's icon, name, and level when you change its volume. | Settings › General › Scroll on an app
+- App volume indicator | Shows the app's icon, name, and level when you change its volume. | Settings › General › Scroll to change volume
 
 # 2.3.1 | All media in one list | December 27, 2026
 @ New
@@ -193,8 +220,8 @@
 # 2.1.0 | Discord calls and downloads | December 27, 2026
 > call
 @ New
-- Discord controls | Mute and deafen from the bar during a call. | Settings › Apps & Widgets › Discord calls
-- Download progress | A ring on the bar shows the progress of downloads. | Settings › Apps & Widgets › Downloads
+- Discord controls | Mute and deafen from the bar during a call. | Settings › Apps & Widgets › Shown when active
+- Download progress | A ring on the bar shows the progress of downloads. | Settings › Apps & Widgets › Shown when active
 - Magnification | Icons grow under the pointer. | Settings › Apps & Widgets › Magnification
 - Websites in spaces | A space can also open websites. | Spaces
 
@@ -204,14 +231,14 @@
 - Notes and calculator | Open them with Win+Alt+N and Win+Alt+C. Notes are saved as text files on your PC. | Notes
 - Spaces | Save a set of open windows and reopen them in the same places. Press Win+Alt+S. | Spaces
 - Tile windows | Press Win+Alt+T to arrange windows side by side. Press it again to change the layout. | Settings › Shortcuts › Spacing between tiled windows
-- App volume | Scroll on an app on the bar to change only its volume. | Settings › General › Scroll on an app
+- App volume | Scroll on an app on the bar to change only its volume. | Settings › General › Scroll to change volume
 - Alt+Tab styles | Choose between a grid, a strip, a carousel, a list, or icons. | Settings › Shortcuts › Alt+Tab style
 
 # 1.4.0 | Weather map | December 27, 2026
 > map
 @ New
 - Weather map | Shows rain, temperature, and wind around your location for the next 24 hours. | Weather panel
-- Settings button | Opens the settings from the bar. | Settings › Apps & Widgets › Settings button
+- Settings button | Opens the settings from the bar. | Settings › Apps & Widgets › Next to the clock
 
 # 1.3.0 | Folders, calendars, and updates | December 27, 2026
 = The first version of this modified edition.

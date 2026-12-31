@@ -301,9 +301,9 @@ fn walks_through_everything() {
     w.at("the highlight is as square as the style");
     w.a.set(|c| c.look.everywhere(Design::Mosaic));
     w.wait(200);
-    for (island, s) in [Island::Status, Island::Pill, Island::Apps].map(|i| (i, Slot::Bar(i))) {
+    for (island, slot) in [Island::Status, Island::Pill, Island::Apps].map(|i| (i, Slot::Bar(i))) {
         let round = {
-            let s = w.a.screens[0].surface(s).unwrap();
+            let s = w.a.screens[0].surface(slot).unwrap();
             s.page.order().into_iter().filter_map(|p| s.page.spot(p).and_then(|s| s.glow)).fold(0.0, f32::max)
         };
         same!(w, round, 0.0, "{island:?}");
@@ -919,7 +919,8 @@ fn walks_through_everything() {
     w.wait(2500);
     let (one, two) = ("C:\\Windows\\System32\\notepad.exe".to_string(), "C:\\Windows\\System32\\cmd.exe".to_string());
     let mine = vec![one.clone(), two.clone()];
-    w.a.set(move |c| c.bar.pins = Some(mine));
+    // Everybody new has it. Here it is turned on.
+    w.a.set(move |c| (c.bar.pins, c.bar.grouped) = (Some(mine), false));
     w.a.act(Act::Group, w.a.keyboard());
     w.a.act(Act::SpacePin, w.a.keyboard());
     w.wait(700);
@@ -1081,17 +1082,68 @@ fn walks_through_everything() {
     w.fits(phone);
     w.a.input(Ev::Key(VK_ESCAPE.0));
     ok!(w, w.a.st.phone.chat.is_none(), "still in the chat");
-    w.press(phone, |a| matches!(a, Act::PhoneTab(crate::phone::PhoneTab::Dial)));
+    // Whoever fits what is typed, without a phone behind it: Down goes to the next one, and Enter calls.
+    w.press(phone, |a| matches!(a, Act::PhoneTab(crate::phone::PhoneTab::Calls)));
     w.wait(300);
-    for k in ['+', '4', '9'] {
-        w.press(phone, |a| matches!(a, Act::PhoneKey(x) if *x == k));
-    }
-    w.a.input(Ev::Char('3'));
-    same!(w, w.a.st.draft(Field::PhoneNumber), "+493");
-    w.press(phone, |a| matches!(a, Act::PhoneKey('\u{8}')));
-    same!(w, w.a.st.draft(Field::PhoneNumber), "+49");
     w.fits(phone);
-    w.a.st.drafts.remove(&Field::PhoneNumber);
+    w.a.set_field(Some(Field::PhoneFind));
+    for c in "le".chars() {
+        w.a.input(Ev::Char(c));
+    }
+    w.wait(300);
+    w.fits(phone);
+    same!(w, w.a.phone_choice().map(|c| c.0), Some("Lena Fischer".to_string()));
+    w.press(phone, |a| matches!(a, Act::PhoneLine(_, n) if n == "3015550143"));
+    same!(w, w.a.phone_choice(), Some(("Lena Fischer".to_string(), "3015550143".to_string())));
+    w.a.input(Ev::Key(VK_DOWN.0));
+    w.wait(200);
+    ok!(w, w.a.phone_choice().is_some_and(|c| c.0 != "Lena Fischer"), "still the first one");
+    w.a.input(Ev::Key(VK_UP.0));
+    w.a.input(Ev::Key(VK_RETURN.0));
+    w.wait(300);
+    ok!(w, w.a.st.phone.call.as_ref().is_some_and(|c| c.name == "Lena Fischer" && c.number == "3015550143"), "nobody is called");
+    w.fits(phone);
+    let live = |stage, can: &[smooth_core::phone::Part]| crate::phone::News::Engine(smooth_platform::phone::Event::Call(smooth_platform::phone::Live { stage, muted: false, can: can.to_vec() }));
+    {
+        use smooth_core::phone::Part;
+        use smooth_platform::phone::Stage;
+        // While one is there no other can begin.
+        w.a.act(Act::PhoneCall("Mara".into(), "1".into()), w.a.keyboard());
+        ok!(w, w.a.st.phone.call.as_ref().is_some_and(|c| c.name == "Lena Fischer"), "two calls at once");
+        w.a.phone_news(live(Stage::On(5), &[Part::End, Part::Mute, Part::Move]));
+        w.wait(300);
+        w.fits(phone);
+        w.press(phone, |a| matches!(a, Act::PhoneKeys));
+        w.wait(200);
+        w.press(phone, |a| matches!(a, Act::PhoneKey('5')));
+        w.fits(phone);
+        same!(w, w.a.st.phone.call.as_ref().map(|c| c.typed.clone()), Some("5".to_string()));
+        ok!(w, w.a.screens[0].island(Island::Phone).is_some(), "the bar does not show the call");
+        w.a.phone_news(live(Stage::Over, &[]));
+        w.wait(300);
+        ok!(w, w.a.st.phone.call.is_none(), "still on a call");
+        same!(w, w.a.st.phone.book.calls.first().map(|c| c.name.clone()), Some("Lena Fischer".to_string()));
+    }
+    // Whom a new message goes to is found in the same way.
+    w.press(phone, |a| matches!(a, Act::PhoneTab(crate::phone::PhoneTab::Chats)));
+    w.press(phone, |a| matches!(a, Act::PhoneNew));
+    w.wait(300);
+    for c in "alex".chars() {
+        w.a.input(Ev::Char(c));
+    }
+    w.a.input(Ev::Key(VK_RETURN.0));
+    w.wait(300);
+    same!(w, (w.a.st.phone.chat.as_ref().map(|c| c.0.clone()), w.a.st.phone.to.clone(), w.a.st.field), (Some("Alex Lee".to_string()), Some("3015550133".to_string()), Some(Field::PhoneReply)));
+    w.fits(phone);
+    // Something in the way says so, with a button that helps.
+    w.press(phone, |a| matches!(a, Act::PhoneTab(crate::phone::PhoneTab::Calls)));
+    w.a.st.phone.may_call = false;
+    w.a.dirty |= topic::PHONE | topic::SIZE;
+    w.wait(300);
+    w.fits(phone);
+    ok!(w, w.a.screens[0].surface(phone).is_some_and(|s| s.page.out.spots.iter().any(|x| matches!(&x.act, Act::Url(u) if u.ends_with("privacy-phonecalls")))), "no way to the settings of Windows");
+    w.a.st.phone.may_call = true;
+    w.a.st.drafts.remove(&Field::PhoneFind);
     w.close();
     w.wait(500);
     // From its own button.
@@ -1142,6 +1194,114 @@ fn walks_through_everything() {
     w.a.set(|c| c.bar.edge = smooth_core::config::Edge::Bottom);
     w.wait(700);
     same!(w, w.rect(Slot::Bar(Island::Pill)), was, "it did not come back");
+
+    w.at("bubbles all around the screen");
+    {
+        use smooth_core::config::Edge;
+        let usual = w.a.st.cfg.bar.clone();
+        // As somebody does it in the settings: choose a part, then where it goes.
+        w.a.act(Act::Open(What::Settings(Page::Bar)), w.a.keyboard());
+        w.wait(600);
+        w.press(Slot::Sheet, |a| matches!(a, Act::Piece(Island::Pill)));
+        w.press(Slot::Sheet, |a| matches!(a, Act::PieceEdge(Edge::Top)));
+        w.wait(900);
+        w.press(Slot::Sheet, |a| matches!(a, Act::Piece(Island::Status)));
+        w.press(Slot::Sheet, |a| matches!(a, Act::PieceEdge(Edge::Right)));
+        w.wait(900);
+        w.press(Slot::Sheet, |a| matches!(a, Act::Close));
+        w.close();
+        let c = w.a.screens[0].ctx;
+        let (pill, status, apps) = (w.rect(Slot::Bar(Island::Pill)), w.rect(STATUS), w.rect(APPS));
+        ok!(w, pill.y < 60.0 && status.x > c.w - 80.0 && apps.y > c.h - 100.0, "{pill:?} {status:?} {apps:?}");
+        for (what, at) in [(What::Home, pill), (What::Quick(Quick::Main), status)] {
+            w.a.act(Act::Toggle(what.clone()), w.a.keyboard());
+            w.wait(500);
+            let slot = [Slot::Pop, Slot::Bar(Island::Pill)].into_iter().find(|s| w.what(*s) == Some(what.clone()));
+            ok!(w, slot.is_some(), "{what:?} did not open");
+            if let Some(s) = slot {
+                w.fits(s);
+                let r = w.rect(s);
+                ok!(w, if what == What::Home { r.y < 80.0 } else { r.right() <= at.x }, "{what:?} {r:?} is not next to {at:?}");
+            }
+            w.close();
+        }
+        // Dragged across the screen: let go at the top, it is at the top.
+        let from = w.find(Slot::Bar(Island::Clock), |a| !matches!(a, Act::None));
+        w.move_to(from);
+        w.button(true, from);
+        for i in 1..=10 {
+            let t = i as f32 / 10.0;
+            w.move_to((from.0 + (c.w * 0.25 - from.0) * t, from.1 + (20.0 - from.1) * t));
+            w.wait(30);
+        }
+        ok!(w, matches!(w.a.shown.tip.as_ref().map(|t| &t.what), Some(What::Tip(s)) if s.contains("top")), "nothing says where it goes");
+        w.button(false, (c.w * 0.25, 20.0));
+        w.wait(900);
+        same!(w, w.a.st.cfg.bar.edge_of(Island::Clock), Edge::Top);
+        ok!(w, w.rect(Slot::Bar(Island::Clock)).y < 60.0, "{:?}", w.rect(Slot::Bar(Island::Clock)));
+        w.close();
+        // One bar for everything, over the whole width.
+        w.a.set(|c| {
+            c.bar.put_together();
+            (c.bar.whole, c.bar.arrange) = (true, Arrange::Sides);
+        });
+        w.wait(900);
+        for s in [APPS, STATUS, Slot::Bar(Island::Pill)] {
+            w.fits(s);
+        }
+        w.a.act(Act::Toggle(What::Home), w.a.keyboard());
+        w.wait(500);
+        same!(w, w.what(Slot::Pop), Some(What::Home));
+        w.fits(Slot::Pop);
+        w.close();
+        w.a.set(move |c| c.bar = usual);
+        w.wait(900);
+        same!(w, w.rect(Slot::Bar(Island::Pill)), was, "not as it was");
+    }
+
+    w.at("the menu of the desktop");
+    w.a.st.desk = Some(smooth_platform::desk::Click { x: 500, y: 400, look: smooth_platform::desk::Look { files: true, ..Default::default() } });
+    let here = w.a.screens[0].m.id;
+    w.a.open_menu(What::Menu(Menu::Desk(None)), here, 500.0, 400.0);
+    w.wait(400);
+    w.fits(Slot::Menu);
+    ok!(w, (w.rect(Slot::Menu).x - 500.0).abs() < 1.0 && (w.rect(Slot::Menu).y - 400.0).abs() < 260.0, "{:?}", w.rect(Slot::Menu));
+    w.press(Slot::Menu, |a| matches!(a, Act::Open(What::Menu(Menu::Desk(Some(DeskPage::View))))));
+    same!(w, w.what(Slot::Menu), Some(What::Menu(Menu::Desk(Some(DeskPage::View)))));
+    w.fits(Slot::Menu);
+    w.a.close_menu();
+    w.wait(300);
+    ok!(w, w.what(Slot::Menu).is_none(), "still open");
+    w.close();
+    // The real thing, where there is a desktop to click on.
+    {
+        use windows::Win32::Foundation::POINT;
+        use windows::Win32::UI::Input::KeyboardAndMouse::*;
+        use windows::Win32::UI::WindowsAndMessaging::*;
+        let m = &w.a.screens[0].m;
+        let p = POINT { x: m.x + m.w * 7 / 10, y: m.y + m.h * 4 / 10 };
+        let class = unsafe {
+            let mut b = [0u16; 64];
+            let n = GetClassNameW(GetAncestor(WindowFromPoint(p), GA_ROOT), &mut b) as usize;
+            String::from_utf16_lossy(&b[..n])
+        };
+        println!("under the pointer: {class}");
+        if matches!(class.as_str(), "Progman" | "WorkerW") {
+            smooth_platform::desk::start(w.a.link.post(crate::jobs::Msg::Desk));
+            let click = |f| INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { dwFlags: f, ..Default::default() } } };
+            unsafe {
+                let _ = SetCursorPos(p.x, p.y);
+                SendInput(&[click(MOUSEEVENTF_RIGHTDOWN), click(MOUSEEVENTF_RIGHTUP)], size_of::<INPUT>() as i32);
+            }
+            w.wait(2500);
+            same!(w, w.what(Slot::Menu), Some(What::Menu(Menu::Desk(None))), "a click on the desktop does nothing");
+            println!("the desktop: {:?}", w.a.st.desk);
+            smooth_platform::desk::stop();
+            w.a.close_menu();
+            w.wait(300);
+        }
+        w.close();
+    }
     if !w.bad.is_empty() {
         let bad = w.bad.join(" | ");
         panic!("{} things: {bad}", w.bad.len());

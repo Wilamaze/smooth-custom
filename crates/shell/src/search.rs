@@ -117,6 +117,21 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             v.push(app_hit(st, &a.id, s + known));
         }
     }
+    if st.cfg.phone.on {
+        let book = &st.phone.book;
+        for m in book.find(q, smooth_platform::util::now()).into_iter().take(3) {
+            let Some((p, l)) = book.people.get(m.at).and_then(|p| Some((p, p.best()?))) else { continue };
+            let sub = [l.label.clone(), smooth_core::book::pretty(&l.number)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ");
+            let mut h = hit(&p.name, &sub, IconRef::Glyph(g::PERSON), "Contact", Act::PhoneOpen(p.name.clone()), 20 + (m.score * 0.6) as i32);
+            if st.cfg.phone.dial {
+                h.more.push((g::CALL, "Call", Act::PhoneCall(p.name.clone(), l.number.clone())));
+            }
+            if st.cfg.phone.chats {
+                h.more.push((g::CHAT, "Send a message", Act::PhoneSay(p.name.clone(), l.number.clone())));
+            }
+            v.push(h);
+        }
+    }
     let commands: [(&'static str, char, Act); 19] = [
         ("Appearance", g::BRUSH, Act::Open(What::Settings(Page::Look))),
         ("Notes", g::EDIT, Act::Open(What::Notes)),

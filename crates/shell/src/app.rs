@@ -40,6 +40,10 @@ pub enum Tick {
     Minute,
     /// How it is with the iPhone.
     Phone,
+    /// Get Phone Link ready, ask it for what was typed, and write down what is known.
+    PhoneReady,
+    PhoneFind,
+    PhoneKeep,
     Second,
     Stats,
     /// Something the pill shows has run out.
@@ -928,6 +932,9 @@ impl App {
                 self.after(Tick::Agents, 2000);
             }
             Tick::Read => self.mail_read(),
+            Tick::PhoneReady => self.phone_ready(),
+            Tick::PhoneFind => self.phone_find(),
+            Tick::PhoneKeep => self.phone_keep(),
             Tick::Agents => {
                 (self.agents_at, self.st.agents) = (None, None);
                 self.dirty |= topic::APPS | topic::PILL;
@@ -1784,6 +1791,7 @@ impl App {
         let tools = self.st.cfg.tools.keys;
         let hide = self.st.cfg.tools.hide_key;
         keys::TOOL_KEYS.store(on && tools, Relaxed);
+        keys::CALL_KEYS.store(on && tools && self.st.cfg.phone.on, Relaxed);
         keys::HIDE_KEY.store(on && hide, Relaxed);
         if win_only || alt_tab || on && (tools || hide || g.win_key || g.media_keys || clips) {
             keys::start(self.link.post(Msg::Key));
@@ -2530,6 +2538,9 @@ impl App {
                 let notes = &self.st.notes;
                 self.st.toast.take_if(|t| t.to == To::Phone && t.note.offer.call && !notes.iter().any(|n| n.id == t.note.id));
                 for n in fresh.into_iter().rev() {
+                    if n.offer.call && self.st.cfg.phone.on && smooth_core::phone::is(&n.aumid) {
+                        self.phone_rings(&n);
+                    }
                     self.toast(n);
                 }
             }
@@ -2907,7 +2918,7 @@ impl App {
         if was.bar.calls != now.bar.calls {
             self.calls();
         }
-        if (was.tools.keys, was.tools.hide_key, was.general.desk_menu) != (now.tools.keys, now.tools.hide_key, now.general.desk_menu) {
+        if (was.tools.keys, was.tools.hide_key, was.general.desk_menu, was.phone.on) != (now.tools.keys, now.tools.hide_key, now.general.desk_menu, now.phone.on) {
             self.take_over();
         }
         if was.weather.town != now.weather.town {
@@ -2937,6 +2948,9 @@ impl App {
         }
         if was.phone.on != now.phone.on {
             self.phone_start();
+        }
+        if was.phone.quiet != now.phone.quiet && self.phone.is_some() {
+            smooth_platform::phone::hush(now.phone.quiet);
         }
         if was.phone != now.phone {
             self.dirty |= topic::PHONE;
@@ -3008,6 +3022,7 @@ impl App {
             smooth_platform::cursors::restore();
         }
         smooth_platform::desk::stop();
+        self.phone_stop();
         keys::stop();
         tray::stop();
         self.screens.clear();

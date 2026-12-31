@@ -164,7 +164,7 @@ pub enum Field {
     MailFind,
     /// An answer to somebody on the phone, and a number to call.
     PhoneReply,
-    PhoneNumber,
+    PhoneFind,
     Town,
     Github,
     Calendar,
@@ -454,8 +454,26 @@ pub enum Act {
     /// Press this button of a notification.
     PhonePress(u32, usize),
     PhoneChat(Option<String>),
+    /// Begin a new message: first to whom.
+    PhoneNew,
+    /// Write to somebody: the name, if there is one, and the number.
+    PhoneSay(String, String),
+    /// Find somebody in the panel.
+    PhoneOpen(String),
+    /// Take this number from now on.
+    PhoneLine(String, String),
+    PhoneStar(String),
+    /// Read all contacts again.
+    PhoneContacts,
+    PhoneGo,
+    PhoneCall(String, String),
+    /// A button of the call that is there.
+    PhoneHold(smooth_core::phone::Part),
+    /// The small keypad of a call, and a key on it.
+    PhoneKeys,
     PhoneKey(char),
-    PhoneCall,
+    /// Dismiss all notifications of the phone.
+    PhoneClear,
     PhoneMute(String),
     PhoneShow,
     PhoneLook,
@@ -1442,6 +1460,7 @@ mod tests {
     #[test]
     fn a_second_screen_shows_what_is_on_it() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        st.cfg.bar.grouped = false;
         st.main = 1;
         for (hwnd, id, monitor) in [(10, "a", 1), (11, "a", 2), (12, "b", 1)] {
             st.wins.push(os::wins::Win { hwnd, title: "x".into(), aumid: id.into(), exe: String::new(), pid: 1, minimized: false, monitor });

@@ -1,7 +1,45 @@
 # Changes
 
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
-those who use Smooth: what they will notice, in plain words.
+those who use Gumdrop: what they will notice, in plain words.
+
+## 5.0.0
+
+Smooth is now Gumdrop, with a new name and a new logo. You can place every part of the bar where you want it, call and text from your iPhone by name, and find settings faster. Your existing settings do not change.
+
+### New
+
+- **Bubbles on any side.** Put some parts at the top, some at the bottom, and some at the sides. Drag a bubble across the screen, or select it in the small screen under Arrange. Find it under Settings › Bar › Arrange.
+- **One bar.** Shows everything on one connected bar instead of separate bubbles. Find it under Settings › Bar › Style.
+- **Movable parts.** Move the weather, clock, settings button, power button, and quick settings icons into any bubble, or give each one its own. Find it under Settings › Bar › Arrange.
+- **Desktop menu.** Right-click the desktop for icon size, sorting, new folders, and display settings. Hold Shift for the Windows menu. Find it under Settings › General › Desktop menu.
+- **Pointer.** Rounded pointers in white, black, or your accent color, in three sizes. The springy pointer leans as you move it. It is off until you choose one, and your Windows pointer returns when Gumdrop closes. Find it under Settings › Appearance › Pointer.
+- **Call by name.** Press Win+Alt+P, type part of a name, and press Enter. It finds contacts even with a small typo and remembers which number you use. Find it under Settings › iPhone › Calls.
+- **Call controls.** See the caller and the time, and mute, use the keypad, move the call to your iPhone, or hang up. Win+Alt+A answers a call, and Win+Alt+X declines or ends it.
+- **Favorites and recent calls.** Select the star next to a contact to keep it at the top. Contacts also appear when you search in Start.
+- **New message.** Search for a contact and write to them, even without an earlier chat. Find it under Settings › iPhone › Messages.
+- **Unread filter and stars.** Show only unread mail, mark all messages as read, and star the important ones.
+- **Quick buttons.** Choose up to three buttons for each message: archive, delete, read, or star. Find it under Settings › Mail › Quick buttons.
+- **Mark as read.** Choose when a message counts as read: when you open it, after 3 seconds, or only when you say so. Find it under Settings › Mail › Mark as read.
+- **Compact list and signature.** Fit more messages in the mail panel, and add a signature to your replies. Find both under Settings › Mail.
+
+### Improved
+
+- **Simpler settings.** Related settings now share one row, and pages are shorter. Everything is still there.
+- **Faster response.** Clicks, menus, and panels react sooner. The Alt+Tab pictures move on springs, and the selected window stands out more.
+- **Phone Link stays hidden.** Its window never appears by itself, and its banners and sounds are off while Gumdrop is running. They return when you close Gumdrop. Find it under Settings › iPhone › Silence Phone Link.
+- **Clear iPhone messages.** If something does not work, the panel names the cause and has a button to fix it. A call or message is never sent twice.
+- **Rounder corners.** Text and buttons keep the right distance from the edge, however round your panels are.
+- **New installations.** Apps are grouped like in a dock and codes from email are on from the start. If you update, turn them on yourself under Settings › Apps & Widgets › Group apps and Settings › Mail › Codes from email.
+
+### Removed
+
+- **Number pad for new calls.** Calls now start with a name or number in the search field. The keypad appears during a call.
+
+### Good to know
+
+- The iPhone features work through Phone Link, which you pair with your iPhone once. They need English as the Windows language and are still new. If something does not work, run Settings › iPhone › Test the connection.
+- The program file is still called smooth.exe and your settings stay in the same place, so updates keep working.
 
 ## 4.0.0
 

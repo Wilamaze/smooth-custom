@@ -333,12 +333,14 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
             crate::views::mail::PANEL
         }
-        "phone" | "phone-reply" | "phone-chats" | "phone-chat" | "phone-dial" | "phone-none" | "phone-bar" | "phone-toast" | "phone-call" | "phone-corner" => {
+        "phone" | "phone-reply" | "phone-chats" | "phone-chat" | "phone-find" | "phone-new" | "phone-on" | "phone-keys" | "phone-lost" | "phone-calling" | "phone-blocked" | "phone-notes" | "phone-dial" | "phone-none" | "phone-bar" | "phone-toast" | "phone-call" | "phone-corner" => {
             use crate::phone::{PhoneTab, Told};
+            use smooth_core::phone::Part;
             let said = phone(st, name == "phone-call");
-            st.cfg.phone.chats = name != "phone";
+            st.cfg.phone.chats = true;
             match name {
                 "phone-reply" => {
+                    st.phone.tab = PhoneTab::Notes;
                     st.phone.answer = Some(71);
                     st.field = Some(Field::PhoneReply);
                     st.drafts.insert(Field::PhoneReply, TextBox::new("Sure, see you at six"));
@@ -350,9 +352,31 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     st.phone.chat = Some(("Mara".into(), Some(Ok(said))));
                     st.phone.sending = Some(Told::Unsure);
                 }
+                "phone-find" | "phone-new" => {
+                    if name == "phone-new" {
+                        (st.phone.tab, st.phone.writing) = (PhoneTab::Chats, true);
+                    }
+                    st.drafts.insert(Field::PhoneFind, TextBox::new("le"));
+                    st.field = Some(Field::PhoneFind);
+                    st.phone.hits = st.phone.book.find("le", os::util::now());
+                }
+                "phone-on" | "phone-keys" | "phone-lost" | "phone-calling" => {
+                    use os::phone::{Live, Stage};
+                    let on = name == "phone-on" || name == "phone-keys";
+                    st.phone.call = Some(crate::phone::OnCall {
+                        name: "Lena Fischer".into(),
+                        number: "3015550142".into(),
+                        since: Instant::now(),
+                        live: Live { stage: if on { Stage::On(162) } else if name == "phone-lost" { Stage::Unsure } else { Stage::Asked }, muted: false, can: if on { vec![Part::End, Part::Mute, Part::Move, Part::Keypad] } else { vec![] } },
+                        keys: name == "phone-keys",
+                        typed: if name == "phone-keys" { "12".into() } else { String::new() },
+                        note: None,
+                    });
+                }
+                "phone-blocked" => st.phone.may_call = false,
+                "phone-notes" => st.phone.tab = PhoneTab::Notes,
                 "phone-dial" => {
-                    st.phone.tab = PhoneTab::Dial;
-                    st.drafts.insert(Field::PhoneNumber, TextBox::new("+49 30 5550134"));
+                    st.drafts.insert(Field::PhoneFind, TextBox::new("+49 30 5550134"));
                 }
                 "phone-none" => {
                     st.notes.clear();
@@ -867,8 +891,31 @@ pub fn phone(st: &mut State, call: bool) -> Vec<smooth_core::phone::Said> {
     st.cfg.phone.on = true;
     st.cfg.bar.settle();
     st.net.bluetooth = Some(true);
-    st.net.devices.insert(0, os::net::Bluetooth { name: "Ada\u{2019}s iPhone".into(), connected: true, battery: Some(78) });
+    st.net.devices.insert(0, os::net::Bluetooth { name: "Ada\u{2019}s iPhone".into(), connected: true, battery: Some(78), phone: true });
     st.phone.state.running = true;
+    st.phone.may_call = true;
+    st.phone.health.connected = Some(true);
+    let b = &mut st.phone.book;
+    for (n, k, l, firm) in [
+        ("Lena Fischer", "3015550142", "mobile", ""),
+        ("Lena Fischer", "3015550143", "work", ""),
+        ("Mara", "3015550151", "mobile", ""),
+        ("Tom Becker", "3015550160", "mobile", ""),
+        ("Leo Marsh", "3015550171", "home", ""),
+        ("City Library", "3015550180", "", ""),
+        ("Alex Lee", "3015550133", "mobile", "Northwind"),
+    ] {
+        b.learn(n, k, l, firm);
+    }
+    b.read = now;
+    b.used("Mara", "3015550151", now);
+    b.used("Lena Fischer", "3015550142", now - 9000);
+    for n in ["Mara", "Lena Fischer", "Tom Becker"] {
+        b.star(n);
+    }
+    use smooth_core::book::{Call, Way};
+    let c = |name: &str, number: &str, way, ago: i64| Call { name: name.into(), number: number.into(), way, at: now - ago * 60 };
+    b.calls = vec![c("Lena Fischer", "3015550142", Way::Missed, 12), c("Mara", "3015550151", Way::Out, 95), c("", "3015550199", Way::In, 1500), c("Tom Becker", "3015550160", Way::In, 2900)];
     st.phone.photos = Some(r"C:\Users\Ada\Pictures\iCloud Photos\Photos".into());
     let t = |who: &str, unread, preview: &str| Thread { who: who.into(), unread, preview: preview.into() };
     st.phone.threads = Some(Ok(vec![t("Mara", true, "The train is on time, I will be there at six."), t("Tom Becker", false, "See you Monday!"), t("Lena Fischer", false, "Saturday at 10 then"), t("+49 30 5550134", false, "Your parcel has arrived at the shop.")]));
@@ -1023,7 +1070,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         mic_muted: false,
     };
     let wifi = |s: &str, signal, secure, known, connected| os::net::Wifi { ssid: s.into(), signal, secure, known, connected, profile: String::new() };
-    let bt = |n: &str, connected, battery| os::net::Bluetooth { name: n.into(), connected, battery };
+    let bt = |n: &str, connected, battery| os::net::Bluetooth { name: n.into(), connected, battery, phone: false };
     st.net = os::net::Net {
         online: true,
         name: "Lighthouse".into(),

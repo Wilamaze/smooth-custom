@@ -283,6 +283,28 @@ pub fn foreground(w: HWND) {
     }
 }
 
+/// Only this account on this PC can read it again.
+pub fn seal(b: &[u8]) -> Option<Vec<u8>> {
+    crypt(b, true)
+}
+pub fn unseal(b: &[u8]) -> Option<Vec<u8>> {
+    crypt(b, false)
+}
+fn crypt(b: &[u8], seal: bool) -> Option<Vec<u8>> {
+    use windows::Win32::Security::Cryptography::*;
+    unsafe {
+        let from = CRYPT_INTEGER_BLOB { cbData: b.len() as u32, pbData: b.as_ptr() as *mut u8 };
+        let mut to = CRYPT_INTEGER_BLOB::default();
+        if seal {
+            CryptProtectData(&from, None, None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut to).ok()?;
+        } else {
+            CryptUnprotectData(&from, None, None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut to).ok()?;
+        }
+        let v = std::slice::from_raw_parts(to.pbData, to.cbData as usize).to_vec();
+        let _ = LocalFree(Some(HLOCAL(to.pbData as _)));
+        Some(v)
+    }
+}
 pub fn thread(name: &str, f: impl FnOnce() + Send + 'static) {
     let r = std::thread::Builder::new().name(name.into()).stack_size(512 * 1024).spawn(move || unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);

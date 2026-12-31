@@ -1100,7 +1100,10 @@ pub struct Phone {
     pub answer: bool,
     /// Read and write chats in the window of Phone Link, which nobody has promised to keep as it is.
     pub chats: bool,
+    /// Search contacts and call them.
     pub dial: bool,
+    /// Phone Link shows no banners of its own and makes no sound.
+    pub quiet: bool,
     pub photos: bool,
     /// Only say which app it is.
     pub hide: bool,
@@ -1109,7 +1112,7 @@ pub struct Phone {
 }
 impl Default for Phone {
     fn default() -> Self {
-        Self { on: false, device: String::new(), answer: true, chats: false, dial: true, photos: true, hide: false, muted: vec![] }
+        Self { on: false, device: String::new(), answer: true, chats: true, dial: true, quiet: true, photos: true, hide: false, muted: vec![] }
     }
 }
 impl Default for Alerts {
@@ -1219,6 +1222,12 @@ fn one_way_to_grow(t: &mut toml::Table) {
         }
     }
 }
+/// What is on for everybody new stays off for whoever has had this for longer than there is such a thing.
+fn as_it_was(t: &mut toml::Table) {
+    if let Some(toml::Value::Table(bar)) = t.get_mut("bar").filter(|b| b.get("order").is_some()) {
+        bar.entry("grouped").or_insert(false.into());
+    }
+}
 impl Config {
     /// One bad value must not throw away the whole file, so each section is read on its own.
     pub fn parse(text: &str) -> Config {
@@ -1241,6 +1250,7 @@ impl Config {
         }
         let mut t = older(t);
         one_way_to_grow(&mut t);
+        as_it_was(&mut t);
         let t = &t;
         let mut c = Config {
             general: section(t, "general"),
@@ -1347,6 +1357,12 @@ impl Config {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn nothing_new_for_those_who_had_it_before() {
+        assert!(Config::default().bar.grouped && Config::parse("").bar.grouped);
+        assert!(!Config::parse("[bar]\norder = [\"pill\", \"status\", \"apps\"]\n").bar.grouped);
+        assert!(Config::parse("[bar]\norder = [\"pill\", \"status\", \"apps\"]\ngrouped = true\n").bar.grouped);
+    }
     use super::*;
     #[test]
     fn parts_move_from_bubble_to_bubble() {
@@ -1492,7 +1508,7 @@ mod tests {
         let old = Config::parse("[bar]\norder = [\"pill\", \"status\", \"apps\"]\n[home]\nlists = false\n[look]\ntint = 0.5");
         for c in [&old, &Config::default()] {
             let b = &c.bar;
-            assert!(b.grouped && !b.power && !b.search && !b.task_view && !b.own_clock && !b.alerts && !b.upright && !b.call_bars);
+            assert!(!b.power && !b.search && !b.task_view && !b.own_clock && !b.alerts && !b.upright && !b.call_bars);
             assert!(!c.look.unfold && !c.home.tiles && !c.home.tinted && !c.alerts.corner);
             assert!(!b.order.contains(&Island::Clock) && !b.order.contains(&Island::Alerts));
             assert!(!b.badges && !c.home.apart && !c.alerts.only_ours && !c.alerts.quiet_shared && !c.alerts.finished && !c.hides_banners());

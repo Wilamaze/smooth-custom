@@ -470,7 +470,7 @@ mod tests {
                         if edge.upright() && size.0 + 2.0 * MARGIN + bar::PILL_H + 10.0 > w {
                             continue;
                         }
-                        let r = popover(&st, ctx, *from, size);
+                        let r = popover(&st, ctx, edge, *from, size);
                         assert!(r.x >= MARGIN && r.right() <= w - MARGIN && r.y >= MARGIN && r.bottom() <= h - MARGIN, "{r:?} on {w}x{h}");
                         for (_, island) in &row {
                             match edge {
@@ -514,12 +514,55 @@ mod tests {
         }
     }
     #[test]
+    fn bubbles_at_every_edge_never_meet() {
+        let sh = shared();
+        for (w, h) in [(1920.0, 1080.0), (1366.0, 768.0), (800.0, 600.0)] {
+            for arrange in [Arrange::Together, Arrange::Sides, Arrange::Free] {
+                let (mut ctx, mut st) = screen(w, h);
+                st.tasks = (0..30).map(|i| smooth_core::tasks::Task { id: i.to_string(), windows: vec![], pinned: true }).collect();
+                st.cfg.bar.arrange = arrange;
+                (st.cfg.bar.power, st.cfg.bar.cog) = (true, true);
+                st.cfg.bar.take_apart();
+                for (i, e) in [(Island::Pill, Edge::Top), (Island::Status, Edge::Right)] {
+                    st.cfg.bar.send(i, e);
+                }
+                st.cfg.bar.step(Island::Power, true, |_| true);
+                st.cfg.bar.send(Island::Power, Edge::Left);
+                for (i, s) in [(Island::Status, Side::Right), (Island::Clock, Side::Left), (Island::Power, Side::Left), (Island::Apps, Side::Left)] {
+                    st.cfg.bar.sides.insert(i, s);
+                    st.cfg.bar.spots.insert(i, if s == Side::Right { 1.0 } else { 0.0 });
+                }
+                let grown = [None, Some((Island::Pill, (456.0, 400.0)))];
+                for g in grown {
+                    let v = islands(&st, &sh, &mut ctx, g);
+                    for (i, r) in &v {
+                        let off = st.cfg.bar.edge_of(*i).seat((w, h), *r).off;
+                        assert!(off <= MARGIN + 6.0 && r.x >= 0.0 && r.y >= 0.0 && r.right() <= w && r.bottom() <= h, "{i:?} {r:?} on {w}x{h}");
+                    }
+                    for (n, (i, a)) in v.iter().enumerate() {
+                        for (j, b) in v[n + 1..].iter().filter(|_| g.is_none()) {
+                            assert!(a.right() <= b.x + 0.5 || b.right() <= a.x + 0.5 || a.bottom() <= b.y + 0.5 || b.bottom() <= a.y + 0.5, "{i:?} {a:?} lies on {j:?} {b:?} on {w}x{h} {arrange:?}");
+                        }
+                    }
+                    for (of, r) in plates(&st, ctx, &v, None) {
+                        assert!(r.x >= 0.0 && r.right() <= w && r.y >= 0.0 && r.bottom() <= h, "{of:?} {r:?}");
+                    }
+                }
+                // A word next to a part goes away from the edge that it is at.
+                let v = islands(&st, &sh, &mut ctx, None);
+                let at = |i| v.iter().find(|x| x.0 == i).unwrap().1;
+                assert!(above(&st, ctx, at(Island::Pill), (80.0, 26.0), 9.0).y >= at(Island::Pill).bottom());
+                assert!(above(&st, ctx, at(Island::Status), (80.0, 26.0), 9.0).right() <= at(Island::Status).x);
+            }
+        }
+    }
+    #[test]
     fn start_and_search_share_an_anchor() {
         let (ctx, mut st) = screen(1920.0, 1080.0);
         st.cfg.bar.magnify = false;
         let button = rect(902.0, 1033.0, 36.0, 32.0);
         for size in [(640.0, 615.0), (800.0, 478.0)] {
-            let r = popover(&st, ctx, button, size);
+            let r = popover(&st, ctx, Edge::Bottom, button, size);
             assert_eq!((r.w, r.h), size);
             assert_eq!(r.cx(), button.cx());
             assert_eq!(r.bottom(), ctx.h - MARGIN - bar::PILL_H - 10.0);

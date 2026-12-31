@@ -575,21 +575,28 @@ mod tests {
             assert!(!seen(), "red before there is a picture");
             let mut t = Thumbs::new(host.0 as isize);
             let list = [(red.0 as isize, rect(10.0, 10.0, 400.0, 250.0))];
-            t.show(&list, 9.0);
+            t.show(&list, 9.0, None);
             println!("soft: {}, round: {}", Thumbs::soft(), t.shown[0].page.is_some());
-            t.enter(Some((210.0, 135.0)), Duration::from_millis(140));
+            t.enter(Some(((210.0, 135.0), (0.8, Some(Spring::new(23.0, 0.56))), Instant::now())), Duration::from_millis(140));
+            t.arrive(Instant::now(), Spring::new(24.0, 0.64), &[Duration::from_millis(14)]);
             wait(500);
             assert!(seen(), "no picture after coming in");
+            // Smaller and somewhere else, on a spring, and back again.
+            for r in [rect(300.0, 10.0, 80.0, 50.0), list[0].1] {
+                t.show(&[(list[0].0, r)], 9.0, Some(Spring::new(24.0, 0.64)));
+                wait(700);
+                assert_eq!(seen(), r == list[0].1, "{r:?}");
+            }
             t.leave(Instant::now(), Duration::from_millis(100));
             wait(300);
             assert!(!seen(), "still there after leaving");
             assert_eq!(t.tick(Instant::now()), None);
             assert!(t.shown.is_empty());
             // And back while it is on its way out.
-            t.show(&list, 9.0);
+            t.show(&list, 9.0, None);
             t.leave(Instant::now(), Duration::from_millis(400));
             wait(60);
-            t.show(&list, 9.0);
+            t.show(&list, 9.0, None);
             wait(300);
             assert!(seen(), "gone although it was asked for again");
             t.clear();

@@ -890,6 +890,18 @@ fn phone(f: &mut Flow, st: &State) {
     let c = f.c;
     let (well, news) = (super::phone::status(st).1, st.phone_notes().next().is_some());
     f.gap(if f.down { 9.0 } else { 12.0 });
+    if let Some(o) = &st.phone.call {
+        // How long it has been going on, or that it has not begun yet.
+        let on = matches!(o.live.stage, smooth_platform::phone::Stage::On(_));
+        f.icon(g::CALL, 15.0, if on { c.good } else { c.text });
+        f.step(6.0);
+        if on {
+            f.sized(&super::phone::going(o), "88:88", if f.down { 11.0 } else { 13.0 }, 600, c.good);
+        } else if !f.down {
+            f.text("Calling", 13.0, 600, c.text);
+        }
+        return f.gap(if f.down { 8.0 } else { 12.0 });
+    }
     f.add(18.0, |ui, r| {
         ui.p.icon(g::PHONE, r, 17.0, if well { c.text } else { c.faint });
         if news {

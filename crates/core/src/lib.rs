@@ -18,6 +18,7 @@ pub mod layout;
 pub mod looks;
 pub mod map;
 pub mod night;
+pub mod book;
 pub mod mail;
 pub mod mark;
 pub mod mime;

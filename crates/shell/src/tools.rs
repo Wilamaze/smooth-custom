@@ -649,6 +649,20 @@ impl App {
             'S' => open(self, What::Spaces),
             'M' if self.st.cfg.mail.address.is_empty() => open(self, What::Settings(Page::Mail)),
             'M' => open(self, What::Widget(smooth_core::config::Island::Mail)),
+            'P' if !self.st.cfg.phone.on => open(self, What::Settings(Page::Phone)),
+            // The box for a name has the caret, whatever was shown before.
+            'P' => {
+                if self.st.phone.call.is_none() {
+                    let p = &mut self.st.phone;
+                    (p.tab, p.writing, p.chat, p.answer) = (crate::phone::PhoneTab::Calls, false, None, None);
+                }
+                open(self, crate::views::phone::PANEL)
+            }
+            'A' | 'X' => {
+                if self.st.cfg.phone.on {
+                    self.phone_pick_up(k == 'A');
+                }
+            }
             'T' => self.tile(),
             smooth_platform::keys::HIDE => self.tuck(),
             '0' => self.space_open(usize::MAX),
