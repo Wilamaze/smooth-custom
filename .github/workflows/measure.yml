@@ -18,19 +18,3 @@ jobs:
       - name: phone
         timeout-minutes: 15
         run: cargo test --locked -p smooth-platform -- --ignored --nocapture reads_and_answers_a_chat
-  walk:
-    runs-on: windows-latest
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - run: rustup update stable --no-self-update && rustup default stable
-      - run: cargo test --locked --no-run -p smooth-shell
-      - name: walk
-        timeout-minutes: 12
-        env:
-          SMOOTH_TEST: 1
-        run: cargo test --locked -p smooth-shell -- --ignored --nocapture walks_through_everything

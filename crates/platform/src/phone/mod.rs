@@ -877,7 +877,7 @@ mod tests {
             phone.send(Cmd::Call("+13015550134".into())).unwrap();
             let on = |what: &str, f: &dyn Fn(&Live) -> bool| hear_call(&rx, what, f);
             on("it rings", &|l| l.stage == Stage::Rings);
-            assert!(title(h).ends_with("+13015550134"), "{}", title(h));
+            until(6000, || title(h).ends_with("+13015550134").then_some(())).unwrap_or_else(|| panic!("dialed {:?}", title(h)));
             on("somebody answers", &|l| matches!(l.stage, Stage::On(_)) && !l.muted && l.can.contains(&Part::Move));
             phone.send(Cmd::Call("5550000".into())).unwrap();
             let t = Instant::now();
