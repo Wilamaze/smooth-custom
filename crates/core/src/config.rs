@@ -27,8 +27,47 @@ choice!(
 );
 choice!(
     /// The pointer of the mouse: that of Windows, or one of ours.
-    Pointer { Windows, White, Black, Accent }
+    Pointer { Windows, White, Black, Accent, Custom }
 );
+choice!(
+    /// What happens around the pointer when a button is pressed.
+    Burst { None, Ripple, Sparkle, Burst, Confetti, Pop, Hearts, Puff }
+);
+choice!(
+    /// What it leaves behind when it moves.
+    Trail { None, Line, Comet, Sparkles, Bubbles }
+);
+choice!(Tones { Accent, Colorful, Pointer });
+choice!(
+    /// What an effect can belong to.
+    Moment { Click, Double, Right, Scroll, Hold }
+);
+/// Effects around the pointer. Nothing happens until somebody chooses something.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Effects {
+    pub click: Burst,
+    pub double: Burst,
+    pub right: Burst,
+    pub scroll: Burst,
+    pub hold: Burst,
+    pub trail: Trail,
+    pub tones: Tones,
+}
+impl Effects {
+    pub fn at(&mut self, m: Moment) -> &mut Burst {
+        match m {
+            Moment::Click => &mut self.click,
+            Moment::Double => &mut self.double,
+            Moment::Right => &mut self.right,
+            Moment::Scroll => &mut self.scroll,
+            Moment::Hold => &mut self.hold,
+        }
+    }
+    pub fn any(&self) -> bool {
+        self.trail != Trail::None || [self.click, self.double, self.right, self.scroll, self.hold].iter().any(|b| *b != Burst::None)
+    }
+}
 choice!(MailButton { Archive, Delete, Read, Star });
 choice!(
     /// When the bar leaves by itself.
@@ -62,7 +101,29 @@ choice!(
     /// Where the parts of the bar go: side by side in the middle, each to a side, or wherever somebody has put them.
     Arrange { Together, Sides, Free }
 );
-choice!(Side { Middle, Left, Right });
+choice!(
+    /// One of five points along an edge that a bubble holds on to.
+    Side { Middle, Left, Right, InnerLeft, InnerRight }
+);
+impl Side {
+    /// In the order they have on the screen.
+    pub const ROW: [Side; 5] = [Side::Left, Side::InnerLeft, Side::Middle, Side::InnerRight, Side::Right];
+    /// How far along the edge it is, from 0 to 1.
+    pub fn at(self) -> f32 {
+        Side::ROW.iter().position(|s| *s == self).unwrap_or(2) as f32 / 4.0
+    }
+    pub fn near(t: f32) -> Side {
+        Side::ROW[(t.clamp(0.0, 1.0) * 4.0).round() as usize]
+    }
+}
+/// Where a part of the bar can be put.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Place {
+    /// On the glass of that one, right behind it or right before it.
+    With(Island, bool),
+    /// On glass of its own: at which edge, how far along it from 0 to 1, and before whom.
+    Alone(Edge, f32, Option<Island>),
+}
 choice!(
     /// How far icons under the pointer take their neighbours along: as always, only a little, with a flat top, or far.
     Wave { Normal, Narrow, Flat, Wide }
@@ -204,7 +265,7 @@ impl Island {
     }
     /// Those that are only there while they have something to say.
     pub fn comes_and_goes(self) -> bool {
-        matches!(self, Island::Call | Island::Downloads | Island::Alerts | Island::Mail | Island::Phone)
+        matches!(self, Island::Call | Island::Downloads | Island::Mail | Island::Phone)
     }
 }
 
@@ -309,6 +370,10 @@ pub struct Look {
     /// Compared with the size chosen in Windows.
     pub pointer_size: f32,
     pub pointer_sway: bool,
+    pub pointer_form: crate::pointer::Form,
+    /// The colour of a custom one.
+    pub pointer_color: String,
+    pub effects: Effects,
 }
 /// Colours on top of a style. A colour that is empty is that of the style.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -331,6 +396,11 @@ pub struct Colors {
     pub liquid: bool,
     /// A breath of the accent at the top.
     pub glow: bool,
+}
+impl Look {
+    /// How small and how large a pointer can be, compared with that of Windows.
+    pub const POINTER_MIN: f32 = 0.5;
+    pub const POINTER_MAX: f32 = 4.0;
 }
 impl Default for Colors {
     fn default() -> Self {
@@ -469,6 +539,8 @@ pub struct Bar {
     /// Where its parts go. `sides` and `spots` only count in the arrangement they are for.
     pub arrange: Arrange,
     pub sides: BTreeMap<Island, Side>,
+    /// Can its parts be dragged right on the bar, or only in the settings?
+    pub movable: bool,
     /// From 0, at the left edge, to 1, at the right one.
     pub spots: BTreeMap<Island, f32>,
     /// Between one part and the next, and whether there is a line in between.
@@ -521,10 +593,6 @@ impl Bar {
     pub fn side(&self, i: Island) -> Side {
         self.sides.get(&i).copied().unwrap_or(if i == Island::ShowDesktop { Side::Right } else { Side::Middle })
     }
-    /// Do panels open next to the bar instead of out of it? An upright one is too narrow for them.
-    pub fn floats(&self, i: Option<Island>) -> bool {
-        self.floating_panels || i.map_or(self.edge, |i| self.edge_of(i)).upright()
-    }
     /// The edge of the screen a part is at. One bar for everything is at one.
     pub fn edge_of(&self, i: Island) -> Edge {
         self.elsewhere.get(&i).copied().filter(|_| !self.whole).unwrap_or(self.edge)
@@ -546,12 +614,28 @@ impl Bar {
         }
         self.settle();
     }
+    /// The whole bubble that a part is in goes before the one with `next` in it, or behind all others.
+    pub fn move_bubble(&mut self, i: Island, next: Option<Island>) {
+        let mut v = self.bubbles();
+        let Some(at) = v.iter().position(|b| b.contains(&i)) else { return };
+        let own = v.remove(at);
+        let to = next.and_then(|n| v.iter().position(|b| b.contains(&n))).unwrap_or(v.len());
+        v.insert(to, own);
+        self.set_bubbles(v);
+    }
+    /// A place along the edge for a whole bubble, for either way of arranging them.
+    pub fn place_bubble(&mut self, i: Island, t: f32) {
+        for x in self.bubbles().into_iter().find(|b| b.contains(&i)).unwrap_or_default() {
+            self.sides.insert(x, Side::near(t));
+            self.spots.insert(x, t.clamp(0.0, 1.0));
+        }
+    }
     /// The parts that come and go have their place in the row even when they are not there.
     pub fn settle(&mut self) {
         let parts = [(Island::Mail, self.mail, Island::Status), (Island::Phone, self.phone, Island::Status), (Island::Downloads, self.downloads, Island::Pill), (Island::Call, self.calls, Island::Pill), (Island::Alerts, self.alerts, Island::Status), (Island::Clock, self.own_clock, Island::Status)];
         for (i, on, before) in parts {
             if !on {
-                self.order.retain(|x| *x != i);
+                self.leave(i);
             } else if !self.order.contains(&i) {
                 // Behind the whole bubble, so nothing that belongs together is torn apart.
                 let at = self.order.iter().position(|x| *x == before).map_or(self.order.len(), |p| p + 1 + self.order[p + 1..].iter().take_while(|x| self.joined.contains(x)).count());
@@ -616,8 +700,8 @@ impl Bar {
         self.whole || self.bubbles().iter().any(|b| b.len() > 1 && b.contains(&i))
     }
     /// Would a panel of this part open next to the bar?
-    pub fn floats_at(&self, i: Option<Island>) -> bool {
-        self.floats(i) || i.is_some_and(|i| self.shares(i))
+    pub fn floats(&self) -> bool {
+        self.floating_panels
     }
     /// Make every piece a part of its own. It looks the same as before.
     pub fn take_apart(&mut self) {
@@ -656,26 +740,45 @@ impl Bar {
         self.settle();
     }
     /// One step to the side: past its neighbour, out of its bubble, or into the next one. `seen` are those that are
-    /// there at the moment; the others stay with whoever is before them.
+    /// there at the moment; the others stay with those they share a bubble with. What is at another edge, or at another
+    /// end of this one, is not touched.
     pub fn step(&mut self, i: Island, right: bool, seen: impl Fn(Island) -> bool) {
-        let all = self.bubbles();
-        let mut lost: Vec<(Option<Island>, Island, bool)> = vec![];
+        let edge = self.edge_of(i);
+        let seen = |x: Island| x == i || seen(x);
+        let (mut mine, others): (Vec<_>, Vec<_>) = self.bubbles().into_iter().partition(|b| self.edge_of(b[0]) == edge);
+        // As they stand on the screen.
+        match self.arrange {
+            _ if self.whole => {}
+            Arrange::Sides => mine.sort_by(|a, b| self.side(self.host(a[0])).at().total_cmp(&self.side(self.host(b[0])).at())),
+            Arrange::Free if mine.iter().all(|b| self.spots.contains_key(&self.host(b[0]))) => mine.sort_by(|a, b| self.spots[&self.host(a[0])].total_cmp(&self.spots[&self.host(b[0])])),
+            _ => {}
+        }
+        // Whoever is not there is put next to the same one again. A bubble that is not there at all stays behind the one before it.
+        let (mut near, mut gone): (Vec<(Island, Island, bool)>, Vec<(Option<Island>, Vec<Island>)>) = (vec![], vec![]);
         let mut before = None;
-        for b in &all {
-            for (k, x) in b.iter().enumerate() {
-                if seen(*x) || *x == i {
-                    before = Some(*x);
-                } else {
-                    lost.push((before, *x, k > 0));
+        for b in &mine {
+            let Some(first) = b.iter().copied().find(|x| seen(*x)) else {
+                gone.push((before, b.clone()));
+                continue;
+            };
+            let mut last = None;
+            for x in b {
+                match last {
+                    _ if seen(*x) => last = Some(*x),
+                    Some(l) => near.push((*x, l, true)),
+                    None => near.push((*x, first, false)),
                 }
             }
+            before = last;
         }
-        let mut v: Vec<Vec<Island>> = all.into_iter().map(|b| b.into_iter().filter(|x| seen(*x) || *x == i).collect::<Vec<_>>()).filter(|b| !b.is_empty()).collect();
+        let mut v: Vec<Vec<Island>> = mine.into_iter().map(|b| b.into_iter().filter(|x| seen(*x)).collect::<Vec<_>>()).filter(|b| !b.is_empty()).collect();
         if !right {
             v.reverse();
             v.iter_mut().for_each(|b| b.reverse());
         }
         let Some((n, k)) = v.iter().enumerate().find_map(|(n, b)| Some((n, b.iter().position(|x| *x == i)?))) else { return };
+        // Whose place it shares from now on, or did until now.
+        let mut host = None;
         if k + 1 < v[n].len() {
             v[n].swap(k, k + 1);
         } else if v[n].len() > 1 {
@@ -683,24 +786,81 @@ impl Bar {
                 return;
             }
             v[n].pop();
+            host = v[n].first().copied();
             v.insert(n + 1, vec![i]);
         } else if n + 1 < v.len() {
             v.remove(n);
+            host = Some(if right { v[n][0] } else { v[n][v[n].len() - 1] });
             v[n].insert(0, i);
         }
         if !right {
             v.reverse();
             v.iter_mut().for_each(|b| b.reverse());
         }
-        // From the last one on, so that they keep their order.
-        for (before, x, with) in lost.into_iter().rev() {
-            match before.and_then(|b| v.iter().enumerate().find_map(|(n, q)| Some((n, q.iter().position(|y| *y == b)?)))) {
-                Some((n, k)) if with => v[n].insert(k + 1, x),
-                Some((n, _)) => v.insert(n + 1, vec![x]),
-                None => v.insert(0, vec![x]),
+        let find = |v: &Vec<Vec<Island>>, y: Island| v.iter().enumerate().find_map(|(n, q)| Some((n, q.iter().position(|x| *x == y)?)));
+        for (x, by, after) in near.iter().filter(|n| !n.2).chain(near.iter().rev().filter(|n| n.2)) {
+            if let Some((n, k)) = find(&v, *by) {
+                v[n].insert(k + *after as usize, *x);
             }
         }
+        for (before, b) in gone.into_iter().rev() {
+            let at = before.and_then(|x| find(&v, x)).map_or(0, |p| p.0 + 1);
+            v.insert(at, b);
+        }
+        // The one that a bubble has its place from can be another one now.
+        if let Some(h) = host.map(|h| self.host(h)) {
+            v.iter().filter(|b| b.contains(&i) || b.contains(&h)).for_each(|b| self.gather(b, h));
+        }
+        v.extend(others);
         self.set_bubbles(v);
+        self.settle();
+    }
+    /// All of them are where that one is.
+    fn gather(&mut self, all: &[Island], host: Island) {
+        let (side, spot) = (self.side(host), self.spots.get(&host).copied());
+        for x in all {
+            self.sides.insert(*x, side);
+            if let Some(t) = spot {
+                self.spots.insert(*x, t);
+            }
+        }
+    }
+    /// The one that a bubble has its place from. What comes and goes has none of its own to give: otherwise the others
+    /// would jump whenever it does.
+    pub fn host(&self, i: Island) -> Island {
+        let b = self.bubbles().into_iter().find(|b| b.contains(&i)).filter(|_| !self.whole).unwrap_or(vec![i]);
+        let known = |x: &&Island| !x.comes_and_goes() && (self.spots.contains_key(x) || self.sides.contains_key(x));
+        *b.iter().find(known).or_else(|| b.iter().find(|x| !x.comes_and_goes())).unwrap_or(&b[0])
+    }
+    /// Put a part somewhere else, wherever it was before. Whom it leaves behind stays together.
+    pub fn put(&mut self, i: Island, to: Place) {
+        self.take_apart();
+        if matches!(to, Place::With(n, _) if n == i || !self.order.contains(&n)) || !self.order.contains(&i) {
+            return;
+        }
+        // Whoever got their place from it keeps that.
+        let was = self.bubbles().into_iter().find(|b| b.contains(&i)).unwrap_or_default();
+        self.gather(&was, self.host(i));
+        self.leave(i);
+        match to {
+            Place::With(n, after) => {
+                let at = self.order.iter().position(|x| *x == n).unwrap_or(0);
+                let (host, edge) = (self.host(n), self.edge_of(n));
+                self.order.insert(at + after as usize, i);
+                // Before the first one of a bubble it is the first one now.
+                self.joined.push(if after || self.joined.contains(&n) { i } else { n });
+                self.gather(&[i], host);
+                self.elsewhere.insert(i, edge);
+            }
+            Place::Alone(edge, t, next) => {
+                let first = next.and_then(|n| self.bubbles().into_iter().find(|b| b.contains(&n))).map(|b| b[0]);
+                let at = first.and_then(|n| self.order.iter().position(|x| *x == n)).unwrap_or(self.order.len());
+                self.order.insert(at, i);
+                self.elsewhere.insert(i, edge);
+                self.sides.insert(i, Side::near(t));
+                self.spots.insert(i, t.clamp(0.0, 1.0));
+            }
+        }
         self.settle();
     }
     /// Move it to that place in the row. Between two that share a bubble it shares it, too.
@@ -973,6 +1133,9 @@ impl Default for Look {
             pointer: Pointer::Windows,
             pointer_size: 1.0,
             pointer_sway: true,
+            pointer_form: Default::default(),
+            pointer_color: String::new(),
+            effects: Effects::default(),
         }
     }
 }
@@ -981,7 +1144,7 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
-            order: vec![Disk, Memory, Cpu, Status, Phone, Mail, Pill, Call, Downloads, Apps, Ai],
+            order: vec![Disk, Memory, Cpu, Status, Alerts, Phone, Mail, Pill, Call, Downloads, Apps, Ai],
             all_screens: true,
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
@@ -1010,6 +1173,7 @@ impl Default for Bar {
             tiles: Tile::ALL[..Tile::FIRST].to_vec(),
             arrange: Arrange::Together,
             sides: BTreeMap::new(),
+            movable: false,
             spots: BTreeMap::new(),
             gap: Self::GAP,
             dividers: false,
@@ -1023,7 +1187,7 @@ impl Default for Bar {
             search: false,
             task_view: false,
             own_clock: false,
-            alerts: false,
+            alerts: true,
             mail: true,
             phone: true,
             whole: false,
@@ -1226,6 +1390,8 @@ fn one_way_to_grow(t: &mut toml::Table) {
 fn as_it_was(t: &mut toml::Table) {
     if let Some(toml::Value::Table(bar)) = t.get_mut("bar").filter(|b| b.get("order").is_some()) {
         bar.entry("grouped").or_insert(false.into());
+        bar.entry("alerts").or_insert(false.into());
+        bar.entry("movable").or_insert(true.into());
     }
 }
 impl Config {
@@ -1302,7 +1468,7 @@ impl Config {
         self.bar.tiles.retain(|t| !seen.contains(t) && { seen.push(*t); true });
         self.general.step = self.general.step.clamp(1, 20);
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
-        self.look.pointer_size = if self.look.pointer_size.is_finite() { self.look.pointer_size.clamp(0.75, 3.0) } else { 1.0 };
+        self.look.pointer_size = if self.look.pointer_size.is_finite() { self.look.pointer_size.clamp(Look::POINTER_MIN, Look::POINTER_MAX) } else { 1.0 };
         self.look.picture_strength = if self.look.picture_strength.is_finite() { self.look.picture_strength.clamp(0.05, 1.0) } else { 0.35 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
@@ -1358,6 +1524,150 @@ impl Config {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn a_bubble_moves_as_a_whole() {
+        use Island::*;
+        let mut b = Bar { order: vec![Pill, Apps, Tray, Status], joined: vec![Tray], ..Default::default() };
+        b.move_bubble(Tray, Some(Pill));
+        assert_eq!(b.bubbles(), [vec![Apps, Tray], vec![Pill], vec![Status]]);
+        b.move_bubble(Apps, None);
+        assert_eq!(b.bubbles(), [vec![Pill], vec![Status], vec![Apps, Tray]]);
+        b.place_bubble(Tray, 0.27);
+        assert_eq!((b.side(Apps), b.side(Tray), b.side(Pill)), (Side::InnerLeft, Side::InnerLeft, Side::Middle));
+    }
+    #[test]
+    fn any_part_goes_to_any_other() {
+        use super::*;
+        let mut b = Config::default().bar;
+        (b.sky, b.cog, b.power, b.calls, b.downloads) = (true, true, true, true, true);
+        b.arrange = Arrange::Free;
+        b.put(Island::Power, Place::With(Island::Apps, true));
+        assert!(b.bubbles().contains(&vec![Island::Apps, Island::Power]), "{:?}", b.bubbles());
+        b.put(Island::Weather, Place::With(Island::Apps, false));
+        assert!(b.bubbles().contains(&vec![Island::Weather, Island::Apps, Island::Power]), "{:?}", b.bubbles());
+        // On its own at the top, halfway between the end and the middle; back into the middle of a bubble.
+        b.put(Island::Apps, Place::Alone(Edge::Top, 0.27, None));
+        assert!(b.bubbles().contains(&vec![Island::Weather, Island::Power]) && b.edge_of(Island::Apps) == Edge::Top && b.side(Island::Apps) == Side::InnerLeft);
+        assert_eq!(b.spots[&Island::Apps], 0.27);
+        b.put(Island::Pill, Place::With(Island::Apps, false));
+        assert!(b.edge_of(Island::Pill) == Edge::Top && b.spots[&Island::Pill] == 0.27 && b.shares(Island::Apps));
+        // Everything with everything, and nobody gets lost or is there twice.
+        let mut all = b.order.clone();
+        all.sort();
+        let mut n = 0usize;
+        for i in all.clone() {
+            for j in all.clone() {
+                n += 1;
+                match n % 3 {
+                    0 => b.put(i, Place::Alone(Edge::ALL[n % 4], (n % 10) as f32 / 9.0, Some(j))),
+                    k => b.put(i, Place::With(j, k == 1)),
+                }
+                let mut now = b.order.clone();
+                now.sort();
+                assert_eq!(now, all);
+                for x in b.bubbles() {
+                    assert!(x.iter().all(|y| b.edge_of(*y) == b.edge_of(x[0])), "{x:?}");
+                }
+                assert!(n % 3 == 0 || i == j || b.bubbles().iter().any(|x| x.contains(&i) && x.contains(&j)), "{i:?} {j:?}");
+            }
+        }
+    }
+    #[test]
+    fn a_bubble_does_not_jump_when_something_comes() {
+        use super::*;
+        let mut b = Config::default().bar;
+        b.arrange = Arrange::Free;
+        b.spots.insert(Island::Status, 1.0);
+        b.put(Island::Downloads, Place::With(Island::Status, false));
+        b.spots.remove(&Island::Downloads);
+        assert_eq!(b.host(Island::Downloads), Island::Status);
+        for s in Side::ROW {
+            assert_eq!(Side::near(s.at()), s);
+        }
+    }
+    /// Top: power, settings, clock and weather, each alone. Bottom: the others.
+    fn spread_out() -> super::Bar {
+        use super::*;
+        let mut b = Config::default().bar;
+        (b.sky, b.cog, b.power, b.calls, b.downloads, b.alerts) = (true, true, true, true, true, true);
+        b.take_apart();
+        for i in [Island::Power, Island::Cog, Island::Clock, Island::Weather] {
+            for _ in 0..30 {
+                if !b.shares(i) {
+                    break;
+                }
+                b.step(i, true, |_| true);
+            }
+            b.send(i, Edge::Top);
+        }
+        b
+    }
+    #[test]
+    fn what_is_at_another_edge_stays_as_it_is() {
+        use super::*;
+        let top = |b: &Bar| b.bubbles().into_iter().filter(|x| b.edge_of(x[0]) == Edge::Top).collect::<Vec<_>>();
+        let start = spread_out();
+        let was = top(&start);
+        assert!(was.len() == 4 && was.iter().all(|b| b.len() == 1), "{was:?}");
+        let bottom: Vec<Island> = start.order.iter().copied().filter(|i| start.edge_of(*i) == Edge::Bottom).collect();
+        for arrange in [Arrange::Together, Arrange::Sides, Arrange::Free] {
+            for hidden in [vec![], vec![Island::Downloads, Island::Call], vec![Island::Pill]] {
+                for i in bottom.iter().filter(|i| !hidden.contains(i)) {
+                    for right in [true, false] {
+                        let mut b = start.clone();
+                        b.arrange = arrange;
+                        for n in 0..14 {
+                            b.step(*i, right, |x| !hidden.contains(&x));
+                            assert_eq!(top(&b), was, "{i:?} {right} {n} {arrange:?}");
+                            let (mut x, mut y) = (b.order.clone(), start.order.clone());
+                            (x.sort(), y.sort());
+                            assert_eq!(x, y, "somebody got lost");
+                        }
+                        assert_eq!(b.edge_of(*i), Edge::Bottom);
+                    }
+                }
+            }
+        }
+        // Two at the top that share a bubble go on sharing it.
+        let mut b = start.clone();
+        b.step(was[0][0], true, |_| true);
+        let pair = top(&b);
+        assert_eq!(pair.len(), 3);
+        for i in &bottom {
+            b.step(*i, true, |x| x != Island::Downloads);
+            b.step(*i, false, |x| x != Island::Call);
+        }
+        assert_eq!(top(&b), pair);
+        // Something that is switched off does not join its neighbours.
+        for off in [|b: &mut Bar| b.power = false, |b: &mut Bar| b.downloads = false, |b: &mut Bar| b.alerts = false] {
+            let mut b = start.clone();
+            off(&mut b);
+            b.settle();
+            assert!(top(&b).iter().all(|x| x.len() == 1), "{:?}", b.bubbles());
+        }
+    }
+    #[test]
+    fn a_step_goes_to_who_stands_next_to_it() {
+        use super::*;
+        let mut b = Config::default().bar;
+        b.take_apart();
+        b.arrange = Arrange::Sides;
+        let first = b.bubbles();
+        for (n, x) in first.iter().enumerate() {
+            for i in x {
+                // The other way round than in the row.
+                b.sides.insert(*i, if n == 0 { Side::Right } else { Side::Left });
+            }
+        }
+        let i = first[0][0];
+        for _ in first[0].iter().skip(1) {
+            b.step(i, false, |_| true);
+        }
+        let alone = first[0].len() == 1;
+        b.step(i, false, |_| true);
+        assert!(alone && b.side(i) == Side::Left && b.shares(i) || !alone, "{:?}", b.bubbles());
+        assert!(b.bubbles().iter().all(|x| x.iter().all(|i| b.side(*i) == b.side(x[0]))));
+    }
+    #[test]
     fn nothing_new_for_those_who_had_it_before() {
         assert!(Config::default().bar.grouped && Config::parse("").bar.grouped);
         assert!(!Config::parse("[bar]\norder = [\"pill\", \"status\", \"apps\"]\n").bar.grouped);
@@ -1367,7 +1677,7 @@ mod tests {
     #[test]
     fn parts_move_from_bubble_to_bubble() {
         use Island::*;
-        let mut b = Bar { order: vec![Apps, Pill, Status, Mail], power: true, phone: false, calls: false, downloads: false, ..Default::default() };
+        let mut b = Bar { order: vec![Apps, Pill, Status, Mail], power: true, phone: false, calls: false, downloads: false, alerts: false, ..Default::default() };
         assert!(!b.shares(Status) && b.bubbles().len() == 4);
         b.take_apart();
         assert_eq!(b.bubbles(), [vec![Apps], vec![Pill], vec![Weather, Status, Clock, Cog, Power], vec![Mail]]);
@@ -1387,7 +1697,7 @@ mod tests {
         assert_eq!(b.bubbles()[0], [Cog, Apps]);
         // One that is not there right now is no step, and stays where it was.
         b.step(Pill, true, |i| i != Weather);
-        assert_eq!(b.bubbles()[1], [Pill, Status, Clock]);
+        assert_eq!(b.bubbles()[1], [Pill, Weather, Status, Clock]);
         assert_eq!(b.order.iter().filter(|i| **i == Weather).count(), 1);
         // Switched off it goes, and nobody else moves.
         b.cog = false;
@@ -1397,7 +1707,7 @@ mod tests {
         b.settle();
         assert_eq!(b.order.iter().filter(|i| **i == Cog).count(), 1);
         b.whole = true;
-        assert!(b.bubbles().len() == 1 && b.shares(Mail) && b.floats_at(Some(Mail)));
+        assert!(b.bubbles().len() == 1 && b.shares(Mail));
         b.put_together();
         assert!(!b.order.iter().any(|i| i.piece()) && b.bubbles().iter().all(|b| b.len() == 1));
         // Dragged between two of the same bubble it is a part of it. At the end it is not.
@@ -1413,12 +1723,13 @@ mod tests {
         let mut b = Bar { order: vec![Apps, Pill, Status, Clock, Mail], joined: vec![Clock], own_clock: true, phone: false, calls: false, downloads: false, ..Default::default() };
         assert_eq!(b.edges(), [Edge::Bottom]);
         b.send(Clock, Edge::Right);
-        assert!(b.edge_of(Status) == Edge::Right && b.edge_of(Apps) == Edge::Bottom && b.floats_at(Some(Clock)) && !b.floats_at(Some(Pill)));
+        assert!(b.edge_of(Status) == Edge::Right && b.edge_of(Apps) == Edge::Bottom && b.shares(Clock) && !b.shares(Pill));
         b.send(Pill, Edge::Top);
         assert_eq!(b.edges(), [Edge::Bottom, Edge::Top, Edge::Right]);
-        // Into the bubble with the clock: it goes where that is.
+        // Into the bubble with the clock, once it is there.
+        b.send(Mail, Edge::Right);
         b.step(Mail, false, |_| true);
-        assert_eq!((b.bubbles().last().unwrap().len(), b.edge_of(Mail)), (3, Edge::Right));
+        assert_eq!((b.bubbles().iter().find(|x| x.contains(&Mail)).unwrap().len(), b.edge_of(Mail)), (3, Edge::Right));
         b.whole = true;
         assert!(b.edges() == [Edge::Bottom] && b.edge_of(Pill) == Edge::Bottom);
         b.whole = false;
@@ -1508,9 +1819,11 @@ mod tests {
         let old = Config::parse("[bar]\norder = [\"pill\", \"status\", \"apps\"]\n[home]\nlists = false\n[look]\ntint = 0.5");
         for c in [&old, &Config::default()] {
             let b = &c.bar;
-            assert!(!b.power && !b.search && !b.task_view && !b.own_clock && !b.alerts && !b.upright && !b.call_bars);
+            // The bell came for everybody new with 5.1.
+            assert_eq!(old.bar.alerts || old.bar.order.contains(&Island::Alerts), false);
+            assert!(!b.power && !b.search && !b.task_view && !b.own_clock && !b.upright && !b.call_bars);
             assert!(!c.look.unfold && !c.home.tiles && !c.home.tinted && !c.alerts.corner);
-            assert!(!b.order.contains(&Island::Clock) && !b.order.contains(&Island::Alerts));
+            assert!(!b.order.contains(&Island::Clock));
             assert!(!b.badges && !c.home.apart && !c.alerts.only_ours && !c.alerts.quiet_shared && !c.alerts.finished && !c.hides_banners());
             assert!(![Tile::Vpn, Tile::Hotspot, Tile::Airplane, Tile::Displays].iter().any(|t| b.tiles.contains(t)));
         }

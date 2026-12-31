@@ -421,6 +421,40 @@ pub fn body(ui: &mut Ui) {
     }
 }
 
+/// The search on its own: a field like a line in the air, and below it what is found.
+const FIELD: f32 = 60.0;
+const HITS: usize = 7;
+pub fn search_size(st: &State, ctx: Ctx) -> (f32, f32) {
+    let n = st.results.len().min(HITS);
+    let h = if !searching(st) { FIELD } else { FIELD + 6.0 + n.max(1) as f32 * ROW + 12.0 };
+    (640.0f32.min(ctx.w - 24.0), h)
+}
+pub fn search(ui: &mut Ui) {
+    let (st, c) = (ui.st, ui.c);
+    let mut a = ui.p.area();
+    let mut top = a.cut_top(FIELD).inset(12.0, 8.0);
+    if !searching(st) {
+        // What else is wanted in a hurry.
+        let quick = [(g::CALC, "Calculator", What::Calc), (g::STASH, tr("Clipboard"), What::Clips), (g::EDIT, "Notes", What::Notes)];
+        for (glyph, name, what) in quick.into_iter().rev() {
+            let r = top.cut_right(42.0).center(36.0, 36.0);
+            ui.p.fill(r, ui.small_round(36.0), c.track);
+            ui.p.icon(glyph, r, 15.0, c.text);
+            ui.spot(r, name, ui.small_round(36.0), Act::Open(what)).tip = Some(name.into());
+        }
+        top.cut_right(6.0);
+    }
+    ui.field(top, Field::Search, tr("Search apps, files and the web"), Some(g::SEARCH), 17.0);
+    if !searching(st) {
+        return;
+    }
+    a.cut_top(6.0);
+    let a = a.inset(12.0, 0.0);
+    if st.results.is_empty() {
+        return ui.center(tr("Nothing found"), rect(a.x, a.y, a.w, ROW), 13.5, 400, c.dim);
+    }
+    hits(ui, a, HITS);
+}
 fn results(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
     let mut foot = a.cut_bottom(20.0);
@@ -434,13 +468,20 @@ fn results(ui: &mut Ui, mut a: Rect) {
         ui.text(what, foot.cut_left(w), 11.5, 400, c.faint);
     }
     a.cut_bottom(12.0);
-    let mut side = a.cut_right(a.w * 0.4);
+    let side = a.cut_right(a.w * 0.4);
     a.cut_right(14.0);
     if st.results.is_empty() {
         ui.empty(a, g::SEARCH, tr("Nothing found"), st.draft(Field::Search));
         return;
     }
-    for (i, h) in st.results.iter().take(ROWS).enumerate() {
+    hits(ui, a, ROWS);
+    let Some(h) = st.results.get(st.selected) else { return };
+    details(ui, side, h);
+}
+/// The list, with the chosen one marked.
+fn hits(ui: &mut Ui, mut a: Rect, most: usize) {
+    let (st, c) = (ui.st, ui.c);
+    for (i, h) in st.results.iter().take(most).enumerate() {
         let r = a.cut_top(ROW);
         let q = r.inset(0.0, 1.5);
         if i == st.selected {
@@ -466,7 +507,10 @@ fn results(ui: &mut Ui, mut a: Rect) {
             ui.text(&h.sub, rect(r.x, r.y + 24.0, r.w, 17.0), 11.5, 400, c.dim);
         }
     }
-    let Some(h) = st.results.get(st.selected) else { return };
+}
+/// More about the chosen one, and what can be done with it.
+fn details(ui: &mut Ui, mut side: Rect, h: &Hit) {
+    let (st, c) = (ui.st, ui.c);
     ui.card(side);
     side = side.inset(14.0, 16.0);
     let file = matches!(h.icon, IconRef::File(_));

@@ -6,6 +6,7 @@ use crate::views;
 use smooth_compose::glass::{fade, go, scale, zoom};
 use smooth_compose::parts::{glide, soft_edges, Caret, Frame, Lens, Marquee, Sweep, Wave};
 use smooth_compose::play;
+use smooth_compose::sky::{Play, Scene};
 use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::Edge;
@@ -297,6 +298,7 @@ pub struct Page {
     /// Until then it is still coming in.
     veil: Option<Instant>,
     marquee: Option<(Rect, String, Marquee)>,
+    sky: Option<Scene>,
     sprites: HashMap<String, Live>,
     /// On their way out: from where to take them, and when.
     gone: Vec<(ContainerVisual, Visual, Instant)>,
@@ -335,6 +337,7 @@ impl Page {
             talk: [None, None],
             veil: None,
             marquee: None,
+            sky: None,
             sprites: HashMap::new(),
             gone: vec![],
             turned: false,
@@ -343,6 +346,10 @@ impl Page {
         })
     }
 
+    /// The edge of the screen it was painted for.
+    pub fn at_edge(&self) -> Edge {
+        self.edge
+    }
     fn drop_part(&self, v: &impl Interface) {
         if let Ok(v) = v.cast::<Visual>() {
             let _ = self.root.Children().and_then(|c| c.Remove(&v));
@@ -474,6 +481,27 @@ impl Page {
                     if let Some(w) = have.take() {
                         let _ = kids.Remove(&w.2.visual);
                     }
+                }
+            }
+        }
+        let play = Play { follow: cx.motion.follow(), bounce: cx.motion.bounce(), still: cx.motion.reduced };
+        match (&self.out.sky, &mut self.sky) {
+            (Some(c), Some(s)) if s.fits(cx.gfx, c, k) => {
+                for (host, v, time) in s.show(cx.gfx, c, play)? {
+                    self.gone.push((host, v, Instant::now() + time));
+                }
+            }
+            (Some(c), have) => {
+                if let Some(s) = have.take() {
+                    kids.Remove(&s.visual)?;
+                }
+                let s = Scene::new(cx.gfx, c, k, play)?;
+                kids.InsertAtBottom(&s.visual)?;
+                *have = Some(s);
+            }
+            (None, have) => {
+                if let Some(s) = have.take() {
+                    kids.Remove(&s.visual)?;
                 }
             }
         }
@@ -1103,6 +1131,11 @@ impl Surface {
         }
         self.rect = r;
         self.glass.move_to(self.shape(cx, r), spring)
+    }
+    /// The same, somewhere else.
+    pub fn place(&mut self, cx: &Cx, r: Rect) -> Result<()> {
+        self.rect = r;
+        self.glass.move_to(self.shape(cx, r), None)
     }
     /// Colours or sizes changed: start over, without a transition.
     pub fn redo(&mut self, cx: &Cx, style: &GlassStyle) -> Result<()> {

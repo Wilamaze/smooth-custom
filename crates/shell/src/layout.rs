@@ -4,7 +4,7 @@ use crate::ui::Ctx;
 use crate::views::bar;
 use smooth_compose::painter::Shared;
 use smooth_core::config::{Arrange, Bar, Edge, Island, Side};
-use smooth_core::layout::{fit_apps, grow, grow_apart, place_of, row, spread, Item, Placed, Seat};
+use smooth_core::layout::{best_place, fit_apps, grow, grow_apart, place_of, row, spread, Item, Placed, Seat};
 use smooth_core::{rect, Rect};
 
 pub const MARGIN: f32 = 8.0;
@@ -89,12 +89,15 @@ fn along(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f3
         }
         room
     });
-    if let Some((i, s)) = grown.filter(|_| !edge.upright()) {
-        // A panel stays over its island: one in the middle opens to both sides, one further out towards its own side.
-        let at = placed.iter().find(|p| p.kind == i).map_or(0.5, |p| (p.x + p.w / 2.0) / width.max(1.0));
-        let hold = if at < 0.42 { 1.0 } else if at > 0.58 { 0.0 } else { 0.5 };
-        // Together they stay together. Otherwise only those give way that are in the way.
-        placed = if together { grow(&placed, i, s.0, hold, width, gap, MARGIN) } else { grow_apart(&placed, i, s.0, hold, width, gap, MARGIN) };
+    // One that shares its glass comes out of that; see below.
+    let shared = grown.filter(|g| placed.iter().any(|p| p.kind != g.0 && bubble(p.kind) == bubble(g.0)) || within.iter().any(|b| b.len() > 1 && b.iter().any(|i| i.kind == g.0)));
+    if let Some((i, s)) = grown.filter(|_| shared.is_none()) {
+        let s = edge.turn(s);
+        let old = placed.iter().find(|p| p.kind == i).copied().unwrap_or(Placed { kind: i, x: 0.0, w: s.0 });
+        let hold = |x: f32| if (old.w - s.0).abs() < 0.5 { 0.5 } else { ((x - old.x) / (old.w - s.0)).clamp(0.0, 1.0) };
+        // Together they stay together, as long as nobody has to leave for that. Otherwise only those give way that are in the way.
+        let all = grow(&placed, i, s.0, hold((old.x + (old.w - s.0) / 2.0).clamp(MARGIN, (width - MARGIN - s.0).max(MARGIN))), width, gap, MARGIN);
+        placed = if together && all.len() == placed.len() { all } else { grow_apart(&placed, i, s.0, hold(best_place(&placed, i, s.0, width, gap, MARGIN)), width, gap, MARGIN) };
     }
     // Like everything next to a panel, it leaves when there is no room for both.
     placed.extend(corner.filter(|c| placed.last().is_none_or(|p| p.x + p.w + gap <= c.x)));
@@ -112,11 +115,22 @@ fn along(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f3
                 .chain(alone)
         })
         .collect();
+    let placed = match shared {
+        // It lies over its neighbours on the same glass, and those that it covers are away for as long.
+        Some((i, s)) => {
+            let wide = edge.turn(s).0;
+            let own = placed.iter().find(|p| p.kind == i).copied().unwrap_or(Placed { kind: i, x: 0.0, w: wide });
+            let x = (own.x + (own.w - wide) / 2.0).round().clamp(MARGIN, (width - MARGIN - wide).max(MARGIN));
+            let free = |p: &Placed<Island>| p.kind == i || p.x + p.w <= x + 1.0 || p.x >= x + wide - 1.0;
+            placed.into_iter().filter(free).map(|p| if p.kind == i { Placed { x, w: wide, ..p } } else { p }).collect()
+        }
+        None => placed,
+    };
     let place = |p: Placed<Island>| {
         let rest = if p.kind == Island::Pill { bar::PILL_H } else { bar::H };
         let deep = match grown {
+            Some((i, s)) if i == p.kind => edge.turn(s).1,
             _ if edge.upright() => rest,
-            Some((i, s)) if i == p.kind => s.1,
             _ if p.kind == Island::Pill => bar::pill_height(st),
             _ => bar::H,
         };
@@ -126,7 +140,7 @@ fn along(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f3
     let mut out: Vec<_> = placed.into_iter().map(place).collect();
     // The pill of an upright bar lies down over the windows for what takes words, around its place in the column. So
     // nothing that it tells moves the others.
-    if let Some((_, r)) = out.iter_mut().find(|p| p.0 == Island::Pill && st.pill_lies()) {
+    if let Some((_, r)) = out.iter_mut().find(|p| p.0 == Island::Pill && st.pill_lies() && grown.is_none_or(|g| g.0 != Island::Pill)) {
         let (len, deep) = edge.turn(bar::size(st, sh, *ctx, Island::Pill));
         let at = (edge.seat(screen, *r).middle() - len / 2.0).round().clamp(MARGIN, (edge.turn(screen).0 - MARGIN - len).max(MARGIN));
         *r = edge.place(screen, Seat { at, len, off: MARGIN, deep });
@@ -167,14 +181,14 @@ pub fn plates(st: &State, ctx: Ctx, places: &[(Island, Rect)], out: Option<Islan
     v
 }
 
-/// Three rows: one at the left edge, one in the middle and one at the right edge. In each they have the order they always have.
+/// Five rows: at both ends, in the middle, and halfway between. In each they have the order they always have.
 fn to_sides(b: &Bar, items: &[Item<Island>], width: f32, gap: f32, margin: f32) -> Vec<Placed<Island>> {
-    let rows = [(Side::Left, 0.0), (Side::Middle, 0.5), (Side::Right, 1.0)].map(|(side, t)| {
-        let mut v: Vec<Item<Island>> = items.iter().copied().filter(|i| b.side(i.kind) == side).collect();
+    let rows = Side::ROW.map(|side| {
+        let mut v: Vec<Item<Island>> = items.iter().copied().filter(|i| b.side(b.host(i.kind)) == side).collect();
         // Its place is the corner.
         v.sort_by_key(|i| side == Side::Right && i.kind == Island::ShowDesktop);
         let w = v.iter().map(|i| i.w + gap).sum::<f32>() - gap;
-        (v, w, t)
+        (v, w, side.at())
     });
     let blocks: Vec<_> = rows.iter().enumerate().filter(|(_, r)| !r.0.is_empty()).map(|(n, r)| (n, r.1, place_of(r.2, r.1, width, margin))).collect();
     let mut out = vec![];
@@ -195,7 +209,7 @@ fn anywhere(b: &Bar, items: &[Item<Island>], width: f32) -> Vec<Placed<Island>> 
         .iter()
         .zip(usual)
         .map(|(i, u)| {
-            let x = b.spots.get(&i.kind).map_or(before.unwrap_or(u.x), |t| place_of(*t, i.w, width, MARGIN));
+            let x = b.spots.get(&b.host(i.kind)).map_or(before.unwrap_or(u.x), |t| place_of(*t, i.w, width, MARGIN));
             before = Some(x + i.w + b.gap);
             (i.kind, i.w, x)
         })
@@ -266,6 +280,10 @@ pub fn at(st: &State, ctx: Ctx, x: f32, y: f32, s: (f32, f32)) -> Rect {
 /// Where somebody has put it, but all of it on the screen.
 pub fn on_screen(ctx: Ctx, x: f32, y: f32, s: (f32, f32)) -> Rect {
     rect(x.clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN)), y.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
+}
+/// In the middle, and with its upper edge always in the same place, however long it gets.
+pub fn upper(ctx: Ctx, s: (f32, f32)) -> Rect {
+    rect(((ctx.w - s.0) / 2.0).round(), (ctx.h * 0.24).min(ctx.h - s.1 - 90.0).max(MARGIN).round(), s.0, s.1)
 }
 pub fn middle(ctx: Ctx, s: (f32, f32)) -> Rect {
     rect(((ctx.w - s.0) / 2.0).round(), ((ctx.h - s.1) / 2.0 - 12.0).max(MARGIN).round(), s.0, s.1)
@@ -370,7 +388,7 @@ mod tests {
         st.cfg.bar.settle();
         let v = islands(&st, &sh, &mut ctx, None);
         let (quick, clock) = (at(&v, Island::Status).unwrap(), at(&v, Island::Clock).unwrap());
-        assert!(quick.w < before.w && clock.x >= quick.right() && at(&v, Island::Alerts).is_none());
+        assert!(quick.w < before.w && clock.x >= quick.right() && at(&v, Island::Alerts).is_some());
         st.notes = vec![smooth_platform::notify::Note { id: 1, app: "Mail".into(), aumid: String::new(), title: String::new(), body: String::new(), at: 0, face: None, ..Default::default() }];
         let v = islands(&st, &sh, &mut ctx, None);
         assert!(at(&v, Island::Alerts).unwrap().x >= at(&v, Island::Clock).unwrap().right());
@@ -386,6 +404,8 @@ mod tests {
         let at = |v: &[(Island, Rect)], i| v.iter().find(|x| x.0 == i).unwrap().1;
         for w in [2560.0, 1920.0, 1536.0] {
             let (mut ctx, mut st) = screen(w, 900.0);
+            (st.cfg.bar.alerts, st.cfg.bar.own_clock) = (false, false);
+            st.cfg.bar.settle();
             let before = islands(&st, &sh, &mut ctx, None);
             // Nothing moves by choosing one or the other.
             for a in [Arrange::Sides, Arrange::Free] {

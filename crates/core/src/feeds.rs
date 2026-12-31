@@ -61,6 +61,18 @@ pub struct Weather {
     pub hours: Vec<(u8, f32, Sky, f32)>,
     /// Date, low, high, sky.
     pub days: Vec<(Date, f32, f32, Sky)>,
+    /// What else is known of those days, in the same order.
+    pub more: Vec<Day>,
+}
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Day {
+    /// The best chance of rain, and the strongest wind.
+    pub rain: f32,
+    pub wind: f32,
+    /// Minutes after midnight.
+    pub sun: Option<(i64, i64)>,
+    /// Local hour, temperature, sky, chance of rain; from midnight on.
+    pub hours: Vec<(u8, f32, Sky, f32)>,
 }
 
 pub fn weather(json: &str) -> Option<Weather> {
@@ -69,21 +81,33 @@ pub fn weather(json: &str) -> Option<Weather> {
     let f = |x: &Value| x.as_f64().unwrap_or(0.0) as f32;
     let now = c["time"].as_str()?;
     let h = &v["hourly"];
-    let hours = h["time"]
+    let all: Vec<(&str, (u8, f32, Sky, f32))> = h["time"]
         .as_array()?
         .iter()
         .enumerate()
-        .filter(|(_, t)| t.as_str().is_some_and(|t| t >= now.get(..13).unwrap_or(now)))
-        .take(24)
-        .filter_map(|(i, t)| Some((t.as_str()?.get(11..13)?.parse().ok()?, f(&h["temperature_2m"][i]), sky(h["weather_code"][i].as_i64()?), f(&h["precipitation_probability"][i]))))
+        .filter_map(|(i, t)| Some((t.as_str()?, (t.as_str()?.get(11..13)?.parse().ok()?, f(&h["temperature_2m"][i]), sky(h["weather_code"][i].as_i64()?), f(&h["precipitation_probability"][i])))))
         .collect();
+    let hours = all.iter().filter(|(t, _)| *t >= now.get(..13).unwrap_or(now)).take(24).map(|x| x.1).collect();
     let d = &v["daily"];
     let days = d["time"]
         .as_array()?
         .iter()
         .enumerate()
-        .filter_map(|(i, t)| Some((Date::parse(t.as_str()?)?, f(&d["temperature_2m_min"][i]), f(&d["temperature_2m_max"][i]), sky(d["weather_code"][i].as_i64()?))))
-        .collect();
+        .filter_map(|(i, t)| {
+            let day = t.as_str()?;
+            let time = |k: &str| {
+                let t = d[k][i].as_str()?;
+                Some(t.get(11..13)?.parse::<i64>().ok()? * 60 + t.get(14..16)?.parse::<i64>().ok()?)
+            };
+            let more = Day {
+                rain: f(&d["precipitation_probability_max"][i]),
+                wind: f(&d["wind_speed_10m_max"][i]),
+                sun: time("sunrise").zip(time("sunset")),
+                hours: all.iter().filter(|(t, _)| t.starts_with(day)).map(|x| x.1).collect(),
+            };
+            Some(((Date::parse(day)?, f(&d["temperature_2m_min"][i]), f(&d["temperature_2m_max"][i]), sky(d["weather_code"][i].as_i64()?)), more))
+        });
+    let (days, more) = days.unzip();
     Some(Weather {
         temp: f(&c["temperature_2m"]),
         feels: f(&c["apparent_temperature"]),
@@ -93,6 +117,7 @@ pub fn weather(json: &str) -> Option<Weather> {
         day: c["is_day"].as_i64() != Some(0),
         hours,
         days,
+        more,
     })
 }
 

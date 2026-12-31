@@ -141,8 +141,8 @@ fn walks_through_everything() {
     same!(w, w.what(APPS), Some(What::Island(Island::Apps)));
 
     w.at("the clock opens Home where it is");
-    w.press(STATUS, |a| matches!(a, Act::Toggle(What::Home)));
-    same!(w, (w.what(STATUS), w.a.screens[0].grown), (Some(What::Home), Some(Island::Status)));
+    w.press(STATUS, |a| matches!(a, Act::Toggle(What::Calendar)));
+    same!(w, (w.what(STATUS), w.a.screens[0].grown), (Some(What::Calendar), Some(Island::Status)));
     w.fits(STATUS);
     w.close();
 
@@ -197,7 +197,7 @@ fn walks_through_everything() {
 
     let all = {
         let mut v: Vec<What> = [Quick::Main, Quick::Sound, Quick::Power, Quick::Wifi, Quick::Bluetooth, Quick::Tray].map(What::Quick).to_vec();
-        v.extend([What::Home, What::Start, What::Clips, What::Calc, What::Notes, What::Spaces, What::Weather]);
+        v.extend([What::Home, What::Calendar, What::Search, What::Start, What::Clips, What::Calc, What::Notes, What::Spaces, What::Weather]);
         v.extend([Island::Memory, Island::Cpu, Island::Disk, Island::Ai].map(What::Widget));
         v.extend(Page::ALL.map(What::Settings));
         v
@@ -764,7 +764,7 @@ fn walks_through_everything() {
     let note = |id, title: &str| smooth_platform::notify::Note { id, app: "Mail".into(), aumid: "mail".into(), title: title.into(), body: "Are we still on for tomorrow? I can bring the prints, and somebody has to have the key.".into(), at: 0, face: None, ..Default::default() };
     let old = w.a.st.cfg.clone();
     let bar = |w: &Walk, i| w.a.screens[0].island(i);
-    ok!(w, bar(&w, Island::Clock).is_none() && bar(&w, Island::Alerts).is_none(), "there without being asked for");
+    ok!(w, bar(&w, Island::Clock).is_none() && bar(&w, Island::Alerts).is_some(), "the bell is always there, the clock only when asked for");
     w.a.set(|c| {
         c.look.unfold = true;
         (c.bar.search, c.bar.task_view, c.bar.own_clock, c.bar.alerts, c.bar.upright) = (true, true, true, true, true);
@@ -776,10 +776,10 @@ fn walks_through_everything() {
     w.wait(700);
     let (quick, clock) = (bar(&w, Island::Status), bar(&w, Island::Clock));
     ok!(w, quick.zip(clock).is_some_and(|(q, c)| c.x >= q.right()), "{quick:?} {clock:?}");
-    let places = w.a.screens[0].surface(APPS).map_or(0, |s| s.page.out.spots.iter().filter(|s| matches!(s.act, Act::TaskView) || start(&s.act)).count());
+    let places = w.a.screens[0].surface(APPS).map_or(0, |s| s.page.out.spots.iter().filter(|s| matches!(s.act, Act::TaskView | Act::Toggle(What::Search)) || start(&s.act)).count());
     same!(w, places, 3, "Start, the search and Task View");
-    w.press(Slot::Bar(Island::Clock), |a| matches!(a, Act::Toggle(What::Home)));
-    same!(w, (w.a.panel(), w.a.screens[0].grown), (Some(&What::Home), Some(Island::Clock)));
+    w.press(Slot::Bar(Island::Clock), |a| matches!(a, Act::Toggle(What::Calendar)));
+    same!(w, (w.a.panel(), w.a.screens[0].grown), (Some(&What::Calendar), Some(Island::Clock)));
     w.fits(Slot::Bar(Island::Clock));
     w.wait(700);
     w.close();
@@ -797,7 +797,7 @@ fn walks_through_everything() {
     same!(w, w.a.screens[0].grown, Some(Island::Alerts));
     w.press(Slot::Bar(Island::Alerts), |a| matches!(a, Act::NotesClear));
     w.wait(500);
-    ok!(w, w.a.panel().is_none() && bar(&w, Island::Alerts).is_none(), "it stays with nothing in it");
+    ok!(w, w.a.panel().is_none() && bar(&w, Island::Alerts).is_some(), "a panel with nothing in it, or no bell");
 
     w.at("the power button");
     w.a.set(|c| c.bar.power = true);
@@ -1171,8 +1171,10 @@ fn walks_through_everything() {
     let was = w.rect(Slot::Bar(Island::Pill));
     for left in [true, false] {
         use smooth_core::config::Edge;
-        w.a.set(move |c| c.bar.edge = if left { Edge::Left } else { Edge::Right });
+        // Once with panels that come out of the bar, once with panels next to it.
+        w.a.set(move |c| (c.bar.edge, c.bar.floating_panels) = (if left { Edge::Left } else { Edge::Right }, !left));
         w.wait(700);
+        let at = |i: Island| if left { Slot::Bar(i) } else { Slot::Pop };
         let c = w.a.screens[0].ctx;
         for s in [APPS, STATUS, Slot::Bar(Island::Pill)] {
             w.fits(s);
@@ -1181,16 +1183,16 @@ fn walks_through_everything() {
         }
         let button = w.find(APPS, start);
         w.click(button);
-        same!(w, w.what(Slot::Pop), Some(What::Start));
+        same!(w, w.what(at(Island::Apps)), Some(What::Start));
         w.wait(300);
-        w.fits(Slot::Pop);
-        let (r, b) = (w.rect(Slot::Pop), w.rect(APPS));
-        ok!(w, if left { r.x >= b.right() } else { r.right() <= b.x }, "Start {r:?} covers the bar {b:?}");
+        w.fits(at(Island::Apps));
+        let (r, b) = (w.rect(at(Island::Apps)), w.rect(APPS));
+        ok!(w, if left { r.x < 20.0 && r.w > 300.0 } else { r.right() <= b.x }, "Start {r:?} covers the bar {b:?}");
         w.close();
-        for p in [What::Home, What::Quick(Quick::Main), What::Settings(Page::Bar)] {
+        for (p, own) in [(What::Home, Island::Pill), (What::Quick(Quick::Main), Island::Status), (What::Settings(Page::Bar), Island::Pill)] {
             w.a.act(Act::Open(p.clone()), w.a.keyboard());
             w.wait(400);
-            let slot = if matches!(p, What::Settings(_)) { Slot::Sheet } else { Slot::Pop };
+            let slot = if matches!(p, What::Settings(_)) { Slot::Sheet } else { at(own) };
             same!(w, w.what(slot), Some(p));
             w.fits(slot);
             if slot == Slot::Sheet {
@@ -1199,7 +1201,7 @@ fn walks_through_everything() {
             w.close();
         }
     }
-    w.a.set(|c| c.bar.edge = smooth_core::config::Edge::Bottom);
+    w.a.set(|c| (c.bar.edge, c.bar.floating_panels) = (smooth_core::config::Edge::Bottom, false));
     w.wait(700);
     same!(w, w.rect(Slot::Bar(Island::Pill)), was, "it did not come back");
 
@@ -1221,28 +1223,39 @@ fn walks_through_everything() {
         let c = w.a.screens[0].ctx;
         let (pill, status, apps) = (w.rect(Slot::Bar(Island::Pill)), w.rect(STATUS), w.rect(APPS));
         ok!(w, pill.y < 60.0 && status.x > c.w - 80.0 && apps.y > c.h - 100.0, "{pill:?} {status:?} {apps:?}");
-        for (what, at) in [(What::Home, pill), (What::Quick(Quick::Main), status)] {
+        for (what, own) in [(What::Home, Island::Pill), (What::Quick(Quick::Main), Island::Status)] {
             w.a.act(Act::Toggle(what.clone()), w.a.keyboard());
             w.wait(500);
-            let slot = [Slot::Pop, Slot::Bar(Island::Pill)].into_iter().find(|s| w.what(*s) == Some(what.clone()));
+            let slot = [Slot::Pop, Slot::Bar(own)].into_iter().find(|s| w.what(*s) == Some(what.clone()));
             ok!(w, slot.is_some(), "{what:?} did not open");
             if let Some(s) = slot {
                 w.fits(s);
                 let r = w.rect(s);
-                ok!(w, if what == What::Home { r.y < 80.0 } else { r.right() <= at.x }, "{what:?} {r:?} is not next to {at:?}");
+                ok!(w, if what == What::Home { r.y < 80.0 } else { r.right() > c.w - 80.0 }, "{what:?} {r:?} is not at its edge");
             }
             w.close();
         }
-        // Dragged across the screen: let go at the top, it is at the top.
+        // Dragged across the screen: close to the top it turns to that, still in the air. Only where that is wanted.
         let from = w.find(Slot::Bar(Island::Clock), |a| !matches!(a, Act::None));
-        w.move_to(from);
-        w.button(true, from);
-        for i in 1..=10 {
-            let t = i as f32 / 10.0;
-            w.move_to((from.0 + (c.w * 0.25 - from.0) * t, from.1 + (20.0 - from.1) * t));
-            w.wait(30);
-        }
-        ok!(w, matches!(w.a.shown.tip.as_ref().map(|t| &t.what), Some(What::Tip(s)) if s.contains("top")), "nothing says where it goes");
+        let pull = |w: &mut Walk| {
+            w.move_to(from);
+            w.button(true, from);
+            for i in 1..=10 {
+                let t = i as f32 / 10.0;
+                w.move_to((from.0 + (c.w * 0.25 - from.0) * t, from.1 + (20.0 - from.1) * t));
+                w.wait(30);
+            }
+        };
+        w.a.set(|c| c.bar.movable = false);
+        pull(&mut w);
+        ok!(w, w.a.shown.held.is_none(), "it was dragged all the same");
+        w.button(false, (c.w * 0.25, 20.0));
+        w.a.set(|c| c.bar.movable = true);
+        w.close();
+        pull(&mut w);
+        ok!(w, w.a.shown.held.is_some() && w.a.st.cfg.bar.edge_of(Island::Clock) == Edge::Top, "{:?}", w.a.shown.held);
+        let r = w.rect(Slot::Bar(Island::Clock));
+        ok!(w, (r.cx() - c.w * 0.25).abs() < r.w && r.y < 60.0, "it is not under the pointer: {r:?}");
         w.button(false, (c.w * 0.25, 20.0));
         w.wait(900);
         same!(w, w.a.st.cfg.bar.edge_of(Island::Clock), Edge::Top);
@@ -1259,12 +1272,78 @@ fn walks_through_everything() {
         }
         w.a.act(Act::Toggle(What::Home), w.a.keyboard());
         w.wait(500);
-        same!(w, w.what(Slot::Pop), Some(What::Home));
-        w.fits(Slot::Pop);
+        // Out of the bar here, too, and with a way back to it.
+        same!(w, (w.what(Slot::Bar(Island::Pill)), w.a.st.grown.clone()), (Some(What::Home), Some(What::Home)));
+        w.fits(Slot::Bar(Island::Pill));
+        w.press(Slot::Bar(Island::Pill), |a| matches!(a, Act::Close));
+        w.wait(500);
+        same!(w, (w.a.panel(), w.a.st.grown.clone()), (None, None));
         w.close();
         w.a.set(move |c| c.bar = usual);
         w.wait(900);
         same!(w, w.rect(Slot::Bar(Island::Pill)), was, "not as it was");
+    }
+
+    w.at("a part dragged in the picture of the screen");
+    {
+        let usual = w.a.st.cfg.bar.clone();
+        w.a.act(Act::Open(What::Settings(Page::Bar)), w.a.keyboard());
+        w.wait(700);
+        let part = |w: &Walk, i: Island| w.find(Slot::Sheet, |a| matches!(a, Act::Piece(x) if *x == i));
+        let pull = |w: &mut Walk, from: (f32, f32), to: (f32, f32)| {
+            w.move_to(from);
+            w.button(true, from);
+            for i in 1..=8 {
+                let t = i as f32 / 8.0;
+                w.move_to((from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t));
+                w.wait(20);
+            }
+            ok!(w, w.a.st.piece_at.is_some() && w.a.st.piece_to.get().is_some(), "it does not hang on the pointer");
+            w.button(false, to);
+            w.wait(700);
+        };
+        let (from, to) = (part(&w, Island::Clock), part(&w, Island::Apps));
+        pull(&mut w, from, (to.0 + 5.0, to.1));
+        ok!(w, w.a.st.cfg.bar.bubbles().iter().any(|b| b.ends_with(&[Island::Apps, Island::Clock])), "{:?}", w.a.st.cfg.bar.bubbles());
+        ok!(w, w.a.st.piece_at.is_none() && w.a.st.piece == Some(Island::Clock), "it is still in the air");
+        let (a, b) = (w.rect(APPS), w.rect(Slot::Bar(Island::Clock)));
+        ok!(w, (b.x - a.right()).abs() < 2.0, "{a:?} {b:?} are not on the same glass");
+        // And out of it, to one of the five places.
+        w.a.set(|c| c.bar.arrange = Arrange::Sides);
+        w.wait(400);
+        let from = part(&w, Island::Clock);
+        pull(&mut w, from, (from.0, from.1 - 40.0));
+        ok!(w, !w.a.st.cfg.bar.shares(Island::Clock), "{:?}", w.a.st.cfg.bar.bubbles());
+        w.a.set(move |c| c.bar = usual);
+        w.a.act(Act::Close, w.a.keyboard());
+        w.close();
+    }
+
+    w.at("effects around the pointer");
+    {
+        use smooth_core::config::{Burst, Tones, Trail};
+        let at = |x: i32| (w.a.screens[0].m.x + 300 + x, w.a.screens[0].m.y + 300);
+        let all = [at(0), at(40), at(200)];
+        w.a.set(|c| c.look.effects.tones = Tones::Colorful);
+        for b in Burst::ALL {
+            w.a.burst(*b, all[0]);
+            w.wait(40);
+        }
+        for t in Trail::ALL {
+            for i in 0..12 {
+                let c = crate::views::look::tones(&w.a.st);
+                let r = w.a.screens[0].fx.trail(smooth_compose::fx::Trail::ALL[*t as usize], (300.0 + i as f32 * 25.0, 300.0 + (i % 3) as f32 * 9.0), &c);
+                ok!(w, r.is_ok(), "{t:?} {r:?}");
+                w.wait(8);
+            }
+        }
+        w.wait(1600);
+        ok!(w, w.a.screens[0].fx.tick(Instant::now()).is_none(), "something is left of them");
+        // As the mouse tells it.
+        w.a.set(|c| (c.look.effects.click, c.look.effects.hold) = (Burst::Ripple, Burst::Hearts));
+        w.wait(300);
+        w.a.set(|c| c.look.effects = Default::default());
+        w.wait(200);
     }
 
     w.at("the menu of the desktop");
@@ -1310,11 +1389,21 @@ fn walks_through_everything() {
         if matches!(class.as_str(), "Progman" | "WorkerW") {
             smooth_platform::desk::start(w.a.link.post(crate::jobs::Msg::Desk));
             let click = |f| INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { dwFlags: f, ..Default::default() } } };
+            // As long as a hand holds it. Let go alone it must not get to Windows, which would open its own menu then.
             unsafe {
                 let _ = SetCursorPos(p.x, p.y);
-                SendInput(&[click(MOUSEEVENTF_RIGHTDOWN), click(MOUSEEVENTF_RIGHTUP)], size_of::<INPUT>() as i32);
+                SendInput(&[click(MOUSEEVENTF_RIGHTDOWN)], size_of::<INPUT>() as i32);
             }
-            w.wait(2500);
+            w.wait(400);
+            unsafe { SendInput(&[click(MOUSEEVENTF_RIGHTUP)], size_of::<INPUT>() as i32) };
+            w.wait(2100);
+            for _ in 0..10 {
+                if w.what(Slot::Menu).is_none() {
+                    w.wait(500);
+                }
+            }
+            let other = unsafe { FindWindowW(windows::core::w!("#32768"), None) }.is_ok_and(|h| unsafe { IsWindowVisible(h) }.as_bool());
+            ok!(w, !other, "the menu of Windows is there as well");
             same!(w, w.what(Slot::Menu), Some(What::Menu(Menu::Desk(None))), "a click on the desktop does nothing");
             println!("the desktop: {:?}", w.a.st.desk);
             smooth_platform::desk::stop();
@@ -1370,5 +1459,53 @@ fn tells_how_fast_it_is() {
         }
         out += &format!("{name} {:.1}/{:.1} ms; ", v[0], v[1..].iter().sum::<f64>() / 3.0);
     }
+    w.a.open(What::Settings(Page::Look), None, None);
+    w.wait(700);
+    let time = |w: &mut Walk, n: usize, mut f: Box<dyn FnMut(&mut Walk, usize)>| {
+        let mut v = vec![];
+        for i in 0..n {
+            let t = Instant::now();
+            f(w, i);
+            w.a.settle();
+            v.push(t.elapsed().as_secs_f64() * 1000.0);
+            std::thread::sleep(Duration::from_millis(6));
+        }
+        v.sort_by(f64::total_cmp);
+        format!("{:.2}/{:.2} ms; ", v.iter().sum::<f64>() / n as f64, v[n * 9 / 10])
+    };
+    let s = w.rect(Slot::Sheet);
+    let grip = (s.x + s.w * 0.62, s.y + 34.0);
+    w.move_to(grip);
+    w.button(true, grip);
+    out += "settings: dragged ";
+    out += &time(&mut w, 60, Box::new(move |w, i| w.move_to((grip.0 + (i as f32 * 0.2).sin() * 60.0, grip.1 - i as f32))));
+    w.button(false, grip);
+    w.wait(300);
+    out += &format!("(from {s:?} to {:?}) ", w.rect(Slot::Sheet));
+    out += "a slider ";
+    w.a.grab = crate::input::Grab::Slide(Slide::Round, Rect::default(), false);
+    out += &time(&mut w, 30, Box::new(|w, i| w.a.slide_to(&Slide::Round, 0.4 + 0.01 * i as f32)));
+    out += "opacity ";
+    out += &time(&mut w, 30, Box::new(|w, i| w.a.slide_to(&Slide::Tint, 0.4 + 0.01 * i as f32)));
+    w.a.let_go();
+    out += "bursts ";
+    out += &time(&mut w, 40, Box::new(|w, i| w.a.burst(smooth_core::config::Burst::ALL[1 + i % 7], (500, 400))));
+    out += "trail ";
+    out += &time(&mut w, 60, Box::new(|w, i| {
+        let c = [smooth_core::color::Color::WHITE];
+        let _ = w.a.screens[0].fx.trail(smooth_compose::fx::Trail::ALL[1 + i % 4], (300.0 + i as f32 * 8.0, 400.0), &c);
+    }));
+    out += "styled ";
+    out += &time(&mut w, 1, Box::new(|w, _| w.a.restyle()));
+    out += "painted again ";
+    out += &time(&mut w, 20, Box::new(|w, _| w.a.dirty |= topic::ALL));
+    w.close();
+    w.a.act(Act::Close, w.a.keyboard());
+    w.a.st.piece = Some(Island::Status);
+    out += "to another edge ";
+    out += &time(&mut w, 8, Box::new(|w, i| {
+        use smooth_core::config::Edge;
+        w.a.act(Act::PieceEdge([Edge::Top, Edge::Right, Edge::Left, Edge::Bottom][i % 4]), w.a.keyboard())
+    }));
     println!("::notice::{out}");
 }

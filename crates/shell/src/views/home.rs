@@ -28,21 +28,26 @@ fn tab(st: &State) -> Option<Tab> {
     let t = tabs(st);
     t.iter().copied().find(|x| *x == st.tab).or(t.first().copied())
 }
+/// How many weeks the month has on a calendar.
 fn weeks(st: &State) -> usize {
-    if !st.month {
-        return 1;
-    }
     let first = smooth_core::date::Date::new(st.day.y, st.day.m, 1);
     let start = first.week_start(st.cfg.general.week_starts_monday);
     ((first.days() - start.days()) as usize + first.month_len() as usize).div_ceil(7)
 }
-fn agenda_height(st: &State) -> f32 {
-    let n = st.agenda(st.day).len();
-    if n == 0 {
-        40.0
-    } else {
-        n.min(4) as f32 * 40.0
-    }
+/// The calendar has room for so many things of a day, always, so that it stays as it is from day to day.
+const PLANS: usize = 3;
+/// What comes next, today and in the week after it: day, start, end, title.
+fn upcoming(st: &State) -> Vec<(smooth_core::date::Date, i64, i64, String)> {
+    let today = st.today();
+    let all = (0..7).flat_map(|n| {
+        let d = today.add(n);
+        st.agenda(d).into_iter().filter(move |e| n > 0 || e.1.max(e.0) >= st.now).map(move |e| (d, e.0, e.1, e.2.to_string())).collect::<Vec<_>>()
+    });
+    all.take(3).collect()
+}
+const NEXT: f32 = 38.0;
+fn next_height(st: &State) -> f32 {
+    34.0 + upcoming(st).len().max(1) as f32 * NEXT
 }
 
 /// Does it belong to this panel?
@@ -100,7 +105,7 @@ fn without_list(st: &State) -> f32 {
         y += 36.0 + 10.0;
     }
     if h.calendar {
-        y += 34.0 + 22.0 + weeks(st) as f32 * 40.0 + 8.0 + agenda_height(st) + 8.0 + 40.0 + PAD - 4.0;
+        y += next_height(st) + PAD;
     }
     y
 }
@@ -223,7 +228,7 @@ pub fn draw(ui: &mut Ui) {
         }
     }
     if h.calendar {
-        calendar(ui, a);
+        next(ui, a);
     }
 }
 
@@ -825,25 +830,76 @@ pub fn note(ui: &mut Ui, mut r: Rect, n: &smooth_platform::notify::Note) {
     ui.p.text(&body, rect(r.x, r.y + 25.0, r.w, 18.0), smooth_compose::TextStyle { size: 12.0, weight: 400, align: Align::Left, color: c.dim, wrap: false });
 }
 
+/// What is next, and the way to the calendar.
+fn next(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let mut head = a.cut_top(34.0);
+    let w = ui.p.measure(tr("Calendar"), 12.5, 600) + 26.0;
+    ui.button(head.cut_right(w).inset(0.0, 3.0), None, tr("Calendar"), Kind::Quiet, Act::Open(What::Calendar));
+    ui.text("Up next", head, 14.0, 600, c.text);
+    let all = upcoming(st);
+    if all.is_empty() {
+        ui.text(tr("Nothing planned"), a.cut_top(NEXT).inset(4.0, 0.0), 13.0, 400, c.dim);
+    }
+    for (d, start, end, title) in all {
+        let r = a.cut_top(NEXT).inset(0.0, 2.0);
+        ui.plate(r, ui.round() * 0.7, c.card);
+        ui.spot(r, &title, ui.round() * 0.7, Act::PlanOf(d));
+        let mut q = r;
+        ui.p.fill(rect(q.x + 7.0, q.y + 8.0, 3.0, q.h - 16.0), 1.5, c.accent);
+        q.cut_left(18.0);
+        let whole = end - start >= 86400 || minutes(start) == 0 && minutes(end) == 0;
+        let day = if d == st.today() { tr("Today").to_string() } else { capital(weekday_short(d.weekday())) };
+        let when = if whole { day } else { format!("{day} {}", clock(minutes(start), st.h24())) };
+        ui.text(&when, q.cut_left(104.0), 12.5, 600, c.dim);
+        q.cut_right(10.0);
+        ui.text(&title, q, 13.0, 400, c.text);
+    }
+}
+
+/// The panel of the clock.
+pub fn calendar_size(st: &State) -> (f32, f32) {
+    (392.0, PAD + 58.0 + 34.0 + 22.0 + weeks(st) as f32 * 40.0 + 8.0 + PLANS as f32 * 40.0 + 8.0 + 40.0 + PAD)
+}
+pub fn calendar_panel(ui: &mut Ui) {
+    let (st, c) = (ui.st, ui.c);
+    let mut a = ui.p.area().inset(PAD, PAD);
+    let mut head = a.cut_top(46.0);
+    a.cut_top(12.0);
+    // The day that is chosen, and the weather it is going to have.
+    let sky = st.weather.as_ref().and_then(|w| w.days.iter().position(|d| d.0 == st.day).map(|i| (i, w)));
+    if let Some((i, w)) = sky {
+        let (sky, day, t) = if i == 0 { (w.sky, w.day, w.temp) } else { (w.days[i].3, true, w.days[i].2) };
+        let t = super::bar::degrees(st, t);
+        let wide = ui.p.measure(&t, 15.0, 600) + 50.0;
+        let r = head.cut_right(wide).center(wide, 36.0);
+        ui.plate(r, ui.small_round(36.0), c.card);
+        super::weather::icon_on(ui, rect(r.x + 9.0, r.cy() - 11.0, 22.0, 22.0), sky, day);
+        ui.text(&t, rect(r.x + 37.0, r.y, r.w - 37.0, r.h), 15.0, 600, c.text);
+        ui.spot(r, tr("Weather"), ui.small_round(36.0), Act::SkyOf(i)).detail = t;
+        head.cut_right(10.0);
+    }
+    let long = capital(&long_date(st.day));
+    let (first, rest) = long.split_once(", ").unwrap_or((&long, ""));
+    ui.text(first, rect(head.x, head.y, head.w, 20.0), 13.0, 600, c.accent);
+    ui.text(if rest.is_empty() { first } else { rest }, rect(head.x, head.y + 18.0, head.w, 28.0), 21.0, 600, c.text);
+    calendar(ui, a);
+}
 fn calendar(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
     let monday = st.cfg.general.week_starts_monday;
     let today = st.today();
     let mut head = a.cut_top(34.0);
-    let step = |n: i64| Act::Day(if st.month { st.day.add_months(n as i32) } else { st.day.add(n * 7) });
+    let step = |n: i64| Act::Day(st.day.add_months(n as i32));
     ui.icon_button(head.cut_right(30.0).center(28.0, 28.0), g::RIGHT, tr("Later"), step(1));
     ui.icon_button(head.cut_right(30.0).center(28.0, 28.0), g::LEFT, tr("Earlier"), step(-1));
     if st.day != today {
         ui.button(head.cut_right(68.0).inset(2.0, 3.0), None, tr("Today"), Kind::Normal, Act::Day(today));
     }
     let title = smooth_core::i18n::month_year(st.day);
-    let w = ui.p.measure(&title, 14.0, 600) + 34.0;
-    let mut t = head.cut_left(w);
-    ui.spot(t.inset(-4.0, 3.0), tr("Whole month"), 9.0, Act::Month).role = Role::Toggle(st.month);
-    ui.p.icon(g::DOWN, t.cut_right(20.0), 10.0, c.dim);
-    ui.text(&title, t, 14.0, 600, c.text);
+    ui.text(&title, head, 14.0, 600, c.text);
 
-    let first = if st.month { smooth_core::date::Date::new(st.day.y, st.day.m, 1) } else { st.day }.week_start(monday);
+    let first = smooth_core::date::Date::new(st.day.y, st.day.m, 1).week_start(monday);
     let names = a.cut_top(22.0).columns(7, 4.0);
     for (i, r) in names.into_iter().enumerate() {
         ui.center(weekday_short(first.add(i as i64).weekday()).trim_end_matches('.'), r, 11.5, 400, c.faint);
@@ -861,7 +917,7 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
             }
             let col = if on {
                 c.on_accent
-            } else if st.month && d.m != st.day.m {
+            } else if d.m != st.day.m {
                 c.faint
             } else {
                 c.text
@@ -878,11 +934,12 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
     }
     a.cut_top(8.0);
     let list = st.agenda(st.day);
+    let mut plans = a.cut_top(PLANS as f32 * 40.0);
     if list.is_empty() {
-        ui.text(tr("Nothing planned"), a.cut_top(40.0).inset(4.0, 0.0), 13.0, 400, c.dim);
+        ui.text(tr("Nothing planned"), plans.inset(4.0, 0.0), 13.0, 400, c.dim);
     }
-    for (i, (start, end, title, place, own)) in list.iter().take(4).enumerate() {
-        let mut r = a.cut_top(40.0).inset(0.0, 2.0);
+    for (i, (start, end, title, place, own)) in list.iter().take(PLANS).enumerate() {
+        let mut r = plans.cut_top(40.0).inset(0.0, 2.0);
         ui.plate(r, ui.round() * 0.7, c.card);
         let all_day = end - start >= 86400 || minutes(*start) == 0 && (own.is_some() || end > start && minutes(*end) == 0);
         let past = if all_day { st.day < today } else { *end.max(start) < st.now };
@@ -893,8 +950,8 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
         if let Some(k) = own {
             ui.icon_button(r.cut_right(32.0).center(26.0, 26.0), g::CLOSE, tr("Delete"), Act::EventDelete(*k));
         }
-        if i == 3 && list.len() > 4 {
-            ui.right(&format!("+{}", list.len() - 4), r.cut_right(34.0).inset(6.0, 0.0), 12.0, 600, c.dim);
+        if i + 1 == PLANS && list.len() > PLANS {
+            ui.right(&format!("+{}", list.len() - PLANS), r.cut_right(34.0).inset(6.0, 0.0), 12.0, 600, c.dim);
         }
         let w = ui.p.measure(title, 13.0, 400).min(r.w);
         ui.text(title, r, 13.0, 400, if past { c.dim } else { c.text });

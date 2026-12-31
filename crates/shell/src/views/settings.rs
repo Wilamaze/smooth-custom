@@ -554,92 +554,157 @@ impl<'u, 'a, 'p> List<'u, 'a, 'p> {
             }
         }
     }
-    /// The screen with all parts of the bar on it, to pick one and move it.
+    /// The screen with all parts of the bar on it, to pick one and drag it to another place or onto another bubble.
     fn screen(&mut self) {
-        const HIGH: f32 = 196.0;
+        /// How thick the bubbles are, and what there is between them.
+        const THICK: f32 = 27.0;
+        const GAP: f32 = 5.0;
         let st = self.ui.st;
         // Every part can be moved on its own from here. Until somebody does, nothing changes.
         let mut bar = st.cfg.bar.clone();
         bar.take_apart();
-        let picked = st.piece.filter(|i| crate::layout::there(st, *i) && bar.order.contains(i));
-        let ctl = if picked.is_none() { 0.0 } else if !bar.whole && bar.arrange == Arrange::Sides { 86.0 } else { 46.0 };
-        let Some(r) = self.block("Layout, arrange bubbles, move settings, power, weather, clock, music, apps to the top, bottom, left, right", HIGH + 74.0 + ctl) else { return };
+        let there = |i: Island| crate::layout::there(st, i);
+        let picked = st.piece.filter(|i| there(*i) && bar.order.contains(i));
+        let snaps = !bar.whole && bar.arrange == Arrange::Sides;
+        let ctl = if picked.is_none() { 0.0 } else if snaps { 86.0 } else { 46.0 };
+        // At the side of the screen there have to be as many of them on top of each other.
+        let high = [Edge::Left, Edge::Right].into_iter().map(|e| {
+            let on: Vec<_> = bar.bubbles().into_iter().map(|b| b.into_iter().filter(|i| there(*i) && bar.edge_of(*i) == e).count()).filter(|n| *n > 0).collect();
+            on.iter().sum::<usize>() as f32 * 20.0 + on.len() as f32 * (6.0 + GAP) + 16.0
+        }).fold(210.0, f32::max).min(430.0);
+        let Some(r) = self.block("Layout, arrange bubbles, move settings, power, weather, clock, music, apps to the top, bottom, left, right", high + 74.0 + ctl) else { return };
         let (c, pad) = (self.ui.c, self.pad);
         self.ui.plate(r, self.ui.round() * 0.88, c.card);
         if st.led_to == Some("Arrange") {
             self.ui.out.ring = Some((r, self.ui.round() * 0.88));
         }
+        let held = st.piece_at.filter(|h| there(h.0));
+        let bubbles: Vec<Vec<Island>> = bar.bubbles().into_iter().map(|b| b.into_iter().filter(|i| there(*i) && held.is_none_or(|h| h.0 != *i)).collect::<Vec<_>>()).filter(|b| !b.is_empty()).collect();
         let mut a = r.inset(pad, 14.0);
         let mut head = a.cut_top(34.0);
         if st.cfg.bar.apart || !st.cfg.bar.elsewhere.is_empty() {
             self.ui.button(head.cut_right(70.0).center(70.0, 32.0), None, "Reset", Kind::Quiet, Act::Set(Rc::new(|c| c.bar.put_together())));
         }
         self.ui.text(picked.map_or("Arrange", part_name), head.cut_top(18.0), 13.5, if picked.is_some() { 600 } else { 400 }, c.text);
-        self.ui.text(if picked.is_some() { "Drag it on the bar, or move it here." } else { "Select a part to move it." }, head.cut_top(16.0), 12.0, 400, c.dim);
+        let words = match (held, picked) {
+            (Some(_), _) if bar.whole => "Drop it between two others.",
+            (Some(_), _) => "Drop it on a bubble to combine them, or anywhere along an edge.",
+            (_, None) => "Drag a part to another place, or onto a bubble to combine them.",
+            (_, Some(_)) => "It is marked on your bar, too. Drag it, or use the buttons below.",
+        };
+        self.ui.text(words, head.cut_top(16.0), 12.0, 400, c.dim);
         a.cut_top(12.0);
-        let screen = a.cut_top(HIGH);
+        let screen = a.cut_top(high);
         let q = self.ui.small_round(40.0).max(8.0);
         self.ui.p.fill(screen, q, c.well);
         self.ui.p.stroke(screen, q, 1.0, c.line);
-        let bubbles: Vec<Vec<Island>> = bar.bubbles().into_iter().map(|b| b.into_iter().filter(|i| crate::layout::there(st, *i)).collect::<Vec<_>>()).filter(|b| !b.is_empty()).collect();
         let edges = bar.edges();
+        let ends = |e: Edge, up: bool| if up && edges.contains(&e) { THICK + 14.0 } else { 8.0 };
+        // Something along an edge of the picture: where it begins there, how long and how thick it is.
+        let along = |edge: Edge, x: f32, w: f32, inset: f32| match edge {
+            Edge::Bottom => rect(screen.x + x, screen.bottom() - 7.0 - THICK + inset, w, THICK - 2.0 * inset),
+            Edge::Top => rect(screen.x + x, screen.y + 7.0 + inset, w, THICK - 2.0 * inset),
+            Edge::Left => rect(screen.x + 7.0 + inset, screen.y + x, THICK - 2.0 * inset, w),
+            Edge::Right => rect(screen.right() - 7.0 - THICK + inset, screen.y + x, THICK - 2.0 * inset, w),
+        };
+        let mut drawn: Vec<(Edge, Vec<(Island, Rect)>, Rect)> = vec![];
         for edge in &edges {
-            let mine: Vec<&Vec<Island>> = bubbles.iter().filter(|b| bar.edge_of(b[0]) == *edge).collect();
             let up = edge.upright();
-            // The corners belong to the rows at the top and the bottom.
-            let ends = |e: Edge| if up && edges.contains(&e) { 38.0 } else { 8.0 };
-            let (from, whole) = (ends(Edge::Top), if up { screen.h } else { screen.w });
-            let room = whole - from - ends(Edge::Bottom);
-            let n: usize = mine.iter().map(|b| b.len()).sum();
-            let gaps = if bar.whole { 6.0 } else { mine.len() as f32 * 6.0 + (mine.len().max(1) - 1) as f32 * 5.0 };
+            let (from, whole) = (ends(Edge::Top, up), if up { screen.h } else { screen.w });
+            let room = whole - from - ends(Edge::Bottom, up);
+            let mut mine: Vec<(f32, &Vec<Island>)> = bubbles.iter().filter(|b| bar.edge_of(b[0]) == *edge).map(|b| {
+                let host = bar.host(b[0]);
+                // The same places as on the real one.
+                (match bar.arrange {
+                    _ if bar.whole => 0.5,
+                    Arrange::Sides => bar.side(host).at(),
+                    Arrange::Free => bar.spots.get(&host).copied().unwrap_or(0.5),
+                    Arrange::Together => 0.5,
+                }, b)
+            }).collect();
+            mine.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let n: usize = mine.iter().map(|b| b.1.len()).sum();
+            let gaps = mine.len() as f32 * (6.0 + GAP) - GAP;
             let cell = ((room - gaps) / n.max(1) as f32).min(27.0);
             let long = |b: &Vec<Island>| b.len() as f32 * cell + 6.0;
-            // The same three groups as on the real one.
-            let sides: &[Option<Side>] = if bar.arrange == Arrange::Sides && !bar.whole { &[Some(Side::Left), Some(Side::Middle), Some(Side::Right)] } else { &[None] };
-            let mut taken = from;
-            for side in sides {
-                let group: Vec<_> = mine.iter().filter(|b| side.is_none_or(|s| bar.side(b[0]) == s)).collect();
-                if group.is_empty() {
-                    continue;
-                }
-                let len = group.iter().map(|b| long(b) + 5.0).sum::<f32>() - 5.0;
-                let after: f32 = if *side == Some(Side::Middle) { mine.iter().filter(|b| bar.side(b[0]) == Side::Right).map(|b| long(b) + 5.0).sum() } else { 0.0 };
-                let at = match side {
-                    Some(Side::Left) => from,
-                    Some(Side::Right) => from + room - len,
-                    _ => from + (room - len) / 2.0,
-                };
-                let mut x = at.min(from + room - len - after).max(taken);
-                for b in group {
-                    let thick = 27.0;
-                    let place = |x: f32, w: f32, inset: f32| match edge {
-                        Edge::Bottom => rect(screen.x + x, screen.bottom() - 7.0 - thick + inset, w, thick - 2.0 * inset),
-                        Edge::Top => rect(screen.x + x, screen.y + 7.0 + inset, w, thick - 2.0 * inset),
-                        Edge::Left => rect(screen.x + 7.0 + inset, screen.y + x, thick - 2.0 * inset, w),
-                        Edge::Right => rect(screen.right() - 7.0 - thick + inset, screen.y + x, thick - 2.0 * inset, w),
-                    };
-                    let w = long(b);
-                    let round = self.ui.small_round(thick);
-                    self.ui.plate(place(x, w, 0.0), round, c.raised);
-                    for (k, i) in b.iter().enumerate() {
-                        let p = place(x + 3.0 + k as f32 * cell, cell, 2.0);
-                        let on = picked == Some(*i);
-                        let dot = (round - 2.0).max(0.0);
-                        if on {
-                            self.ui.p.fill(p, dot, c.accent);
-                        }
-                        if *i == Island::Apps {
-                            crate::ui::gumdrop(self.ui.p, p.center(13.0, 13.0), if on { c.on_accent } else { c.accent });
-                        } else {
-                            self.ui.p.icon(part_sign(*i), p, 13.0, if on { c.on_accent } else { c.text });
-                        }
-                        let s = self.ui.spot(p, part_name(*i), dot, Act::Piece(*i));
-                        (s.role, s.tip) = (Role::Radio(on), Some(part_name(*i).into()));
-                    }
-                    x += w + 5.0;
-                }
-                taken = x;
+            // Those with the same place stand next to each other around it.
+            let mut at: Vec<f32> = vec![];
+            for (t, _) in &mine {
+                let block: Vec<_> = mine.iter().filter(|o| (o.0 - t).abs() < 0.001).collect();
+                let len = block.iter().map(|b| long(b.1) + GAP).sum::<f32>() - GAP;
+                let before = at.iter().zip(&mine).filter(|(_, o)| (o.0 - t).abs() < 0.001).map(|(_, o)| long(o.1) + GAP).sum::<f32>();
+                at.push(from + (room - len) * t + before);
             }
+            // Nobody on top of anybody else, and nobody over the end.
+            for i in 1..at.len() {
+                at[i] = at[i].max(at[i - 1] + long(mine[i - 1].1) + GAP);
+            }
+            let mut end = from + room;
+            for i in (0..at.len()).rev() {
+                at[i] = at[i].min(end - long(mine[i].1));
+                end = at[i] - GAP;
+            }
+            for (x, (_, b)) in at.into_iter().zip(mine) {
+                let parts = b.iter().enumerate().map(|(k, i)| (*i, along(*edge, x + 3.0 + k as f32 * cell, cell, 2.0))).collect();
+                drawn.push((*edge, parts, along(*edge, x, long(b), 0.0)));
+            }
+        }
+        let round = self.ui.small_round(THICK);
+        let target = held.and_then(|(_, p)| self.piece_goes(&bar, screen, &drawn, p));
+        st.piece_to.set(target);
+        // Where bubbles come to rest, for as long as one is on its way.
+        if let Some(Place::Alone(edge, t, _)) = target {
+            let up = edge.upright();
+            let (from, whole) = (ends(Edge::Top, up), if up { screen.h } else { screen.w });
+            let room = whole - from - ends(Edge::Bottom, up) - THICK;
+            let to = if snaps { Side::near(t).at() } else if bar.arrange == Arrange::Free { t } else { 0.5 };
+            if snaps {
+                for s in Side::ROW {
+                    let q = along(edge, from + room * s.at(), THICK, 0.0);
+                    self.ui.p.circle(q.cx(), q.cy(), 3.0, c.faint);
+                }
+            }
+            if bar.arrange != Arrange::Together {
+                let q = along(edge, from + room * to, THICK, 0.0);
+                self.ui.p.fill(q, round, c.accent.alpha(0.28));
+                self.ui.p.stroke(q.inset(0.75, 0.75), round - 0.75, 1.5, c.accent);
+            }
+        }
+        for (edge, parts, all) in &drawn {
+            let joins = matches!(target, Some(Place::With(n, _)) if parts.iter().any(|p| p.0 == n));
+            let mine = held.is_none() && picked.is_some_and(|i| parts.iter().any(|p| p.0 == i));
+            self.ui.plate(*all, round, c.raised);
+            if joins {
+                self.ui.p.fill(*all, round, c.accent.alpha(0.22));
+            }
+            // What moves along with it.
+            if mine || joins {
+                self.ui.p.stroke(all.inset(0.75, 0.75), round - 0.75, 1.5, c.accent);
+            }
+            for (i, p) in parts {
+                let on = held.is_none() && picked == Some(*i);
+                self.part(*i, *p, (round - 2.0).max(0.0), on);
+                let s = self.ui.spot(*p, part_name(*i), (round - 2.0).max(0.0), Act::Piece(*i));
+                (s.role, s.tip) = (Role::Radio(on), held.is_none().then(|| part_name(*i).into()));
+            }
+            // Between which two it is going to be.
+            let line = |at: f32, thick: f32| if edge.upright() { rect(all.x + 4.0, at - thick / 2.0, all.w - 8.0, thick) } else { rect(at - thick / 2.0, all.y + 4.0, thick, all.h - 8.0) };
+            let ends = |p: &Rect| if edge.upright() { (p.y, p.bottom()) } else { (p.x, p.right()) };
+            let mark = match target {
+                Some(Place::With(n, after)) => parts.iter().find(|p| p.0 == n).map(|p| if after { ends(&p.1).1 } else { ends(&p.1).0 }),
+                Some(Place::Alone(e, _, Some(n))) if e == *edge && bar.arrange == Arrange::Together && parts.iter().any(|p| p.0 == n) => Some(ends(all).0 - GAP / 2.0),
+                Some(Place::Alone(e, _, None)) if e == *edge && bar.arrange == Arrange::Together && drawn.iter().rfind(|d| d.0 == e).is_some_and(|d| d.2 == *all) => Some(ends(all).1 + GAP / 2.0),
+                _ => None,
+            };
+            if let Some(at) = mark {
+                self.ui.p.fill(line(at, 3.0), 1.5, c.accent);
+            }
+        }
+        // It hangs on the pointer.
+        if let Some((i, (x, y))) = held {
+            let q = rect(x - 16.0, y - 16.0, 32.0, 32.0);
+            self.ui.p.fill(q.offset(0.0, 2.0).inset(-2.0, -2.0), 12.0, Color::BLACK.alpha(0.22));
+            self.part(i, q, 10.0, true);
         }
         let Some(i) = picked else { return };
         a.cut_top(12.0);
@@ -662,13 +727,48 @@ impl<'u, 'a, 'p> List<'u, 'a, 'p> {
         let at = bar.edge_of(i);
         let to: Vec<(String, bool, Act)> = [("Bottom", Edge::Bottom), ("Top", Edge::Top), ("Left", Edge::Left), ("Right", Edge::Right)].into_iter().map(|(n, e)| (n.to_string(), at == e, Act::PieceEdge(e))).collect();
         self.ui.segments(line, &to);
-        if bar.arrange == Arrange::Sides {
+        if snaps {
             a.cut_top(6.0);
-            let names = if up { ["Upper end", "Center", "Lower end"] } else { ["Left end", "Center", "Right end"] };
-            let now = bar.side(bubbles.iter().find(|b| b.contains(&i)).map_or(i, |b| b[0]));
-            let to: Vec<(String, bool, Act)> = names.into_iter().zip([Side::Left, Side::Middle, Side::Right]).map(|(n, s)| (n.to_string(), now == s, Act::PieceSide(s))).collect();
+            let names = if up { ["Upper end", "Upper", "Center", "Lower", "Lower end"] } else { ["Far left", "Left", "Center", "Right", "Far right"] };
+            let now = bar.side(bar.host(i));
+            let to: Vec<(String, bool, Act)> = names.into_iter().zip(Side::ROW).map(|(n, s)| (n.to_string(), now == s, Act::PieceSide(s))).collect();
             self.ui.segments(a.cut_top(34.0), &to);
         }
+    }
+    /// The sign of one part of the bar.
+    fn part(&mut self, i: Island, p: Rect, round: f32, on: bool) {
+        let c = self.ui.c;
+        if on {
+            self.ui.p.fill(p, round, c.accent);
+        }
+        if i == Island::Apps {
+            crate::ui::gumdrop(self.ui.p, p.center(13.0, 13.0), if on { c.on_accent } else { c.accent });
+        } else {
+            self.ui.p.icon(part_sign(i), p, 13.0, if on { c.on_accent } else { c.text });
+        }
+    }
+    /// Where a part goes that is let go at `p`. Far outside of the picture it goes back to where it was.
+    fn piece_goes(&self, bar: &Bar, screen: Rect, drawn: &[(Edge, Vec<(Island, Rect)>, Rect)], p: (f32, f32)) -> Option<Place> {
+        if !screen.inset(-28.0, -28.0).contains(p.0, p.1) {
+            return None;
+        }
+        let nearest = |parts: &[(Island, Rect)], edge: Edge| {
+            let along = |r: &Rect| if edge.upright() { r.cy() - p.1 } else { r.cx() - p.0 };
+            parts.iter().min_by(|a, b| along(&a.1).abs().total_cmp(&along(&b.1).abs())).map(|x| Place::With(x.0, along(&x.1) < 0.0))
+        };
+        if bar.whole {
+            return drawn.first().and_then(|d| nearest(&d.1, d.0));
+        }
+        if let Some(d) = drawn.iter().find(|d| d.2.inset(-3.0, -5.0).contains(p.0, p.1)) {
+            return nearest(&d.1, d.0);
+        }
+        // Everything else is about the nearest edge.
+        let far = [(Edge::Bottom, screen.bottom() - p.1), (Edge::Top, p.1 - screen.y), (Edge::Left, p.0 - screen.x), (Edge::Right, screen.right() - p.0)];
+        let edge = far.into_iter().min_by(|a, b| a.1.total_cmp(&b.1))?.0;
+        let t = if edge.upright() { (p.1 - screen.y) / screen.h } else { (p.0 - screen.x) / screen.w };
+        let next = drawn.iter().filter(|d| d.0 == edge).find(|d| if edge.upright() { d.2.cy() > p.1 } else { d.2.cx() > p.0 }).map(|d| d.1[0].0);
+        // From one end to the other a bubble has less way to go than the pointer.
+        Some(Place::Alone(edge, ((t - 0.06) / 0.88).clamp(0.0, 1.0), next))
     }
     /// A choice among many, which opens as a menu under the pointer.
     fn select(&mut self, title: &str, sub: &str, label: &str, widest: f32, menu: Menu) {
@@ -891,8 +991,37 @@ fn rows(l: &mut List, p: Page) {
                     super::look::pointers(l.ui, r);
                 }
                 if look.pointer != Pointer::Windows {
-                    l.pick("Pointer size", "", picks!(look.pointer_size, look.pointer_size; "Default" => 1.0, "Large" => 1.5, "Extra large" => 2.0));
-                    l.toggle("Springy pointer", "Leans as you move and dips when you click. It always points at the exact spot, and stays still in games.", look.pointer_sway, |c| c.look.pointer_sway ^= true);
+                    if let Some(q) = l.row("Pointer size", "", 270.0) {
+                        let (least, most) = (Look::POINTER_MIN, Look::POINTER_MAX);
+                        l.ui.slider(rect(q.right() - 262.0, q.cy() - 15.0, 204.0, 30.0), (look.pointer_size - least) / (most - least), None, "Pointer size", Slide::PointerSize);
+                        let col = l.ui.c.text;
+                        l.ui.right(&smooth_core::i18n::percent(look.pointer_size * 100.0), rect(q.right() - 52.0, q.y, 52.0, q.h), 12.5, 400, col);
+                    }
+                }
+                if look.pointer == Pointer::Custom {
+                    if let Some(q) = l.row("Pointer color", "", 250.0) {
+                        super::look::fills(l.ui, rect(q.right() - 244.0, q.cy() - 15.0, 244.0, 30.0));
+                    }
+                }
+                if l.find.is_empty() {
+                    l.button("Pointer studio", "Shapes, click effects, and trails.", if st.pointer_more { "Hide" } else { "Show" }, Act::PointerMore);
+                }
+                if st.pointer_more || !l.find.is_empty() {
+                    if let Some(r) = l.block("Pointer shape cursor arrow classic dart corner pixel pen crosshair target plus diamond ring dot", super::look::SHAPES) {
+                        super::look::shapes(l.ui, r);
+                    }
+                    if let Some(r) = l.block("Pointer click effects cursor ripple sparkle burst confetti bubbles hearts puff double right scroll hold", super::look::EFFECTS) {
+                        super::look::effects(l.ui, r);
+                    }
+                    let fx = look.effects;
+                    let trails = [("None", Trail::None), ("Line", Trail::Line), ("Comet", Trail::Comet), ("Sparkles", Trail::Sparkles), ("Bubbles", Trail::Bubbles)];
+                    l.pick("Trail", "", &trails.map(|(n, t)| -> Pick { (n, fx.trail == t, Rc::new(move |c: &mut Config| c.look.effects.trail = t)) }));
+                    let tones = [("Accent", Tones::Accent), ("Colorful", Tones::Colorful), ("Pointer", Tones::Pointer)];
+                    l.pick("Effect colors", "", &tones.map(|(n, t)| -> Pick { (n, fx.tones == t, Rc::new(move |c: &mut Config| c.look.effects.tones = t)) }));
+                    if look.pointer != Pointer::Windows {
+                        l.toggle("Springy pointer", "Leans as you move and dips when you click. It always points at the exact spot.", look.pointer_sway, |c| c.look.pointer_sway ^= true);
+                    }
+                    l.note("Click anywhere to try it. The pointer stays still and has no effects in games.");
                 }
                 l.section("More");
             }
@@ -920,7 +1049,7 @@ fn rows(l: &mut List, p: Page) {
             l.share();
         }
         Page::Bar => {
-            let (bar, upright) = (&cfg.bar, cfg.bar.edge.upright());
+            let bar = &cfg.bar;
             l.section("Layout");
             l.screen();
             l.pick(
@@ -935,26 +1064,24 @@ fn rows(l: &mut List, p: Page) {
                 }),
             );
             l.pick("Style", if bar.whole { "Everything is on one connected bar." } else { "Parts are grouped in separate bubbles." }, picks!(bar.whole, bar.whole; "Bubbles" => false, "One bar" => true));
-            let sides = if upright { "At both ends" } else { "Left and right" };
             l.pick(
                 "Alignment",
                 match bar.arrange {
                     Arrange::Together => "",
                     Arrange::Sides if bar.whole => "The bar spans the whole edge.",
-                    Arrange::Sides => "Select a part above to choose its end.",
-                    Arrange::Free => "Drag any part along the bar to place it.",
+                    Arrange::Sides => "Bubbles snap to the ends, the center, and halfway between.",
+                    Arrange::Free => "Bubbles stay exactly where you put them.",
                 },
-                picks!(bar.arrange, bar.arrange; "Centered" => Arrange::Together, sides => Arrange::Sides, "Custom" => Arrange::Free),
+                picks!(bar.arrange, bar.arrange; "Centered" => Arrange::Together, "Snap" => Arrange::Sides, "Free" => Arrange::Free),
             );
             if bar.arrange == Arrange::Free && !bar.spots.is_empty() {
-                l.button("Reset placement", "Moves all parts back to the center.", "Reset", Act::Set(Rc::new(|c| c.bar.spots.clear())));
+                l.button("Reset placement", "Moves all bubbles back to the center.", "Reset", Act::Set(Rc::new(|c| c.bar.spots.clear())));
             }
+            l.toggle("Drag bubbles on the bar", "Move a bubble right on the bar, even when Settings is closed.", bar.movable, |c| c.bar.movable ^= true);
             l.pick("Spacing", "", picks!(bar.gap, bar.gap; "Small" => 4.0, "Default" => Bar::GAP, "Large" => 16.0, "Extra large" => 28.0));
             l.toggle("Separators", "Shows a thin line between bubbles.", bar.dividers, |c| c.bar.dividers ^= true);
-            if !upright {
-                l.toggle("Detached panels", "Panels open next to the bar, and icons stay in place.", bar.floating_panels, |c| c.bar.floating_panels ^= true);
-            }
-            l.note("You can also drag a bubble on the bar itself, or across the screen to another side. Drag your apps by the Start button.");
+            l.toggle("Detached panels", "Panels open next to the bar. When off, a bubble grows into its panel.", bar.floating_panels, |c| c.bar.floating_panels ^= true);
+            l.note("While this page is open, you can always drag bubbles on the bar, along it or to another side of the screen. Drag your apps by the Start button.");
             l.section("Displays");
             l.toggle("Show on all displays", "", bar.all_screens, |c| c.bar.all_screens ^= true);
             if bar.all_screens {
@@ -1069,8 +1196,8 @@ fn rows(l: &mut List, p: Page) {
             l.many("Shown when active", "These appear on the bar only while there is something to show.", &[
                 ("Discord calls", bar.calls, settled(|c| c.bar.calls ^= true)),
                 ("Downloads", bar.downloads, settled(|c| c.bar.downloads ^= true)),
-                (tr("Notifications"), bar.alerts, settled(|c| c.bar.alerts ^= true)),
             ]);
+            l.switch("Notification bell", "Shows which apps have notifications, or a bell when there are none.", bar.alerts, Act::Set(settled(|c| c.bar.alerts ^= true)));
             l.section("Music and calls");
             l.toggle("Mini player", "Shows playback controls when you point at the song.", bar.player, |c| c.bar.player ^= true);
             if bar.calls {
@@ -1106,7 +1233,7 @@ fn rows(l: &mut List, p: Page) {
                 (tr("Stash"), cfg.home.stash, Rc::new(|c| c.home.stash ^= true)),
                 ("To-do list", cfg.home.todo, Rc::new(|c| c.home.todo ^= true)),
                 (tr("Notifications"), cfg.home.notifications, Rc::new(|c| c.home.notifications ^= true)),
-                (tr("Calendar"), cfg.home.calendar, Rc::new(|c| c.home.calendar ^= true)),
+                ("Up next", cfg.home.calendar, Rc::new(|c| c.home.calendar ^= true)),
             ]);
             if cfg.home.media {
                 l.toggle("Tint the player", "Uses the color of the album cover as its background.", cfg.home.tinted, |c| c.home.tinted ^= true);
@@ -1410,7 +1537,7 @@ fn rows(l: &mut List, p: Page) {
             l.about("Browser tabs", "To open the tab that is playing, Gumdrop compares the title with the names of your open tabs. It never reads web pages.");
             l.about("iPhone", "Everything comes from Phone Link on this PC and stays here. Contacts, recent calls, and the list of chats are saved encrypted for your Windows account. Messages are never saved.");
             l.about("Desktop menu", "Gumdrop notices right-clicks so it can open its menu on the desktop. All other clicks go straight through, and this is off while you play.");
-            l.about("Pointer", "Shown only while Gumdrop is running. Your Windows pointer returns when it closes.");
+            l.about("Pointer", "Shown only while Gumdrop is running. Your Windows pointer returns when it closes. With effects turned on, Gumdrop notices clicks and movement to show them there, and saves nothing.");
             l.about("Quick actions", "Right-click menus show the lists that apps and Windows keep on this PC. Gumdrop does not store them.");
             l.about("Text in pictures", "Recognized by Windows on this PC, and only when you ask for it.");
             l.section("Online");

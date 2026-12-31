@@ -182,6 +182,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             }
             v.extend([
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
+                i(g::EDIT, "Customize bar", Act::Open(What::Settings(Page::Bar))),
                 i(g::APPS, tr("Apps & Widgets"), Act::Open(What::Settings(Page::Items))),
                 None,
                 i(g::SPEED, tr("Task Manager"), Act::Url("taskmgr.exe".into())),

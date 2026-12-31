@@ -305,6 +305,10 @@ fn crypt(b: &[u8], seal: bool) -> Option<Vec<u8>> {
         Some(v)
     }
 }
+/// How soon a second click has to come to count as one with the first.
+pub fn double_click() -> std::time::Duration {
+    std::time::Duration::from_millis(unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime() } as u64)
+}
 pub fn thread(name: &str, f: impl FnOnce() + Send + 'static) {
     let r = std::thread::Builder::new().name(name.into()).stack_size(512 * 1024).spawn(move || unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);

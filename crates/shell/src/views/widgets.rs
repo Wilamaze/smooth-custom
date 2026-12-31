@@ -2,10 +2,9 @@
 use super::bar::*;
 use crate::state::*;
 use crate::ui::*;
-use smooth_core::config::Design;
 use smooth_core::config::{Count, Island, Seat};
 use smooth_core::date::{Date, DAY};
-use smooth_core::i18n::{capital, plural, span, tr, weekday, weekday_short};
+use smooth_core::i18n::{plural, span, tr, weekday, weekday_short};
 use smooth_core::usage::{seats, Plan, Window};
 use smooth_core::{rect, Rect};
 use smooth_platform::media::{Button, Cmd, Player};
@@ -20,7 +19,7 @@ pub const PREVIEW: (f32, f32) = (230.0, 170.0);
 pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
     let max = ctx.h - 90.0;
     match w {
-        What::Weather => (400.0, (285.0 + 27.0 * st.cfg.weather.days as f32).min(max)),
+        What::Weather => (super::weather::SIZE.0, super::weather::SIZE.1.min(max)),
         What::Windows(id) => {
             let n = st.windows_on(id, ctx.monitor).len().max(1);
             let cols = n.min(4) as f32;
@@ -113,7 +112,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area().inset(PAD, PAD);
     let i = match w {
-        What::Weather => return weather(ui, a),
+        What::Weather => return super::weather::draw(ui),
         What::Windows(id) => return app_windows(ui, id),
         What::Files(p) => return files(ui, a, p),
         What::Carried(h) => {
@@ -340,69 +339,7 @@ pub fn weather_foot(ui: &mut Ui, mut r: Rect, map: bool) {
     ui.segments(r, &[("Forecast".into(), !map, Act::Open(What::Weather)), ("Map".into(), map, Act::Open(What::Map))]);
     ui.icon_button(set, g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::Feeds)));
 }
-fn weather(ui: &mut Ui, mut a: Rect) {
-    let (st, c) = (ui.st, ui.c);
-    weather_foot(ui, a.cut_bottom(34.0), false);
-    a.cut_bottom(8.0);
-    let Some(w) = &st.weather else { return };
-    let town = st.cfg.weather.town.as_ref().map_or("", |t| t.name.as_str());
-    let mut h = a.cut_top(64.0);
-    // Full of colour, or a gauge between the coldest and the warmest of the day.
-    let mut ink = c;
-    if ui.d == Design::Poster {
-        ui.p.fill(h, ui.round(), c.accent);
-        (ink.text, ink.dim) = (c.on_accent, c.on_accent.alpha(0.75));
-        h = h.inset(14.0, 0.0);
-    }
-    if let (Design::Gauges, Some(d)) = (ui.d, w.days.first()) {
-        let b = h.cut_left(64.0);
-        let v = ((w.temp - d.1.min(d.2)) / (d.1 - d.2).abs().max(1.0)).clamp(0.03, 1.0);
-        ui.p.arc(b.cx(), b.cy() + 2.0, 28.0, 5.0, 0.625, 1.375, c.track);
-        ui.p.arc(b.cx(), b.cy() + 2.0, 28.0, 5.0, 0.625, 0.625 + 0.75 * v, c.accent);
-        ui.center(&degrees(st, w.temp), b, 20.0, 600, c.text);
-        h.cut_left(12.0);
-        ui.p.text(sky_glyph(w.sky, w.day), h.cut_left(50.0), Ui::style(32.0, 400, c.text, smooth_compose::Align::Left));
-    } else {
-        ui.p.text(sky_glyph(w.sky, w.day), h.cut_left(60.0), Ui::style(42.0, 400, ink.text, smooth_compose::Align::Left));
-        h.cut_left(8.0);
-        ui.text(&degrees(st, w.temp), h.cut_left(84.0), 38.0, if ui.d == Design::Poster { 700 } else { 600 }, ink.text);
-    }
-    ui.right(town, rect(h.x, h.y + 10.0, h.w, 22.0), 15.0, 600, ink.text);
-    ui.right(sky_name(w.sky), rect(h.x, h.y + 32.0, h.w, 18.0), 12.5, 400, ink.dim);
-    a.cut_top(8.0);
-    let row = a.cut_top(24.0).columns(3, 4.0);
-    for (r, (l, v)) in
-        row.into_iter().zip([(tr("Feels like"), degrees(st, w.feels)), (tr("Wind"), st.cfg.weather.speed(w.wind)), (tr("Humidity"), smooth_core::i18n::percent(w.humidity.round()))])
-    {
-        let lw = ui.p.measure(l, 12.0, 400) + 5.0;
-        ui.text(l, r, 12.0, 400, c.faint);
-        ui.text(&v, rect(r.x + lw, r.y, r.w - lw, r.h), 12.0, 600, c.dim);
-    }
-    a.cut_top(10.0);
-    let hours = a.cut_top(92.0);
-    ui.card(hours);
-    for (r, (h, t, s, rain)) in hours.inset(ui.side(hours.h, 14.0) - 6.0, 8.0).columns(7, 0.0).into_iter().zip(w.hours.iter().step_by(st.cfg.weather.step)) {
-        ui.center(&st.clock(*h as i64 * 60), rect(r.x, r.y, r.w, 16.0), 10.8, 400, c.faint);
-        ui.p.text(sky_glyph(*s, (6..21).contains(h)), rect(r.x, r.y + 18.0, r.w, 24.0), Ui::style(17.0, 400, c.text, smooth_compose::Align::Center));
-        ui.center(&degrees(st, *t), rect(r.x, r.y + 43.0, r.w, 18.0), 13.0, 600, c.text);
-        ui.center(&if *rain >= 10.0 { smooth_core::i18n::percent(rain.round()) } else { String::new() }, rect(r.x, r.y + 61.0, r.w, 14.0), 10.5, 400, c.accent);
-    }
-    a.cut_top(10.0);
-    let (lo, hi) = w.days.iter().take(st.cfg.weather.days).fold((f32::MAX, f32::MIN), |m, d| (m.0.min(d.1), m.1.max(d.2)));
-    for (n, (d, l, h, s)) in w.days.iter().take(st.cfg.weather.days).enumerate() {
-        let mut r = a.cut_top(27.0);
-        let name = if n == 0 { tr("Today").to_string() } else { capital(weekday(d.weekday())) };
-        ui.text(&name, r.cut_left(108.0), 13.0, 400, c.text);
-        ui.p.text(sky_glyph(*s, true), r.cut_left(34.0), Ui::style(15.0, 400, c.text, smooth_compose::Align::Center));
-        ui.right(&degrees(st, *l), r.cut_left(38.0), 12.5, 400, c.dim);
-        ui.right(&degrees(st, *h), r.cut_right(36.0), 12.5, 600, c.text);
-        let b = rect(r.x + 10.0, r.cy() - 2.5, r.w - 14.0, 5.0);
-        let k = (hi - lo).max(1.0);
-        ui.p.fill(b, 2.5, c.track);
-        ui.p.fill_gradient(rect(b.x + b.w * (l - lo) / k, b.y, (b.w * (h - l) / k).max(5.0), 5.0), 2.5, &[(0.0, c.accent), (1.0, c.warn)], true);
-    }
-}
-fn sky_name(s: smooth_core::feeds::Sky) -> &'static str {
+pub fn sky_name(s: smooth_core::feeds::Sky) -> &'static str {
     use smooth_core::feeds::Sky::*;
     match s {
         Clear => tr("Clear"),

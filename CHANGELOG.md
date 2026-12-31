@@ -3,6 +3,39 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Gumdrop: what they will notice, in plain words.
 
+## 5.1.0
+
+Dragging in Settings and on the bar is much faster. The bar has a new editor, the weather moves, and you can design your own pointer. New effects are off until you choose them, and your other settings do not change.
+
+### New
+
+- **Drag and combine.** Drag any part in the small screen to another side, or onto a bubble to combine them. A line shows where it will go, and the selected part is outlined on your bar, too. Find it under Settings › Bar › Arrange.
+- **Five places to snap to.** Bubbles snap to both ends, the center, and halfway between. Choose Free to place them anywhere. Find it under Settings › Bar › Alignment.
+- **Drag bubbles on the bar.** A bubble hangs on the pointer and turns when you bring it to another side of the screen. It always works while the bar settings are open. Find it under Settings › Bar › Drag bubbles on the bar.
+- **Pointer studio.** Twelve shapes, including a crosshair, a target, and a pixel arrow, with your own color. Find it under Settings › Appearance › Pointer studio.
+- **Click effects and trails.** Choose ripples, sparkles, confetti, bubbles, hearts, and more for clicking, scrolling, or holding, and a trail for moving. They are off in games. Find it under Settings › Appearance › Pointer studio.
+- **Pointer size.** Drag the slider from half the usual size to four times as large. Find it under Settings › Appearance › Pointer.
+- **Weather by day.** Select one of the next five days to see its weather, temperatures, hours, and sunrise. The sky moves with it. The map is still there.
+- **Calendar panel.** Click the clock to see the month, your plans, and the weather of a day.
+- **Search on its own.** The search button opens only a search field in the middle of the screen. The gumdrop still opens your apps and folders.
+- **Way back to the bar.** A panel that grew out of the bar has a small handle at its edge. Click it to get the bar back. Find it under Settings › Bar › Detached panels.
+
+### Improved
+
+- **Performance.** Dragging Settings, moving sliders, and changing colors take a fraction of the time they did. Find it under Settings › Appearance.
+- **Panels grow from every bubble.** With detached panels turned off, a bubble now becomes its panel on every side of the screen and with one connected bar. Find it under Settings › Bar › Detached panels.
+- **Panels use free space.** A panel grows to the side with more room, so your apps stay visible for as long as possible. Find it under Settings › Bar › Detached panels.
+- **Notification bell.** The bell stays on the bar and fills with app icons as notifications arrive, so nothing moves aside anymore. Find it under Settings › Apps & Widgets › Notification bell.
+- **Quick settings icon.** Two small switches next to the network and volume icons show that there is more behind them.
+- **Sharper pointers.** All pointers are redrawn and closer to the size of the Windows ones. The arrow disappears again when you push it to the right edge of the screen. Find it under Settings › Appearance › Pointer.
+- **Home panel.** Shows what is coming up next. The full month is now in the calendar panel.
+
+### Fixed
+
+- **Separated bubbles.** Moving a bubble no longer takes apart bubbles on other sides of the screen. Find it under Settings › Bar › Arrange.
+- **Two desktop menus.** A right-click on the desktop no longer opens the Windows menu as well. Hold Shift to get that one. Find it under Settings › General › Desktop menu.
+- **Clearing notifications.** Clearing them closes the panel instead of leaving an empty one behind. Find it under Settings › Apps & Widgets › Notification bell.
+
 ## 5.0.0
 
 Smooth is now Gumdrop, with a new name and a new logo. You can place every part of the bar where you want it, call and text from your iPhone by name, and find settings faster. Your existing settings do not change.

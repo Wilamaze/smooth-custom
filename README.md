@@ -22,7 +22,7 @@ blocks it, leave it blocked and open an issue here.
 
 **The bar**
 
-- Separate bubbles or one connected bar. Every bubble can go to any side of the screen, and every part into any bubble.
+- Separate bubbles or one connected bar. Every bubble can go to any side of the screen, and every part into any bubble, by dragging it.
 - Folders, the Recycle Bin, dividers, a power button, and more than ten widgets.
 - Icons that grow under the pointer, with unread counts and progress if you like.
 - Right-click menus with private windows, folders, and recent files, and a menu for the desktop. Files can be dropped on apps and folders.
@@ -33,11 +33,11 @@ blocks it, leave it blocked and open an issue here.
 - Eight styles and any color, including your own themes. Solid, frosted, or liquid glass. A short code shares your appearance with a friend.
 - Quick settings with the buttons you choose, including night light, hotspot, airplane mode, and VPN.
 - A home panel as a list or in tiles, with music, a timer, to-dos, notifications, and your calendar.
-- Start with folders, an alphabetical list of apps, and search.
+- Start with folders, an alphabetical list of apps, and a search in the middle of the screen.
 - A mail panel for Gmail to read, search, answer, star, archive, and delete messages.
 - An iPhone panel by way of Phone Link: call and text your contacts by name, answer calls, and see your notifications.
-- Rounded pointers in white, black, or your accent color.
-- A weather map with rain, temperature, and wind, and shared calendars such as Apple Calendar.
+- Pointers in twelve shapes, any size, and your own color, with effects for clicks and trails.
+- The weather of the next days under a moving sky, a map with rain, temperature, and wind, and shared calendars such as Apple Calendar.
 
 **Media and calls**
 
@@ -93,6 +93,8 @@ Updates are only checked when you click the button. Every version is explained u
 - With the menu for the desktop switched on, it notices right-clicks with the mouse. All other clicks are passed on as they are, and
   nothing is written down. It is off during games and can be switched off.
 - If you choose one of its pointers, it replaces the pointers of Windows until it closes. If it is closed by force, they are put back too.
+- With effects around the pointer switched on, it notices clicks, scrolling, and where the pointer is, everywhere on the screen, and shows the
+  effect there. Nothing of that is written down, and it stops during games.
 - It goes online for the weather (Open-Meteo) once you search for a town, for calendar links you add, for mail once you add an account,
   and to GitHub when you check for updates. The town you search for and its coordinates go to Open-Meteo, and when
   you open the weather map also those of points on it, wherever you move it.

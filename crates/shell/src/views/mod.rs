@@ -15,6 +15,7 @@ pub mod tiles;
 pub mod switcher;
 pub mod tools;
 pub mod update;
+pub mod weather;
 pub mod welcome;
 pub mod widgets;
 
@@ -63,6 +64,8 @@ pub fn title(st: &State, w: &What) -> String {
     use smooth_core::i18n::tr;
     match w {
         What::Home => tr("Home").into(),
+        What::Calendar => tr("Calendar").into(),
+        What::Search => tr("Search").into(),
         What::Player | What::Music => tr("Music").into(),
         What::Start => tr("Start").into(),
         What::Code => tr("Login code").into(),
@@ -116,7 +119,8 @@ pub fn topics(w: &What) -> u32 {
         What::Player => MEDIA | ICONS | VIEW,
         What::Music => MEDIA | SOUND | ICONS | VIEW,
         What::Home => SOUND | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE | LIMITS,
-        What::Start => SEARCH | ICONS | APPS | EDIT | VIEW,
+        What::Start | What::Search => SEARCH | ICONS | APPS | EDIT | VIEW,
+        What::Calendar => AGENDA | CLOCK | EDIT | VIEW | WEATHER,
         What::Code => PILL | VIEW,
         What::Clips => LISTS | ICONS | EDIT | VIEW | CLOCK,
         What::Shot => PILL | LISTS | ICONS | VIEW,
@@ -198,7 +202,7 @@ pub fn key(st: &State, w: &What) -> Key {
 /// How much further from the edge everything on a panel is, the rounder its corners are: what stands in a corner would
 /// otherwise seem to touch it.
 fn room(st: &State, w: &What) -> f32 {
-    if matches!(w, What::Island(_) | What::Tip(_) | What::Note | What::Menu(_) | What::Carried(_) | What::Player | What::Map | What::Switcher | What::Welcome(_) | What::Settings(_)) {
+    if matches!(w, What::Island(_) | What::Tip(_) | What::Note | What::Menu(_) | What::Carried(_) | What::Player | What::Search | What::Map | What::Switcher | What::Welcome(_) | What::Settings(_)) {
         return 0.0;
     }
     ((radius(st, w, (400.0, 400.0)) - 29.0) * 0.6).max(0.0).round()
@@ -216,6 +220,8 @@ fn inner_size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Player => home::player_size(st),
         What::Music => home::music_size(st, ctx),
         What::Start => start::size(st, ctx),
+        What::Search => start::search_size(st, ctx),
+        What::Calendar => home::calendar_size(st),
         What::Code => bar::CODE_SIZE,
         What::Clips => clips::size(ctx),
         What::Shot => clips::shot_size(st),
@@ -286,6 +292,9 @@ pub fn draw(ui: &mut Ui, w: &What) {
     } else {
         paint(ui, w);
     }
+    if ui.st.grown.as_ref() == Some(w) {
+        way_back(ui, w);
+    }
     fit(ui);
     // What fills all of a panel or of an island has its corners. Nobody draws that one: it is the glass itself.
     let a = ui.p.area();
@@ -304,6 +313,8 @@ fn paint(ui: &mut Ui, w: &What) {
         What::Player => home::player(ui),
         What::Music => home::music_panel(ui),
         What::Start => start::draw(ui),
+        What::Search => start::search(ui),
+        What::Calendar => home::calendar_panel(ui),
         What::Code => bar::code(ui),
         What::Clips => clips::draw(ui),
         What::Shot => clips::shot(ui),
@@ -328,6 +339,20 @@ fn paint(ui: &mut Ui, w: &What) {
         What::Settings(p) => settings::draw(ui, *p),
         What::Welcome(n) => welcome::draw(ui, *n),
     }
+}
+/// A panel that has taken the place of its bubble covers that. A small grip at the edge brings the bar back.
+fn way_back(ui: &mut Ui, w: &What) {
+    use smooth_core::{config::Edge, rect};
+    let (a, col) = (ui.p.area(), ui.c.text.alpha(0.34));
+    let (bar, place) = match crate::surface::edge_of(ui.st, w) {
+        Edge::Bottom => (rect(a.cx() - 21.0, a.bottom() - 8.0, 42.0, 4.0), rect(a.cx() - 60.0, a.bottom() - 14.0, 120.0, 14.0)),
+        Edge::Top => (rect(a.cx() - 21.0, 4.0, 42.0, 4.0), rect(a.cx() - 60.0, 0.0, 120.0, 14.0)),
+        Edge::Left => (rect(4.0, a.cy() - 21.0, 4.0, 42.0), rect(0.0, a.cy() - 60.0, 14.0, 120.0)),
+        Edge::Right => (rect(a.right() - 8.0, a.cy() - 21.0, 4.0, 42.0), rect(a.right() - 14.0, a.cy() - 60.0, 14.0, 120.0)),
+    };
+    ui.p.fill(bar, 2.0, col);
+    let s = ui.spot(place, "Back to the bar", 7.0, Act::Close);
+    s.tip = Some("Back to the bar".into());
 }
 /// What lights up under the pointer has the shape of what lies there: a circle on a circle, square on a square.
 fn fit(ui: &mut Ui) {
@@ -371,8 +396,6 @@ mod tests {
         st.tab = Tab::Todo;
         let todo = key(&st, &What::Home);
         assert_eq!(change(&home, &todo), Change::Content);
-        st.month = true;
-        assert_eq!(change(&todo, &key(&st, &What::Home)), Change::InPlace);
         assert_eq!(change(&key(&st, &What::Settings(Page::General)), &key(&st, &What::Settings(Page::Look))), Change::Content);
         let clips = key(&st, &What::Clips);
         st.sort = smooth_core::stash::Sort::Pictures;

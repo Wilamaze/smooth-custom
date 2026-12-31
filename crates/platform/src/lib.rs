@@ -18,6 +18,7 @@ pub mod jumps;
 pub mod keys;
 pub mod mail;
 pub mod media;
+pub mod mouse;
 pub mod net;
 pub mod night;
 pub mod notify;
