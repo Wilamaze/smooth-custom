@@ -1727,6 +1727,8 @@ impl App {
         // Both take a while to answer, and the panel that shows them should open complete.
         let _ = self.to.light.send(power::Cmd::Refresh);
         let _ = self.to.power.send(power::Pick::Refresh);
+        // Effects around the pointer are on every screen, with or without a bar.
+        self.listen_to_mouse();
         Ok(())
     }
     /// Screens came, went or changed size.

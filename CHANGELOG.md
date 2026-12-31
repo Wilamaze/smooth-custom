@@ -14,7 +14,7 @@ Dragging in Settings and on the bar is much faster. The bar has a new editor, th
 - **Drag bubbles on the bar.** A bubble hangs on the pointer and turns when you bring it to another side of the screen. It always works while the bar settings are open. Find it under Settings › Bar › Drag bubbles on the bar.
 - **Pointer studio.** Twelve shapes, including a crosshair, a target, and a pixel arrow, with your own color. Find it under Settings › Appearance › Pointer studio.
 - **Click effects and trails.** Choose ripples, sparkles, confetti, bubbles, hearts, and more for clicking, scrolling, or holding, and a trail for moving. They are off in games. Find it under Settings › Appearance › Pointer studio.
-- **Pointer size.** Drag the slider from half the usual size to four times as large. Find it under Settings › Appearance › Pointer size.
+- **Pointer size.** Drag the slider from half the usual size to four times as large. Find it under Settings › Appearance › Pointer.
 - **Weather by day.** Select one of the next five days to see its weather, temperatures, hours, and sunrise. The sky moves with it. The map is still there.
 - **Calendar panel.** Click the clock to see the month, your plans, and the weather of a day.
 - **Search on its own.** The search button opens only a search field in the middle of the screen. The gumdrop still opens your apps and folders.

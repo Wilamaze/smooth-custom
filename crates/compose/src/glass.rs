@@ -43,6 +43,8 @@ pub struct GlassStyle {
     pub backdrop: Backdrop,
     gfx: Rc<Gfx>,
     strength: f32,
+    /// Which device it was painted on.
+    generation: u64,
     shadow_reach: f32,
     /// One for every kind of corner there is on this screen.
     shadows: Rc<RefCell<HashMap<u32, CompositionNineGridBrush>>>,
@@ -50,12 +52,13 @@ pub struct GlassStyle {
 
 impl GlassStyle {
     pub fn new(gfx: &Rc<Gfx>, backdrop: Backdrop, scale: f32, strength: f32) -> Result<GlassStyle> {
-        Ok(GlassStyle { backdrop, gfx: gfx.clone(), strength, shadow_reach: (34.0 * scale).round(), shadows: Default::default() })
+        Ok(GlassStyle { backdrop, gfx: gfx.clone(), strength, generation: gfx.generation(), shadow_reach: (34.0 * scale).round(), shadows: Default::default() })
     }
     /// The same, with another backdrop. The shadows are painted by hand, so they are kept wherever they are still right.
     pub fn with(&self, backdrop: Backdrop, strength: f32) -> GlassStyle {
-        let shadows = if strength == self.strength { self.shadows.clone() } else { Default::default() };
-        GlassStyle { backdrop, strength, shadows, ..self.clone() }
+        let generation = self.gfx.generation();
+        let shadows = if (strength, generation) == (self.strength, self.generation) { self.shadows.clone() } else { Default::default() };
+        GlassStyle { backdrop, strength, generation, shadows, ..self.clone() }
     }
     /// The shadow of something with such corners, in whole pixels.
     fn shadow(&self, corner: u32) -> Result<CompositionNineGridBrush> {

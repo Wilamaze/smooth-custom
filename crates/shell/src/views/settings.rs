@@ -556,7 +556,6 @@ impl<'u, 'a, 'p> List<'u, 'a, 'p> {
     }
     /// The screen with all parts of the bar on it, to pick one and drag it to another place or onto another bubble.
     fn screen(&mut self) {
-        const HIGH: f32 = 210.0;
         /// How thick the bubbles are, and what there is between them.
         const THICK: f32 = 27.0;
         const GAP: f32 = 5.0;
@@ -568,7 +567,12 @@ impl<'u, 'a, 'p> List<'u, 'a, 'p> {
         let picked = st.piece.filter(|i| there(*i) && bar.order.contains(i));
         let snaps = !bar.whole && bar.arrange == Arrange::Sides;
         let ctl = if picked.is_none() { 0.0 } else if snaps { 86.0 } else { 46.0 };
-        let Some(r) = self.block("Layout, arrange bubbles, move settings, power, weather, clock, music, apps to the top, bottom, left, right", HIGH + 74.0 + ctl) else { return };
+        // At the side of the screen there have to be as many of them on top of each other.
+        let high = [Edge::Left, Edge::Right].into_iter().map(|e| {
+            let on: Vec<_> = bar.bubbles().into_iter().map(|b| b.into_iter().filter(|i| there(*i) && bar.edge_of(*i) == e).count()).filter(|n| *n > 0).collect();
+            on.iter().sum::<usize>() as f32 * 20.0 + on.len() as f32 * (6.0 + GAP) + 16.0
+        }).fold(210.0, f32::max).min(430.0);
+        let Some(r) = self.block("Layout, arrange bubbles, move settings, power, weather, clock, music, apps to the top, bottom, left, right", high + 74.0 + ctl) else { return };
         let (c, pad) = (self.ui.c, self.pad);
         self.ui.plate(r, self.ui.round() * 0.88, c.card);
         if st.led_to == Some("Arrange") {
@@ -590,7 +594,7 @@ impl<'u, 'a, 'p> List<'u, 'a, 'p> {
         };
         self.ui.text(words, head.cut_top(16.0), 12.0, 400, c.dim);
         a.cut_top(12.0);
-        let screen = a.cut_top(HIGH);
+        let screen = a.cut_top(high);
         let q = self.ui.small_round(40.0).max(8.0);
         self.ui.p.fill(screen, q, c.well);
         self.ui.p.stroke(screen, q, 1.0, c.line);

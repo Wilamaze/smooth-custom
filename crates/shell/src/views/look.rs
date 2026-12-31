@@ -313,7 +313,7 @@ pub fn effects(ui: &mut Ui, r: Rect) {
     let mut a = r.inset(14.0, 12.0);
     ui.text("Click effects", a.cut_top(22.0), 13.0, 600, c.text);
     let mut fx = st.cfg.look.effects;
-    let names = [("Click", Moment::Click), ("Double-click", Moment::Double), ("Right-click", Moment::Right), ("Scroll", Moment::Scroll), ("Hold", Moment::Hold)];
+    let names = [("Click", Moment::Click), ("Double", Moment::Double), ("Right", Moment::Right), ("Scroll", Moment::Scroll), ("Hold", Moment::Hold)];
     ui.segments(a.cut_top(34.0), &names.map(|(n, m)| (n.to_string(), st.moment == m, Act::Moment(m))));
     // Which of them do something can be seen without going through them all.
     for ((_, m), q) in names.iter().zip(rect(r.x + 14.0, r.y + 34.0, r.w - 28.0, 34.0).inset(3.0, 3.0).columns(5, 3.0)) {

@@ -169,7 +169,7 @@ pub fn still(p: &mut Painter, r: Rect, kind: Burst, colors: &[Color]) {
     // How far apart and how large the pieces are here, so that each can be told from the others.
     let (k, big) = match kind {
         Burst::Confetti => (0.46, 0.8),
-        Burst::Sparkle => (0.95, 1.15),
+        Burst::Sparkle => (0.78, 0.95),
         Burst::Hearts => (0.95, 0.72),
         Burst::Pop => (0.72, 0.8),
         _ => (0.8, 0.8),
