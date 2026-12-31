@@ -548,7 +548,7 @@ mod tests {
             show()</script>"#).unwrap();
         let edge = [r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe", r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"].into_iter().find(|p| std::path::Path::new(p).exists()).expect("no Edge");
         let run = std::process::Command::new(edge)
-            .args([format!("--app=file:///{}", page.display().to_string().replace('\\', "/")), format!("--user-data-dir={}", dir.join("user").display()), "--no-first-run".into(), "--no-default-browser-check".into(), "--force-renderer-accessibility".into()])
+            .args([format!("--app=file:///{}", page.display().to_string().replace('\\', "/")), format!("--user-data-dir={}", dir.join("user").display()), "--no-first-run".into(), "--no-default-browser-check".into(), "--force-renderer-accessibility".into(), /* A page that nobody sees would fall asleep. */ "--disable-features=CalculateNativeWinOcclusion".into(), "--disable-backgrounding-occluded-windows".into(), "--disable-renderer-backgrounding".into(), "--disable-background-timer-throttling".into()])
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
@@ -593,6 +593,12 @@ mod tests {
         assert!(place().right <= unsafe { GetSystemMetrics(SM_XVIRTUALSCREEN) }, "{:?}", place());
         phone.send(Cmd::Open("Ann Miller".into())).unwrap();
         let Event::Chat(who, said) = hear("one chat", &|e| matches!(e, Event::Chat(..))) else { return };
+        if said.is_err() {
+            let mut e = Engine { to: to.clone(), ui: None, hold: None, parked: None };
+            let (a, root) = e.root().unwrap();
+            let list: Vec<_> = items(&a, &root).iter().map(name).collect();
+            panic!("{said:?}: the box is called {:?}, {list:?}", one(&a, &root, BOX).map(|b| name(&b)));
+        }
         assert_eq!((who.as_str(), said.unwrap().iter().map(|s| (s.mine, s.text.clone())).collect::<Vec<_>>()), ("Ann Miller", vec![(false, "Hi there".to_string())]));
         phone.send(Cmd::Send("Tom".into(), "At one.\nBring Ann".into())).unwrap();
         hear("an answer", &|e| matches!(e, Event::Sent(w, Outcome::Sent) if w == "Tom"));
