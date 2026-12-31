@@ -477,7 +477,9 @@ pub enum Act {
     PhoneLine(String, String),
     PhoneStar(String),
     /// Read all contacts again.
-    PhoneContacts,
+    /// Look for what was typed in Phone Link, and forget everybody who was found there.
+    PhoneAsk,
+    PhoneForget,
     PhoneGo,
     PhoneCall(String, String),
     /// A button of the call that is there.
@@ -1229,7 +1231,14 @@ impl State {
         // The line in front of them comes along, but not all of a screen full of folders.
         let last = last.saturating_sub((last > 0 && last < all.len()) as usize).max(all.len().saturating_sub(ctx.apps / 2));
         let tail = all.split_off(last);
-        let rest = all.split_off((ctx.apps - tail.len()).min(all.len()));
+        let mut rest = all.split_off((ctx.apps - tail.len()).min(all.len()));
+        // Dividers and gaps are only something on the bar. Among the others there is nothing to divide, and at the end
+        // of the bar neither.
+        let between = |t: &Task| matches!(extra(&t.id), Some(Extra::Line | Extra::Space));
+        rest.retain(|t| !between(t));
+        while !rest.is_empty() && all.last().is_some_and(between) {
+            all.pop();
+        }
         [all, rest, tail]
     }
     fn apps_on(&self, monitor: isize) -> Vec<Task> {

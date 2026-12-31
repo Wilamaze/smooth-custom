@@ -1458,7 +1458,7 @@ fn rows(l: &mut List, p: Page) {
                 if let Some(x) = crate::phone::trouble(st) {
                     let (label, act) = x.fix().map_or(("Show Phone Link", Act::PhoneShow), |f| (f.0, Act::Url(f.1.into())));
                     l.button(x.title(), x.help(), label, act);
-                } else if !well {
+                } else if !well && (st.phone.state.running || st.iphone().is_none()) {
                     l.button("Pair your iPhone", "Needed once. Follow the steps in Phone Link, then close it.", "Show Phone Link", Act::PhoneShow);
                 }
                 let own: Vec<_> = st.net.devices.iter().filter(|d| d.phone && !d.name.is_empty()).map(|d| d.name.clone()).collect();
@@ -1468,12 +1468,13 @@ fn rows(l: &mut List, p: Page) {
                 }
             }
             l.section("Features");
+            l.toggle("Start Phone Link with Gumdrop", if p.start { "Runs in the background, so calls and messages always arrive." } else { "When off, it starts when you open the iPhone panel. Calls and messages only arrive while it runs." }, p.start, |c| c.phone.start ^= true);
             l.toggle("Calls", "Search your contacts and call them. Press Win+Alt+P, type a name, and press Enter.", p.dial, |c| c.phone.dial ^= true);
             l.toggle("Messages", "Shows recent chats and sends texts. Requires English as the Windows language.", p.chats, |c| c.phone.chats ^= true);
             if p.on && (p.chats || p.dial) {
                 let n = st.phone.book.people.len();
-                let how = if st.phone.reading { format!("{n} loaded so far.") } else if n == 0 { "Not loaded yet.".into() } else { format!("{n} contacts, encrypted on this PC.") };
-                l.button("Contacts", &how, if st.phone.reading { "Loading\u{2026}" } else { "Update" }, if st.phone.reading { Act::None } else { Act::PhoneContacts });
+                let how = if n == 0 { "Only people you look up are saved.".into() } else { format!("{n} saved, encrypted on this PC. Deleting them also clears favorites and recent calls.") };
+                l.button("Saved contacts", &how, "Delete", if n == 0 { Act::None } else { Act::PhoneForget });
             }
             l.toggle("Recent photos", "Shows your newest photos if iCloud for Windows saves them on this PC.", p.photos, |c| c.phone.photos ^= true);
             l.toggle("iPhone button", "Shows the connection, battery, and calls on the bar.", cfg.bar.phone, |c| {
@@ -1541,7 +1542,7 @@ fn rows(l: &mut List, p: Page) {
             l.about(tr("Notifications"), "Read only while the home panel, the bar, or sign-in codes need them. Codes are deleted when Gumdrop closes, unless you pin them.");
             l.about("Discord calls", "During a call, Gumdrop reads whether you are muted or deafened and whether the call is active, and uses the buttons in Discord for you.");
             l.about("Browser tabs", "To open the tab that is playing, Gumdrop compares the title with the names of your open tabs. It never reads web pages.");
-            l.about("iPhone", "Everything comes from Phone Link on this PC and stays here. Contacts, recent calls, and the list of chats are saved encrypted for your Windows account. Messages are never saved.");
+            l.about("iPhone", "Everything comes from Phone Link on this PC and stays here. People you looked up, recent calls, and the names in your chats are saved encrypted for your Windows account. Messages are never saved. Gumdrop only types or presses something in Phone Link when you ask for it.");
             l.about("Desktop menu", "Gumdrop notices right-clicks so it can open its menu on the desktop. All other clicks go straight through, and this is off while you play.");
             l.about("Pointer", "Shown only while Gumdrop is running. Your Windows pointer returns when it closes. With effects turned on, Gumdrop notices clicks and movement to show them there, and saves nothing.");
             l.about("Quick actions", "Right-click menus show the lists that apps and Windows keep on this PC. Gumdrop does not store them.");

@@ -7,7 +7,7 @@ use std::collections::{HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 
 const NEW: &str = "NewMessageButton";
-const WHOM: &str = "ContactSuggestionsBox";
+pub(super) const WHOM: &str = "ContactSuggestionsBox";
 const FOUND: &str = "SuggestionsList";
 const CHIPS: &str = "ContactsScrollViewer";
 const CHIP: &str = "RemoveButton";
@@ -47,7 +47,7 @@ pub struct Live {
 /// One line of what was found: the control, a name, a number and its kind.
 type Hit = (IUIAutomationElement, String, String, String);
 
-fn kinds(a: &IUIAutomation, root: &IUIAutomationElement, k: UIA_CONTROLTYPE_ID) -> Vec<IUIAutomationElement> {
+pub(super) fn kinds(a: &IUIAutomation, root: &IUIAutomationElement, k: UIA_CONTROLTYPE_ID) -> Vec<IUIAutomationElement> {
     unsafe { a.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(k.0)) }.map(|c| many(root, &c)).unwrap_or_default()
 }
 fn id(e: &IUIAutomationElement) -> String {
@@ -88,33 +88,6 @@ fn windows_of(t: &Target) -> Vec<HWND> {
         });
     }
     s.1
-}
-
-/// Reading all contacts, a few letters at a time, so that everything else can go in between.
-pub struct Reading {
-    todo: VecDeque<String>,
-    pub book: Book,
-    asked: usize,
-    failed: usize,
-}
-impl Reading {
-    /// So many lines or more mean that there could be others that were not shown.
-    const FULL: usize = 6;
-    const MOST: usize = 420;
-    pub fn new() -> Reading {
-        // The usual letters first.
-        Reading { todo: "aemjsrcldtbnkghpfvwizoyuxq".chars().map(String::from).collect(), book: Book::default(), asked: 0, failed: 0 }
-    }
-    /// What was found for these letters. Asks more closely where that is worth it.
-    fn take(&mut self, q: &str, found: &[(String, String, String)]) {
-        let mut new = 0;
-        for (n, k, l) in found {
-            new += self.book.learn(n, k, l, "") as usize;
-        }
-        if found.len() >= Self::FULL && q.len() < 3 && (q.len() < 2 || new > 0) {
-            self.todo.extend("aeiourlnstmhcdgkbpyvwjzfxq".chars().map(|c| format!("{q}{c}")));
-        }
-    }
 }
 
 impl Engine {
@@ -179,7 +152,8 @@ impl Engine {
         });
         Ok((a, root, v.unwrap_or_default()))
     }
-    fn tidy(&mut self) {
+    /// What was typed there is taken out again.
+    pub(super) fn tidy(&mut self) {
         let Ok((a, root)) = self.root() else { return };
         for _ in 0..4 {
             let Some(c) = self.chips(&a, &root).into_iter().next() else { break };
@@ -200,25 +174,6 @@ impl Engine {
         }
         r
     }
-    /// One step of reading them all. `true`: that was the last one.
-    pub(super) fn step(&mut self, r: &mut Reading) -> bool {
-        let Some(q) = r.todo.pop_front().filter(|_| r.asked < Reading::MOST && r.failed < 3) else {
-            self.tidy();
-            // Given up halfway it is not all of them, and must not take the place of what is known.
-            r.book.read = (r.failed < 3) as i64;
-            return true;
-        };
-        r.asked += 1;
-        match self.lookup(&q) {
-            Ok(v) => {
-                r.failed = 0;
-                r.take(&q, &v);
-            }
-            Err(_) => r.failed += 1,
-        }
-        false
-    }
-
     /// A message to somebody there is no chat with yet.
     pub(super) fn send_new(&mut self, who: &str, number: &str, text: &str) -> Outcome {
         // With a chat that is already there everything can be checked better.

@@ -1101,6 +1101,13 @@ fn walks_through_everything() {
     w.wait(300);
     w.fits(phone);
     same!(w, w.a.phone_choice().map(|c| c.0), Some("Lena Fischer".to_string()));
+    // Phone Link is asked for a name when somebody presses that, and never before.
+    ok!(w, w.a.st.phone.looking.is_none(), "it asks while somebody types");
+    w.press(phone, |a| matches!(a, Act::PhoneAsk));
+    ok!(w, w.a.st.phone.looking.as_deref() == Some("le"), "the button does nothing");
+    w.a.phone_news(crate::phone::News::Engine(smooth_platform::phone::Event::Found("le".into(), vec![], 1)));
+    w.wait(300);
+    ok!(w, w.a.st.phone.looking.is_none() && w.a.st.phone.looked.is_some(), "it goes on looking");
     w.press(phone, |a| matches!(a, Act::PhoneLine(_, n) if n == "3015550143"));
     same!(w, w.a.phone_choice(), Some(("Lena Fischer".to_string(), "3015550143".to_string())));
     w.a.input(Ev::Key(VK_DOWN.0));

@@ -3,6 +3,25 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Gumdrop: what they will notice, in plain words.
 
+## 5.1.2
+
+Gumdrop no longer does anything in Phone Link by itself. It looks for people, starts the app, and sends something only when you ask for it.
+
+### Improved
+
+- **Contacts.** Gumdrop does not read your contact list anymore. Type a name and select Look for, and only that name is searched.
+- **Phone Link starts when you need it.** It starts when you open the iPhone panel. If you want calls and messages to arrive right after signing in, turn on Settings › iPhone › Start Phone Link with Gumdrop.
+- **Saved contacts.** You can delete everyone Gumdrop has saved, along with favorites and recent calls. Find it under Settings › iPhone › Saved contacts.
+
+### Fixed
+
+- **Message previews.** The chat list was saved with the beginning of the last message, although Privacy said that messages are never saved. Now only the names are saved, and old previews are deleted.
+- **Dividers.** When there are more apps than fit, dividers no longer show up as apps in the list of the others. They also take less room, so more apps fit.
+
+### Removed
+
+- **Automatic restart.** Gumdrop no longer closes and restarts Phone Link when it stops responding.
+
 ## 5.1.1
 
 Fixes the pointer settings, the search field, and the way back to the bar, and makes small text sharper.

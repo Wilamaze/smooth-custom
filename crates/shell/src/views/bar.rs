@@ -19,6 +19,14 @@ pub const SLOT: f32 = 42.0;
 /// The room for a line between two of them.
 const LINE_SLOT: f32 = 16.0;
 const SPACE_SLOT: f32 = 26.0;
+/// How much room something among the apps has.
+pub fn slot(id: &str) -> f32 {
+    match smooth_core::tasks::extra(id) {
+        Some(smooth_core::tasks::Extra::Line) => LINE_SLOT,
+        Some(smooth_core::tasks::Extra::Space) => SPACE_SLOT,
+        _ => SLOT,
+    }
+}
 /// Where an icon ends that stands in the bar, seen from the side away from the screen's edge.
 fn foot(icon: f32) -> f32 {
     H / 2.0 - 1.0 + icon / 2.0

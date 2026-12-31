@@ -42,9 +42,7 @@ pub enum Tick {
     Held,
     /// How it is with the iPhone.
     Phone,
-    /// Get Phone Link ready, ask it for what was typed, and write down what is known.
-    PhoneReady,
-    PhoneFind,
+    /// Write down what is known about calls and people.
     PhoneKeep,
     Second,
     Stats,
@@ -955,8 +953,6 @@ impl App {
                 self.after(Tick::Agents, 2000);
             }
             Tick::Read => self.mail_read(),
-            Tick::PhoneReady => self.phone_ready(),
-            Tick::PhoneFind => self.phone_find(),
             Tick::PhoneKeep => self.phone_keep(),
             Tick::Agents => {
                 (self.agents_at, self.st.agents) = (None, None);
@@ -3084,6 +3080,9 @@ impl App {
         }
         if was.phone.quiet != now.phone.quiet && self.phone.is_some() {
             smooth_platform::phone::hush(now.phone.quiet);
+        }
+        if now.phone.start && !was.phone.start {
+            self.phone_ask(smooth_platform::phone::Cmd::Wake);
         }
         if was.phone != now.phone {
             self.dirty |= topic::PHONE;

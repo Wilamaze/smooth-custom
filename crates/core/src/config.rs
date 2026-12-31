@@ -1268,6 +1268,8 @@ pub struct Phone {
     pub dial: bool,
     /// Phone Link shows no banners of its own and makes no sound.
     pub quiet: bool,
+    /// Start Phone Link in the background together with this. Otherwise it is started by whoever opens the panel.
+    pub start: bool,
     pub photos: bool,
     /// Only say which app it is.
     pub hide: bool,
@@ -1276,7 +1278,7 @@ pub struct Phone {
 }
 impl Default for Phone {
     fn default() -> Self {
-        Self { on: false, device: String::new(), answer: true, chats: true, dial: true, quiet: true, photos: true, hide: false, muted: vec![] }
+        Self { on: false, device: String::new(), answer: true, chats: true, dial: true, quiet: true, start: false, photos: true, hide: false, muted: vec![] }
     }
 }
 impl Default for Alerts {
