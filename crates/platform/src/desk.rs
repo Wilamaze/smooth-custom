@@ -186,8 +186,10 @@ pub fn stop() {
 /// Nothing lies there. When it cannot be told, Windows gets the click.
 fn empty(ui: &IUIAutomation, p: POINT) -> bool {
     unsafe {
-        let Ok(e) = ui.ElementFromPoint(p) else { return false };
-        let Ok(kind) = e.CurrentControlType() else { return false };
+        let kind = ui.ElementFromPoint(p).and_then(|e| e.CurrentControlType());
+        #[cfg(debug_assertions)]
+        eprintln!("on the desktop at {}, {}: {kind:?}", p.x, p.y);
+        let Ok(kind) = kind else { return false };
         kind == UIA_ListControlTypeId || kind == UIA_PaneControlTypeId
     }
 }
