@@ -120,6 +120,10 @@ impl Body {
             }
             let l = &self.strips[&i];
             let out = &mut self.out;
+            // Every strip knows of everything on the page, also of what it does not show. What can be pressed would
+            // otherwise depend on how far somebody has scrolled.
+            #[cfg(test)]
+            let before = (i > from && again).then(|| out.spots.len());
             l.paint(self.area.w, h, k, |p| {
                 p.inner(rect(0.0, -y, self.area.w, self.total), |p| {
                     let mut ui = Ui::of(p, cx.st, cx.ctx, w);
@@ -127,6 +131,8 @@ impl Body {
                     *out = ui.out;
                 })
             })?;
+            #[cfg(test)]
+            assert!(before.is_none_or(|n| n == self.out.spots.len()), "{w:?}: strip {i} has {} places to press, the one before it {before:?}", self.out.spots.len());
             if fresh {
                 let top = (y * k).round();
                 l.visual.SetOffset(Vector3 { X: 0.0, Y: top, Z: 0.0 })?;

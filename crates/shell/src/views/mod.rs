@@ -292,8 +292,8 @@ pub fn draw(ui: &mut Ui, w: &What) {
     } else {
         paint(ui, w);
     }
-    if ui.st.grown.as_ref() == Some(w) {
-        way_back(ui, w);
+    if let Some((_, edge)) = ui.st.grown.as_ref().filter(|g| g.0 == *w) {
+        way_back(ui, *edge);
     }
     fit(ui);
     // What fills all of a panel or of an island has its corners. Nobody draws that one: it is the glass itself.
@@ -341,10 +341,10 @@ fn paint(ui: &mut Ui, w: &What) {
     }
 }
 /// A panel that has taken the place of its bubble covers that. A small grip at the edge brings the bar back.
-fn way_back(ui: &mut Ui, w: &What) {
+fn way_back(ui: &mut Ui, edge: smooth_core::config::Edge) {
     use smooth_core::{config::Edge, rect};
     let (a, col) = (ui.p.area(), ui.c.text.alpha(0.34));
-    let (bar, place) = match crate::surface::edge_of(ui.st, w) {
+    let (bar, place) = match edge {
         Edge::Bottom => (rect(a.cx() - 21.0, a.bottom() - 8.0, 42.0, 4.0), rect(a.cx() - 60.0, a.bottom() - 14.0, 120.0, 14.0)),
         Edge::Top => (rect(a.cx() - 21.0, 4.0, 42.0, 4.0), rect(a.cx() - 60.0, 0.0, 120.0, 14.0)),
         Edge::Left => (rect(4.0, a.cy() - 21.0, 4.0, 42.0), rect(0.0, a.cy() - 60.0, 14.0, 120.0)),

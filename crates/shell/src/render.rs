@@ -86,7 +86,7 @@ pub fn run(args: &[String]) -> Result<()> {
             }
         }
         if has("back") {
-            st.grown = Some(What::Home);
+            st.grown = Some((What::Home, st.cfg.bar.edge));
         }
         if has("quiet") {
             st.notes.clear();

@@ -775,8 +775,14 @@ impl<'u, 'a, 'p> List<'u, 'a, 'p> {
         let w = (widest + 52.0).min((self.a.w - 2.0 * self.pad) * 0.5);
         let Some(q) = self.row(title, sub, w) else { return };
         let r = rect(q.right() - w, q.cy() - 16.0, w, 32.0);
-        self.ui.p.icon(g::DOWN, rect(r.right() - 30.0, r.y, 20.0, r.h), 12.0, self.ui.c.dim);
-        self.ui.button(r.inset(0.0, 0.0), None, label, Kind::Normal, Act::Open(What::Menu(menu))).detail = title.into();
+        self.ui.button(r, None, "", Kind::Normal, Act::Open(What::Menu(menu)));
+        if let Some(s) = self.ui.out.spots.last_mut() {
+            (s.label, s.detail) = (label.into(), title.into());
+        }
+        // The word and the arrow stand next to each other, with the same room on both sides.
+        let c = self.ui.c;
+        self.ui.text(label, rect(r.x + 16.0, r.y, r.w - 46.0, r.h), 13.0, 600, c.text);
+        self.ui.p.icon(g::DOWN, rect(r.right() - 30.0, r.y, 18.0, r.h), 11.0, c.dim);
     }
     fn button(&mut self, title: &str, sub: &str, label: &str, act: Act) {
         let w = self.ui.p.measure(label, 13.0, 600) + 32.0;

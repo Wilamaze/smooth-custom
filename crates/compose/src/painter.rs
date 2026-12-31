@@ -46,6 +46,8 @@ pub struct Shared {
     round: ID2D1StrokeStyle,
     /// Figures of equal width, so clocks and percentages do not wobble.
     tabular: IDWriteTypography,
+    /// How letters are drawn. Left alone, Windows smooths small ones only from side to side, and their curves look torn.
+    letters: Option<IDWriteRenderingParams>,
     widths: RefCell<Widths>,
     /// Texts that did not fit where they were drawn, once somebody asked for them.
     cut: RefCell<Option<std::collections::BTreeSet<String>>>,
@@ -61,9 +63,11 @@ impl Shared {
             let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             let tabular = dwrite.CreateTypography()?;
             tabular.AddFontFeature(DWRITE_FONT_FEATURE { nameTag: DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, parameter: 1 })?;
+            let letters = letters(&dwrite).ok();
             Ok(Self {
                 dwrite,
                 tabular,
+                letters,
                 widths: Default::default(),
                 cut: Default::default(),
                 formats: Default::default(),
@@ -204,6 +208,15 @@ pub struct Painter<'a> {
     shapes: std::cell::RefCell<Vec<(Rect, f32)>>,
 }
 
+/// As Windows has it set up, but smooth in both directions, and with lines that lie on the pixels.
+fn letters(d: &IDWriteFactory) -> Result<IDWriteRenderingParams> {
+    unsafe {
+        let own: IDWriteRenderingParams1 = d.CreateRenderingParams()?.cast()?;
+        let p = d.cast::<IDWriteFactory3>()?.CreateCustomRenderingParams(own.GetGamma(), own.GetEnhancedContrast(), own.GetGrayscaleEnhancedContrast(), own.GetClearTypeLevel(), own.GetPixelGeometry(), DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC, DWRITE_GRID_FIT_MODE_ENABLED)?;
+        p.cast()
+    }
+}
+
 fn c(v: Color) -> D2D1_COLOR_F {
     D2D1_COLOR_F { r: v.r, g: v.g, b: v.b, a: v.a }
 }
@@ -219,6 +232,9 @@ impl<'a> Painter<'a> {
         unsafe {
             dc.SetTransform(&base);
             dc.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+            if let Some(p) = &gfx.shared.letters {
+                dc.SetTextRenderingParams(p);
+            }
         }
         Self { dc, gfx, base, scale, size, seen: rect(0.0, 0.0, size.0, size.1), clips: vec![], shapes: Default::default() }
     }
@@ -536,5 +552,31 @@ impl Drop for Painter<'_> {
         while !self.clips.is_empty() {
             self.unclip();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// Small words as Windows would draw them, and as they are drawn here. Writes both next to each other as a picture.
+    #[test]
+    #[ignore]
+    fn small_letters_are_smooth() {
+        let gfx = Gfx::new().unwrap();
+        const N: u32 = 520;
+        let words = |p: &mut Painter| {
+            p.fill(p.area(), 0.0, Color::parse("#17181A").unwrap());
+            for (i, (s, size, weight)) in [("Used in the greeting.", 12.0, 400), ("Language and interface size", 13.5, 400), ("Right-click the desktop to open the menu", 12.0, 400), ("Automatic", 13.0, 600), ("First day of the week 0123456789", 13.5, 400), ("Notifications", 13.5, 600)].into_iter().enumerate() {
+                p.text(s, rect(12.0, 8.0 + i as f32 * 30.0, 500.0, 24.0), TextStyle { size, weight, color: Color::WHITE, align: Align::Left, wrap: false });
+            }
+        };
+        let ours = gfx.offscreen(N, 200, 1.0, words).unwrap();
+        let theirs = gfx.offscreen(N, 200, 1.0, |p| unsafe {
+            p.dc.SetTextRenderingParams(None);
+            words(p)
+        }).unwrap();
+        assert!(gfx.shared.letters.is_some() && ours != theirs);
+        let all = [theirs, ours].concat();
+        std::fs::write(std::env::temp_dir().join("letters.bin"), all).unwrap();
     }
 }
