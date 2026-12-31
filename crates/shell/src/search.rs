@@ -13,7 +13,7 @@ const PAGES: &[(&str, &str, char)] = &[
     ("Wi-Fi", "ms-settings:network-wifi", g::WIFI[4]),
     ("Network and internet", "ms-settings:network", g::NETWORK),
     ("Wallpaper", "ms-settings:personalization-background", g::PICTURE),
-    ("Colours", "ms-settings:personalization-colors", g::BRUSH),
+    ("Colors", "ms-settings:personalization-colors", g::BRUSH),
     ("Installed apps", "ms-settings:appsfeatures", g::APPS),
     ("Default apps", "ms-settings:defaultapps", g::APPS),
     ("Startup apps", "ms-settings:startupapps", g::APPS),
@@ -118,7 +118,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         }
     }
     let commands: [(&'static str, char, Act); 19] = [
-        ("Look", g::BRUSH, Act::Open(What::Settings(Page::Look))),
+        ("Appearance", g::BRUSH, Act::Open(What::Settings(Page::Look))),
         ("Notes", g::EDIT, Act::Open(What::Notes)),
         ("Calculator", g::CALC, Act::Open(What::Calc)),
         ("Spaces", g::WINDOW, Act::Open(What::Spaces)),
@@ -134,7 +134,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         ("Night light on or off", g::NIGHT, Act::NightLight),
         ("Screenshot", g::PICTURE, Act::Url("ms-screenclip:".into())),
         ("Clipboard", g::STASH, Act::Open(What::Clips)),
-        ("Colour picker", g::PICKER, Act::ColorPicker),
+        ("Color picker", g::PICKER, Act::ColorPicker),
         ("Task Manager", g::SPEED, Act::Url("taskmgr.exe".into())),
         ("Weather", g::SUN, Act::Open(What::Weather)),
     ];

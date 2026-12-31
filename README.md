@@ -20,28 +20,35 @@ blocks it, leave it blocked and open an issue here.
 
 ## What is different from the original
 
-- Eight styles for the shapes of the panels, and any colours with each of them: six themes to begin with, and your own made with a
-  colour wheel. For all panels or each its own, see-through as frosted or liquid glass, with outlines or a picture behind them if you like.
-- Icons grow a little under the pointer, or a lot, and then they come out of the bar. A dot below an app shows that it is open.
-- Everything that plays is in the home panel, one below the other, and a click goes to the app or the very tab of the browser.
-- During a call in Discord there are buttons for its Mute and Deafen, and while something downloads there is a ring that shows how far it is.
-- Notes in plain text files, a calculator, spaces that open apps in their places and websites with them, and tiling of windows.
-- Quick settings with the small buttons you choose, and a player that comes up when you point at the song on the bar.
-- Alt+Tab in five styles, and the volume of a single app with the mouse wheel.
-- The night light of Windows is switched with one click, and your style and colours can be sent to a friend as a short code.
-- Start has folders you can drag into any order, all apps by letter, and a place for hidden apps. It has no pins of its own.
-- Patch notes in the settings: every version with what it brought.
-- The parts of the bar can stand together, at the sides or anywhere, with folders, the Recycle Bin and dividers next to the apps.
-- Files can be dropped on what is on the bar: an app opens them, a folder gets a copy, the Recycle Bin takes them.
-- The home panel can be laid out in tiles, notifications can come in at the corner or have a part of the bar, and panels can fill in a wave.
-- A right-click on an app shows what it offers: a private window, folders, the files it opened last. The music can have a panel of its own.
-- Icons can wear badges and show progress, the banners of Windows can stay away, and the text in a screenshot can be copied.
-- The settings have a search, can be moved and resized, and stay open until you close them.
-- The lists in the home panel can be minimized.
-- The weather has a map of the area with rain, temperature and wind, and units for all of them.
-- There is a settings button next to the clock.
-- Calendars, such as a shared Apple calendar, show whether they could be read.
-- It looks for updates only when you click the button. GitHub activity was taken out.
+**The bar**
+
+- Placed at the bottom, top, left, or right of the screen, with sections together, at the sides, or anywhere you drag them.
+- Folders, the Recycle Bin, dividers, a power button, and more than ten widgets.
+- Icons that grow under the pointer, with unread counts and progress if you like.
+- Right-click menus with private windows, folders, and recent files. Files can be dropped on apps and folders.
+
+**Panels**
+
+- Eight styles and any color, including your own themes. Solid, frosted, or liquid glass. A short code shares your appearance with a friend.
+- Quick settings with the buttons you choose, including night light, hotspot, airplane mode, and VPN.
+- A home panel as a list or in tiles, with music, a timer, to-dos, notifications, and your calendar.
+- Start with folders, an alphabetical list of apps, and search.
+- A weather map with rain, temperature, and wind, and shared calendars such as Apple Calendar.
+
+**Media and calls**
+
+- Everything that is playing in one list. A click opens the app or the exact browser tab.
+- The volume of a single app with the mouse wheel.
+- Mute, deafen, and leave Discord calls from the bar.
+- Download progress on the bar.
+
+**Tools**
+
+- Notes in plain text files, a calculator, spaces that reopen your windows and websites, and window tiling.
+- Alt+Tab in five styles, clipboard history, and text recognition in screenshots.
+- Notifications on the bar or in the corner, and an option to hide the Windows banners.
+
+Updates are only checked when you click the button. Every version is explained under **Settings → Patch Notes**.
 
 ## What it does on your PC
 

@@ -275,7 +275,7 @@ impl App {
         let name = self.st.draft(Field::Space).trim().chars().take(30).collect::<String>();
         let seats = self.seats();
         if seats.is_empty() || self.st.spaces.len() >= MOST && !self.st.spaces.iter().any(|s| s.name == name) {
-            return self.say("There is nothing to save", "Open the windows first that belong to this space");
+            return self.say("Nothing to save", "Open the windows you want in this space first.");
         }
         let name = if name.is_empty() { format!("Space {}", self.st.spaces.len() + 1) } else { name };
         self.st.drafts.insert(Field::Space, TextBox::default());
@@ -291,9 +291,9 @@ impl App {
         if typed.trim().is_empty() {
             return;
         }
-        let Some(url) = site(&typed) else { return self.say("That is not a website", "An address looks like youtube.com") };
+        let Some(url) = site(&typed) else { return self.say("This is not a web address", "Use a format such as youtube.com.") };
         if s.sites.len() >= SITES {
-            return self.say("That is enough", "One space opens up to 12 websites");
+            return self.say("Limit reached", "A space can open up to 12 websites.");
         }
         if !s.sites.contains(&url) {
             s.sites.push(url);
@@ -309,7 +309,7 @@ impl App {
     pub fn space_open(&mut self, i: usize) {
         let Some(s) = (if i == usize::MAX { self.st.last.clone() } else { self.st.spaces.get(i).cloned() }) else {
             if i == usize::MAX {
-                self.say("Nothing to bring back", "Smooth remembers your windows from now on");
+                self.say("Nothing to reopen", "Smooth will remember your windows from now on.");
             }
             return;
         };
@@ -408,7 +408,7 @@ impl App {
     }
     pub fn ask_back(&mut self) {
         let Some(n) = self.st.last.as_ref().map(|s| s.apps().len()) else { return };
-        self.say("Pick up where you left off?", &format!("{} from last time. Click here, or press Win+Alt+0", if n == 1 { "1 app".into() } else { format!("{n} apps") }));
+        self.say("Reopen your last session?", &format!("{} from last time. Click here, or press Win+Alt+0", if n == 1 { "1 app".into() } else { format!("{n} apps") }));
         if let Some(t) = &mut self.st.toast {
             (t.to, t.until) = (To::Spaces, Instant::now() + Duration::from_secs(15));
         }

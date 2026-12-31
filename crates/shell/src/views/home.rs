@@ -197,14 +197,14 @@ pub fn draw(ui: &mut Ui) {
         let rows = rows(st, on);
         if rows == 0 {
             match on {
-                Tab::Stash => ui.empty(list, g::STASH, tr("Nothing here yet"), tr("What you copy waits here for you")),
-                Tab::Todo => ui.empty(list, g::TODO, tr("All done"), tr("Write down what you must not forget")),
+                Tab::Stash => ui.empty(list, g::STASH, tr("Nothing here yet"), tr("Items you copy appear here.")),
+                Tab::Todo => ui.empty(list, g::TODO, tr("All done"), tr("Add your first to-do.")),
                 Tab::Notes if st.notes_denied => {
                     ui.empty(rect(list.x, list.y, list.w, list.h - 40.0), g::BELL, tr("Windows is not sharing notifications"), tr("Allow access in Windows settings"));
                     let b = rect(list.cx() - 80.0, list.bottom() - 44.0, 160.0, 32.0);
                     ui.button(b, None, tr("Open settings"), Kind::Normal, Act::Url("ms-settings:privacy-notifications".into()));
                 }
-                Tab::Notes => ui.empty(list, g::BELL, tr("No notifications"), tr("Enjoy the quiet")),
+                Tab::Notes => ui.empty(list, g::BELL, tr("No notifications"), tr("You're all caught up")),
             }
         } else {
             let all = on == Tab::Notes && st.all_notes;
@@ -341,7 +341,7 @@ fn other(ui: &mut Ui, r: Rect, i: usize) {
     }
     a.cut_right(6.0);
     let hit = rect(r.x, r.y, a.right() - r.x, r.h);
-    ui.spot(hit, &format!("{}: {}", tr("Open"), o.title), ui.round() * 0.8, Act::GoTo(i + 1)).tip = Some("Go to where it plays".into());
+    ui.spot(hit, &format!("{}: {}", tr("Open"), o.title), ui.round() * 0.8, Act::GoTo(i + 1)).tip = Some("Show where it is playing".into());
     ui.picture(&IconRef::App(o.app.clone()), a.cut_left(24.0).center(22.0, 22.0));
     a.cut_left(11.0);
     let w = ui.p.measure(&o.title, 13.0, 600).min(a.w);
@@ -399,7 +399,7 @@ pub fn music_panel(ui: &mut Ui) {
     if st.track.is_some() {
         large(ui, r, below);
     } else {
-        ui.empty(r, g::SPEAKER, tr("Nothing is playing"), "What you play shows up here");
+        ui.empty(r, g::SPEAKER, tr("Nothing is playing"), "Music and videos appear here while they play.");
     }
     a.cut_top(10.0);
     for i in 0..others(st) {
@@ -662,7 +662,7 @@ fn large(ui: &mut Ui, r: Rect, below: bool) {
             let glyph = if s.muted || s.volume <= 0.0 { g::MUTE } else { g::VOLUME[((s.volume * 3.0).ceil() as usize).clamp(1, 3)] };
             ui.slider(r, if s.muted { 0.0 } else { s.volume }, Some(glyph), &format!("Volume of {name}"), Slide::App(s.exe.clone()));
         }
-        None => ui.center("Volume is in the player", r, 12.0, 400, ui.c.faint),
+        None => ui.center("Adjust the volume in the player.", r, 12.0, 400, ui.c.faint),
     }
     ui.c = old;
 }
@@ -706,7 +706,7 @@ fn timer(ui: &mut Ui, r: Rect) {
         a.cut_right(4.0);
         let (gl, l) = if t.paused.is_some() { (g::PLAY, tr("Resume")) } else { (g::PAUSE, tr("Pause")) };
         ui.icon_button(a.cut_right(34.0), gl, l, Act::TimerPause);
-        ui.text(if t.focus { tr("Focus: alerts are quiet") } else { tr("Timer") }, a, 12.5, 400, c.dim);
+        ui.text(if t.focus { tr("Notifications are silenced") } else { tr("Timer") }, a, 12.5, 400, c.dim);
         return;
     }
     let focus = a.cut_right(118.0);

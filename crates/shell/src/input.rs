@@ -120,7 +120,8 @@ impl App {
         if !self.at_edge(&self.screens[n]) || self.st.tucked {
             return;
         }
-        let x = self.screens[n].point(self.last.0 - self.screens[n].m.x, 0).0;
+        let s = &self.screens[n];
+        let x = self.st.cfg.bar.edge.turn(s.point(self.last.0 - s.m.x, self.last.1 - s.m.y)).0;
         self.screens[n].touched(&self.st, self.motion, x);
         self.after(Tick::Reveal, (self.st.cfg.bar.show_after as u64).max(30));
     }
@@ -190,7 +191,7 @@ impl App {
                         self.feel(n, Slot::Bar(i), place, None);
                         self.grab = Grab::Island(i);
                         self.pin_down(n);
-                        self.drag_island(n, i, x);
+                        self.drag_island(n, i, x, y);
                     }
                     (Slot::Pop, None) if far > WINDOW_DRAG && matches!(self.panel(), Some(What::Windows(_))) => {
                         let (place, px, py) = (*place, *px, *py);
@@ -235,7 +236,7 @@ impl App {
             Grab::Tile(..) => self.drag_tile(n, x, y),
             Grab::Island(i) => {
                 let i = *i;
-                self.drag_island(n, i, x);
+                self.drag_island(n, i, x, y);
             }
             Grab::Window => {}
             Grab::Edge(e, was, from) => {
@@ -327,7 +328,7 @@ impl App {
             }
             self.after(Tick::Windows, 200);
         } else {
-            self.say(tr("This window stays where it is"), tr("It runs as administrator, so Windows does not let others move it."));
+            self.say(tr("This window can't be moved"), tr("It runs as administrator, so Windows protects it from other apps."));
         }
     }
 
@@ -361,8 +362,8 @@ impl App {
         win::edge_cursor(at.and_then(|(x, y)| self.edge(n, x, y)));
         let over_apps = matches!(hit, Some((_, Slot::Bar(Island::Apps), _)));
         if hit == self.hover {
-            if let (true, Some((x, _))) = (over_apps, at) {
-                self.lens_at = Some((n, x));
+            if let (true, Some(at)) = (over_apps, at) {
+                self.lens_at = Some((n, self.st.cfg.bar.edge.turn(at).0));
             }
             return;
         }
@@ -388,7 +389,7 @@ impl App {
                 self.screens[n].lift(&self.st, i, true, self.motion);
             }
             if over_apps && !matches!(was, Some((w, Slot::Bar(Island::Apps), _)) if w == win) {
-                self.screens[n].magnify(&self.st, at.map(|a| a.0), self.motion);
+                self.screens[n].magnify(&self.st, at.map(|a| self.st.cfg.bar.edge.turn(a).0), self.motion);
             }
         }
         let spot = hit.and_then(|(_, s, p)| self.screens[n].spot(s, p?)).map(|(s, _)| s.clone());
@@ -454,8 +455,14 @@ impl App {
         if slot != Slot::Bar(Island::Apps) || by == 0.0 {
             return r;
         }
-        let r = rect(r.x, r.cy() - crate::views::bar::H / 2.0, r.w, crate::views::bar::H);
-        if self.st.cfg.bar.edge == smooth_core::config::Edge::Bottom { rect(r.x, r.y - by, r.w, r.h + by) } else { rect(r.x, r.y, r.w, r.h + by) }
+        use smooth_core::config::Edge;
+        let h = crate::views::bar::H;
+        match self.st.cfg.bar.edge {
+            Edge::Bottom => rect(r.x, r.cy() - h / 2.0 - by, r.w, h + by),
+            Edge::Top => rect(r.x, r.cy() - h / 2.0, r.w, h + by),
+            Edge::Left => rect(r.cx() - h / 2.0, r.y, h + by, r.h),
+            Edge::Right => rect(r.cx() - h / 2.0 - by, r.y, h + by, r.h),
+        }
     }
     fn hide_tip(&mut self) {
         self.cancel(Tick::Tip);
@@ -673,7 +680,7 @@ impl App {
             }
             Grab::Slide(s, ..) => self.slide_end(&s),
             Grab::App(id, _) => {
-                if self.is_off(n, &id, y) {
+                if self.is_off(n, &id, x, y) {
                     self.screens[n].puff(&self.st, self.motion, x, y);
                     self.act(Act::Unpin(id.clone()), At { monitor, slot: Slot::Bar(Island::Apps), from: rect(x, y, 0.0, 0.0), x, y });
                 }
@@ -837,28 +844,33 @@ impl App {
                     self.dirty |= topic::MEDIA;
                 }
                 let app = self.st.player_sound().map_or(t.app.clone(), |s| s.exe.clone());
-                self.say("The time did not change", &format!("{} does not let other programs move it here", self.st.app_name(&app)));
+                self.say("The position could not be changed", &format!("{} does not let other programs move it here", self.st.app_name(&app)));
             }
         }
     }
 
+    /// Is that so far away from the row of apps, across the bar?
+    fn beside(&self, n: usize, x: f32, y: f32, far: f32) -> bool {
+        let (turn, Some(r)) = (|p| self.st.cfg.bar.edge.turn(p).1, self.screens[n].island(Island::Apps)) else { return false };
+        turn((x, y)) < turn((r.x, r.y)) - far || turn((x, y)) > turn((r.right(), r.bottom())) + far
+    }
     /// Whether something from the bar is so far away from it that it goes when it is let go.
-    fn is_off(&self, n: usize, id: &str, y: f32) -> bool {
-        const FAR: f32 = 64.0;
-        let Some(r) = self.screens[n].island(Island::Apps) else { return false };
-        self.st.cfg.bar.drag_off && (y < r.y - FAR || y > r.bottom() + FAR) && self.st.pins().iter().any(|p| p == id)
+    fn is_off(&self, n: usize, id: &str, x: f32, y: f32) -> bool {
+        self.st.cfg.bar.drag_off && self.beside(n, x, y, 64.0) && self.st.pins().iter().any(|p| p == id)
     }
     fn drag_app(&mut self, n: usize, x: f32, y: f32) {
         let Grab::App(id, _) = &self.grab else { return };
         let id = id.clone();
         let scale = self.screens[n].scale;
         // Close to the bar it stays in the row.
-        let up = self.st.cfg.bar.drag_off && self.screens[n].island(Island::Apps).is_some_and(|r| y < r.y - 16.0 || y > r.bottom() + 16.0);
+        let up = self.st.cfg.bar.drag_off && self.beside(n, x, y, 16.0);
+        let edge = self.st.cfg.bar.edge;
+        let along = edge.turn((x, y)).0;
         let _ = self.screens[n].with(&self.st, self.motion, Slot::Bar(Island::Apps), |_, s| {
             s.page.held = Some(id.clone());
-            if up { s.page.carry_to(&id, x - s.rect.x, y - s.rect.y, scale) } else { s.page.carry(&id, x - s.rect.x, scale) }
+            if up { s.page.carry_to(&id, x - s.rect.x, y - s.rect.y, scale) } else { s.page.carry(&id, along - edge.turn((s.rect.x, s.rect.y)).0, scale) }
         });
-        let words = self.is_off(n, &id, y).then(|| What::Tip("Let go to take it off the bar".into()));
+        let words = self.is_off(n, &id, x, y).then(|| What::Tip("Release to remove".into()));
         if words.is_some() || self.shown.tip.is_some() {
             let from = rect(x - 20.0, y - 26.0, 40.0, 52.0);
             self.shown.tip = words.map(|what| Panel { what, monitor: self.screens[n].m.id, from, owner: None });
@@ -869,9 +881,9 @@ impl App {
         }
         // The others make room.
         let Some(s) = self.screens[n].surface(Slot::Bar(Island::Apps)) else { return };
-        let centres: Vec<(String, f32)> = s.page.out.spots.iter().filter_map(|p| Some((p.drag.clone()?, p.r.cx() + s.rect.x))).collect();
+        let centres: Vec<(String, f32)> = s.page.out.spots.iter().filter_map(|p| Some((p.drag.clone()?, edge.turn((p.r.cx() + s.rect.x, p.r.cy() + s.rect.y)).0))).collect();
         let Some(from) = centres.iter().position(|c| c.0 == id) else { return };
-        let to = drop_index(&centres.iter().map(|c| c.1).collect::<Vec<_>>(), from, x);
+        let to = drop_index(&centres.iter().map(|c| c.1).collect::<Vec<_>>(), from, along);
         if to != from {
             let place = |st: &State, k: &str| st.order.iter().position(|o| o == k);
             if let (Some(a), Some(b)) = (place(&self.st, &id), place(&self.st, &centres[to].0)) {
@@ -963,11 +975,12 @@ impl App {
         if self.st.cfg.bar.arrange != Arrange::Free {
             return;
         }
-        let (w, spots) = (self.screens[n].ctx.w, &mut self.st.cfg.bar.spots);
+        let (edge, screen) = (self.st.cfg.bar.edge, (self.screens[n].ctx.w, self.screens[n].ctx.h));
+        let spots = &mut self.st.cfg.bar.spots;
         for (i, s) in &self.screens[n].bar {
             // Those that come and go stand next to the one before them.
             if !i.comes_and_goes() {
-                spots.entry(*i).or_insert(smooth_core::layout::share_of(s.rect.x, s.rect.w, w, MARGIN));
+                spots.entry(*i).or_insert(smooth_core::layout::share_of(edge.seat(screen, s.rect).at, edge.seat(screen, s.rect).len, edge.turn(screen).0, MARGIN));
             }
         }
     }
@@ -976,22 +989,25 @@ impl App {
         self.unsaved.config = true;
         self.after(Tick::Save, 400);
     }
-    fn drag_island(&mut self, n: usize, i: Island, x: f32) {
+    fn drag_island(&mut self, n: usize, i: Island, x: f32, y: f32) {
+        let (edge, screen) = (self.st.cfg.bar.edge, (self.screens[n].ctx.w, self.screens[n].ctx.h));
+        let (x, whole) = (edge.turn((x, y)).0, edge.turn(screen).0);
+        let seat = move |r: Rect| edge.seat(screen, r);
         self.shown.held = Some((i, x));
         self.dirty |= topic::VIEW;
         match self.st.cfg.bar.arrange {
             Arrange::Free => {
                 use crate::layout::MARGIN;
                 let (s, gap) = (&self.screens[n], self.st.cfg.bar.gap);
-                let Some(w) = s.island(i).map(|r| r.w) else { return };
-                let others: Vec<(f32, f32)> = s.bar.iter().filter(|b| b.0 != i).map(|b| (b.1.rect.x, b.1.rect.w)).collect();
-                let to = smooth_core::layout::snap(x - w / 2.0, w, &others, s.ctx.w, gap, MARGIN);
-                let t = smooth_core::layout::share_of(to, w, s.ctx.w, MARGIN);
+                let Some(w) = s.island(i).map(|r| seat(r).len) else { return };
+                let others: Vec<(f32, f32)> = s.bar.iter().filter(|b| b.0 != i).map(|b| (seat(b.1.rect).at, seat(b.1.rect).len)).collect();
+                let to = smooth_core::layout::snap(x - w / 2.0, w, &others, whole, gap, MARGIN);
+                let t = smooth_core::layout::share_of(to, w, whole, MARGIN);
                 self.st.cfg.bar.spots.insert(i, t);
                 return;
             }
             Arrange::Sides => {
-                let side = match x / self.screens[n].ctx.w.max(1.0) {
+                let side = match x / whole.max(1.0) {
                     t if t < 0.3 => Part::Left,
                     t if t > 0.7 => Part::Right,
                     _ => Part::Middle,
@@ -1005,7 +1021,7 @@ impl App {
             Arrange::Together => {}
         }
         // The first island to the right of the pointer comes after it.
-        let next = self.screens[n].bar.iter().filter(|b| b.0 != i && b.1.rect.cx() > x).min_by(|a, b| a.1.rect.x.total_cmp(&b.1.rect.x)).map(|b| b.0);
+        let next = self.screens[n].bar.iter().filter(|b| b.0 != i && seat(b.1.rect).middle() > x).min_by(|a, b| seat(a.1.rect).at.total_cmp(&seat(b.1.rect).at)).map(|b| b.0);
         let mut order = self.st.cfg.bar.order.clone();
         order.retain(|o| *o != i);
         let at = next.and_then(|k| order.iter().position(|o| *o == k)).unwrap_or(order.len());

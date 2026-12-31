@@ -98,6 +98,17 @@ pub struct Shape {
     pub radius: f32,
 }
 
+/// A line before an island, in pixels: how far away, how thick and how long.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Line {
+    pub away: f32,
+    pub thick: f32,
+    pub long: f32,
+    /// The islands stand above each other.
+    pub upright: bool,
+    pub col: Color,
+}
+
 pub struct Glass {
     gfx: Rc<Gfx>,
     pub root: ContainerVisual,
@@ -114,7 +125,7 @@ pub struct Glass {
     values: RefCell<[Animated; 5]>,
     visible: Cell<bool>,
     pressed: Cell<bool>,
-    lifted: Cell<f32>,
+    lifted: Cell<(f32, f32)>,
     fade_until: Cell<Option<Instant>>,
     /// Blurs what other glass of the same window shows underneath.
     frost: RefCell<Option<SpriteVisual>>,
@@ -123,7 +134,7 @@ pub struct Glass {
     shaded: Cell<Option<u32>>,
     /// A line beside it, between this piece of glass and the one before, and what it is like.
     line: RefCell<Option<SpriteVisual>>,
-    lined: Cell<Option<(f32, f32, f32, Color)>>,
+    lined: Cell<Option<Line>>,
 }
 
 const NAMES: [&HSTRING; 5] = [h!("px"), h!("py"), h!("w"), h!("h"), h!("r")];
@@ -196,7 +207,7 @@ impl Glass {
             values: RefCell::new([Animated::new(0.0); 5]),
             visible: Cell::new(false),
             pressed: Cell::new(false),
-            lifted: Cell::new(0.0),
+            lifted: Cell::new((0.0, 0.0)),
             fade_until: Cell::new(None),
             frost: RefCell::new(None),
             made: RefCell::new(None),
@@ -224,23 +235,26 @@ impl Glass {
     }
 
     /// A line that far to the left of it, so wide and so high, or none. It goes wherever the glass goes.
-    pub fn divide(&self, line: Option<(f32, f32, f32, Color)>) -> Result<()> {
+    pub fn divide(&self, line: Option<Line>) -> Result<()> {
         if self.lined.replace(line) == line {
             return Ok(());
         }
         if let Some(old) = self.line.take() {
             self.root.Children()?.Remove(&old)?;
         }
-        let Some((away, w, h, col)) = line else { return Ok(()) };
+        let Some(Line { away, thick, long, upright, col }) = line else { return Ok(()) };
+        let (w, h) = if upright { (long, thick) } else { (thick, long) };
         let c = &self.gfx.compositor;
         let v = c.CreateSpriteVisual()?;
         v.SetSize(Vector2 { X: w, Y: h })?;
         v.SetBrush(&c.CreateColorBrushWithColor(ui_color(col))?)?;
         let geo = c.CreateRoundedRectangleGeometry()?;
         geo.SetSize(Vector2 { X: w, Y: h })?;
-        geo.SetCornerRadius(Vector2 { X: w / 2.0, Y: w / 2.0 })?;
+        geo.SetCornerRadius(Vector2 { X: thick / 2.0, Y: thick / 2.0 })?;
         v.SetClip(&c.CreateGeometricClipWithGeometry(&geo)?)?;
-        v.StartAnimation(h!("Offset"), &self.expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {}, g.py - g.h * g.ay + (g.h - {h}) / 2, 0)", away + w / 2.0)))?)?;
+        let before = away + thick / 2.0;
+        let at = if upright { format!("Vector3(g.px - g.w * g.ax + (g.w - {long}) / 2, g.py - g.h * g.ay - {before}, 0)") } else { format!("Vector3(g.px - g.w * g.ax - {before}, g.py - g.h * g.ay + (g.h - {long}) / 2, 0)") };
+        v.StartAnimation(h!("Offset"), &self.expr(&HSTRING::from(at))?)?;
         self.root.Children()?.InsertAtTop(&v)?;
         self.line.replace(Some(v));
         Ok(())
@@ -413,12 +427,16 @@ impl Glass {
         self.root.SetCenterPoint(Vector3 { X: r.cx(), Y: r.cy(), Z: 0.0 })?;
         scale(&self.root, None, if down { 0.955 } else { 1.0 }, on, Duration::ZERO)
     }
-    /// Rise towards the pointer by `dy` pixels; 0 to lie down again.
-    pub fn lift(&self, dy: f32, on: Option<Spring>) -> Result<()> {
-        if self.lifted.replace(dy) == dy {
-            return Ok(());
+    /// Move into the screen by so many pixels to the side and down; `(0, 0)` to lie down again.
+    pub fn lift(&self, by: (f32, f32), on: Option<Spring>) -> Result<()> {
+        let was = self.lifted.replace(by);
+        if was.0 != by.0 {
+            go(&self.root, h!("Offset.X"), None, by.0, on, Duration::ZERO)?;
         }
-        go(&self.root, h!("Offset.Y"), None, dy, on, Duration::ZERO)
+        if was.1 != by.1 {
+            go(&self.root, h!("Offset.Y"), None, by.1, on, Duration::ZERO)?;
+        }
+        Ok(())
     }
     /// The point that stays while the glass grows, for expressions about it.
     pub(crate) fn rest(&self, v: &Visual) -> Result<()> {

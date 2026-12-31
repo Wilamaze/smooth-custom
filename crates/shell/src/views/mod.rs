@@ -226,7 +226,9 @@ pub fn unfolds(w: &What) -> bool {
 }
 
 /// Corner radius of the glass.
-pub fn radius(st: &State, w: &What, h: f32) -> f32 {
+pub fn radius(st: &State, w: &What, (wide, h): (f32, f32)) -> f32 {
+    // An island that stands is as round as one that lies.
+    let h = if matches!(w, What::Island(_)) { h.min(wide) } else { h };
     let k = st.colors(w).round * st.design(w).panel();
     let r = match w {
         What::Island(_) => (h / 2.0).min(24.0),
@@ -243,7 +245,7 @@ pub fn radius(st: &State, w: &What, h: f32) -> f32 {
 pub fn draw(ui: &mut Ui, w: &What) {
     if let Some(b) = ui.st.picture.as_ref().filter(|_| !matches!(w, What::Island(_) | What::Tip(_) | What::Note | What::Menu(_) | What::Carried(_))) {
         let a = ui.p.area();
-        ui.p.image(b, a, radius(ui.st, w, a.h), ui.st.cfg.look.picture_strength);
+        ui.p.image(b, a, radius(ui.st, w, (a.w, a.h)), ui.st.cfg.look.picture_strength);
     }
     match w {
         What::Island(i) => bar::draw(ui, *i),
@@ -276,7 +278,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
     fit(ui);
     // What fills all of a panel or of an island has its corners. Nobody draws that one: it is the glass itself.
     let a = ui.p.area();
-    let own = radius(ui.st, w, a.h);
+    let own = radius(ui.st, w, (a.w, a.h));
     for s in &mut ui.out.spots {
         let r = s.lit.unwrap_or(s.r);
         if s.glow.is_some() && r.x < a.x + 2.0 && r.y < a.y + 2.0 && r.right() > a.right() - 2.0 && r.bottom() > a.bottom() - 2.0 {

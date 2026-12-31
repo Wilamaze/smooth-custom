@@ -15,7 +15,7 @@ macro_rules! choice {
     };
 }
 
-choice!(Edge { Bottom, Top });
+choice!(Edge { Bottom, Top, Left, Right });
 choice!(
     /// Which open apps the bar of a screen shows, when there is one on every screen. `MainAndOwn`: all of them on the
     /// main one, elsewhere those with a window there. `Own`: on each those with a window there; pins stay on the main one.
@@ -472,6 +472,10 @@ impl Bar {
     /// The side a part is on. The button for the desktop has always been in the corner.
     pub fn side(&self, i: Island) -> Side {
         self.sides.get(&i).copied().unwrap_or(if i == Island::ShowDesktop { Side::Right } else { Side::Middle })
+    }
+    /// Do panels open next to the bar instead of out of it? An upright one is too narrow for them.
+    pub fn floats(&self) -> bool {
+        self.floating_panels || self.edge.upright()
     }
     /// The parts that come and go have their place in the row even when they are not there.
     pub fn settle(&mut self) {

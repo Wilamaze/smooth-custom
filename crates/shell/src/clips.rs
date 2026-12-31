@@ -239,7 +239,7 @@ impl App {
         match clip {
             Some(c) => clipboard::write(self.link_host(), &c),
             None => {
-                self.say(tr("It is no longer there"), tr("The file was moved or deleted"));
+                self.say(tr("File not found"), tr("It may have been moved or deleted."));
                 false
             }
         }
@@ -278,7 +278,7 @@ impl App {
             wins::activate(p.to);
         }
         if p.since.elapsed() > Duration::from_secs(3) || !wins::exists(p.to) {
-            return self.say(tr("Copied"), tr("Ctrl+V puts it where you want it"));
+            return self.say(tr("Copied"), tr("Press Ctrl+V to paste it."));
         }
         if wins::foreground() != p.to {
             p.there = None;

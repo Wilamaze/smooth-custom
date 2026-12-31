@@ -1,119 +1,194 @@
-# ? | What Smooth does
+# ? | Getting started |
 > tour
-- The bar replaces the Windows taskbar: your apps, the music, the weather, the clock and anything else you want on it.
-- Click the clock or press the pill in the middle for music, notes, notifications and your calendar. The Windows key opens Start and search.
-- Quick settings has Wi-Fi, sound, brightness and small buttons you choose yourself.
-- Everything can look the way you like. Begin with Settings, Appearance.
+= Smooth replaces the Windows taskbar. These are the main parts and how to open them.
+- The bar | Shows your apps, the current song, quick settings, and the clock. You can move it to any side of the screen and choose what appears on it. | Settings › Bar
+- Start and search | Press the Windows key, or click the four squares next to your apps. Start typing to find apps, files, and settings. |
+- Home panel | Click the clock or the middle of the bar. It has music, a timer, recently copied items, to-dos, notifications, and your calendar. |
+- Quick settings | Click the Wi-Fi and volume icons for network, sound, brightness, and more. |
+- Appearance | Choose a style and a color, or create your own. | Settings › Appearance
 
-# 3.2.0 | Fuller menus, and music on its own
+# 3.3.0 | Bar on the left or right, and clearer settings | December 30, 2026
+> edges
+= The bar can now be placed on any side of the screen. All settings and these patch notes were rewritten to be easier to understand.
+@ New
+- Left and right position | The bar can stand on the left or right edge of the screen. Apps, clock, and widgets switch to a narrow layout, and panels open next to the bar. | Settings › Bar › Position on screen
+@ Improved
+- Clearer settings | Every option has a short name and, where needed, one sentence that says what it does. Options that belong together are grouped, and nothing you have set has changed. |
+- Detailed patch notes | Each change now has a name, an explanation, and the place where you can find it. |
+- Privacy page | Lists what stays on your PC and what goes online. | Settings › Privacy
+- Messages and menus | Notifications, menus, and the welcome screen use the same plain wording as the settings. |
+
+# 3.2.0 | App menus, music panel, and badges | December 30, 2026
 > music
-- Right-click an app on the bar: a private window, your folders and the files it opened last. The rest is behind More.
-- Settings, Start and home: a click on the song can open a panel just for the music, and the home panel keeps to your day.
-- Settings, Apps and widgets: badges on the icons, and how far a copy or a download is.
-- Settings, Notifications: hide the banners of Windows, stay quiet while your screen is shared, and catch finished downloads in the pill.
-- Copy text out of a screenshot, switch airplane mode, hotspot and VPN, land in the right Discord chat, and far less writing to your disk.
+= Right-click menus offer much more, music can have its own panel, and icons can show unread counts. Apart from the menus, new options are off until you turn them on.
+@ New
+- Quick actions in app menus | Right-click an app on the bar to open a private browser window, a recent file, or a folder in File Explorer. Less common options are under More. | Settings › Apps & Widgets › Quick actions
+- Music panel | Clicking the song can open a separate panel with a large cover, everything that is playing, and the volume of each app. The home panel then no longer shows music. | Settings › Start & Home › Open music in
+- Badges and progress | App icons can show the number of unread messages and the progress of downloads and file transfers. | Settings › Apps & Widgets
+- Hide Windows banners | Prevents notifications from appearing twice. Calls, alarms, and reminders still appear. | Settings › Notifications
+- Silence while sharing your screen | Notifications stay silent during screen sharing, recording, or while using a projector. | Settings › Notifications
+- Finished downloads | A finished download can appear on the bar for a moment, so you can open it or drag it into an app. | Settings › Notifications
+- Copy text from pictures | Copies the text in a screenshot or picture. Windows recognizes the text on your PC, and nothing is uploaded. | Right-click a picture in the clipboard history
+@ Improved
+- Airplane mode, hotspot, and VPN | These buttons now turn the feature on or off. Before, they only opened Windows settings. | Quick settings
+- Hibernate | Added to the power menu on PCs that support it. |
+@ Fixed
+- Disk activity | Smooth no longer causes constant writing to the disk while there are notifications. |
+- Discord notifications | Clicking one opens the right conversation instead of only the app. This also applies to many other apps. |
+- Alt+Tab order | Windows are listed by when you last used them. |
+- Sleep | Works on laptops that use Modern Standby. |
+- Full-screen games | Games from the Microsoft Store appear on the bar and in Alt+Tab while in full screen. |
 
-# 3.1.1 | Power button and Recycle Bin
-- Settings, Apps and widgets: a power button next to the clock, to lock the PC, let it sleep, sign out, restart or shut down.
-- The Recycle Bin on the bar always takes files that are dropped on it, without another setting.
+# 3.1.1 | Power button | December 29, 2026
+@ New
+- Power button | Adds a button next to the clock to lock, sleep, sign out, restart, or shut down. | Settings › Apps & Widgets › Power button
+@ Improved
+- Recycle Bin | Files dropped on the Recycle Bin are always deleted. This no longer depends on another setting. |
 
-# 3.1.0 | More to choose from
+# 3.1.0 | New layouts and options | December 28, 2026
 > tiles
-- All of this is off until you switch it on, and none of your choices has changed.
-- Settings, Start and home: the home panel in tiles, and the large player in the colour of the cover.
-- Settings, Apps and widgets: the clock and the notifications as parts of their own, buttons for the search and Task View, upright sliders, and sound bars in calls.
-- Settings, Notifications: new ones can slide in at the corner, with a ring that shows how long they stay.
-- Settings, Appearance, Fine-tuning: panels that fill in a wave. And quick settings has small buttons for VPN, hotspot, airplane mode and displays.
+= Adds alternative layouts for the home panel, notifications, and the bar. All of them are off until you turn them on.
+@ New
+- Tile layout for the home panel | Shows the timer, to-dos, system status, and your week side by side. | Settings › Start & Home › Layout
+- Notifications in the screen corner | Notifications can slide in at the corner with a ring that shows the time left. They stay while you point at them. | Settings › Notifications › Position
+- Notifications on the bar | Shows who sent something and how many notifications there are. | Settings › Apps & Widgets
+- Separate clock | Shows the clock and the quick settings icons as two sections, so you can place each one where you like. | Settings › Apps & Widgets
+- Search and Task View buttons | Can be added next to Start. | Settings › Apps & Widgets
+- Vertical sliders | Shows volume and brightness as tall sliders. | Settings › Apps & Widgets
+- Tinted player | Uses the color of the album cover as the background of the player. | Settings › Start & Home
+- Voice activity | Small bars show when you or others speak in a Discord call. | Settings › Apps & Widgets
+- Animated panel content | Content appears in sequence when a panel opens. | Settings › Appearance › Advanced
+- More quick settings buttons | Added VPN, hotspot, airplane mode, and displays. |
 
-# 3.0.0 | Make the bar your own
+# 3.0.0 | Customize the bar | December 28, 2026
 > arrange
-- The settings are tidier and grouped, with nothing in two places. None of your choices has changed, and all that is new is off until you switch it on.
-- Settings, Bar: put each part left, in the middle or right, or drag it anywhere. When your apps grow, the rest stays put.
-- Settings, Apps and widgets: folders, the Recycle Bin and dividers between your apps. Files can be dropped on apps, folders and the bin.
-- Drag an app off the bar to remove it, choose how far icons grow, and how long the bar waits before it hides.
-- Win+Alt+H hides the bar, once you switch it on.
+= The bar can be arranged freely, and the settings were reorganized.
+@ New
+- Section placement | Place each section of the bar on the left, in the center, or on the right, or drag it anywhere. Other sections stay in place when you open more apps. | Settings › Bar › Arrangement
+- Spacing and separators | Change the distance between sections and add thin lines between them. | Settings › Bar
+- Folders on the bar | Click a folder to see its newest files, then open them or drag them into an app. | Settings › Apps & Widgets
+- Recycle Bin and dividers | Both can be added next to your apps. | Settings › Apps & Widgets
+- Drop files on apps | Drop a file on an app to open it there, or on a folder to copy it. | Settings › Apps & Widgets
+- Drag to remove | Drag an app away from the bar to unpin it. | Settings › Apps & Widgets
+- Hide and show delay | Choose how long the bar waits before it hides or appears. | Settings › Bar
+- Shortcut to hide the bar | Win+Alt+H hides or shows the bar and its notifications. | Settings › Bar
+@ Improved
+- Reorganized settings | Pages are grouped by topic, and duplicate options were removed. |
 
-# 2.6.2 | Sharing a look is clearer
-- Your code stands in a box with a Copy button. A friend's code goes into a second box, and Apply says whether it worked.
-- If the glass stays solid because Windows has transparency switched off, Appearance says so and takes you there.
+# 2.6.2 | Easier sharing | December 28, 2026
+@ Improved
+- Sharing your appearance | Your code and the field for a friend's code are now separate, and Smooth tells you whether a code worked. | Settings › Appearance › Share
+- Transparency notice | The Appearance page tells you when transparency is turned off in Windows. |
 
-# 2.6.1 | These patch notes
-- Every version and what it brought, right here in the settings.
+# 2.6.1 | Patch notes | December 28, 2026
+@ New
+- Patch notes | Lists every version and what changed. | Settings › Patch Notes
 
-# 2.6.0 | Night light, shared looks, folders in order
+# 2.6.0 | Night light and shared appearance | December 28, 2026
 > night
-- The Night light button turns it on and off. A right-click opens its Windows settings.
-- Send your style and colours to a friend as a short code. It is under Settings, Appearance.
-- Drag the folders in Start into any order.
+@ New
+- Night light button | Turns night light on or off. Right-click it for the color temperature. | Quick settings
+- Share your appearance | Copy a short code with your style and colors and send it to a friend. | Settings › Appearance › Share
+- Reorder folders in Start | Drag folders into any order. |
 
-# 2.5.1 | The volume goes by your setting
-- One notch of the wheel changes the volume by exactly what you chose. It was always 8 percent over music and apps.
-- The emoji panel from 2.5.0 was taken out again.
+# 2.5.1 | Volume step fixed | December 28, 2026
+@ Fixed
+- Volume step | Scrolling now changes the volume by the amount you set. It was always 8% over music and apps. | Settings › General
+@ Removed
+- Emoji and GIF panel | The panel from 2.5.0 was removed. Win+. opens the Windows panel again. |
 
-# 2.5.0 | A try at emoji and GIFs
-- An emoji, kaomoji and GIF panel. It did not stay: 2.5.1 took it out.
+# 2.5.0 | Emoji and GIF panel | December 28, 2026
+@ New
+- Emoji and GIF panel | Added a panel for emoji, kaomoji, and GIFs. It was removed in 2.5.1. |
 
-# 2.4.4 | Leave a call, settings on any screen
-- A red button on the bar leaves a Discord call.
-- The settings can be dragged to another screen.
-- Point at the song on the bar and it opens into the player.
+# 2.4.4 | Leave calls from the bar | December 27, 2026
+@ New
+- Leave call button | Leaves a Discord call from the bar. Discord must be set to English. |
+- Settings on any display | The settings window can be moved to another display. |
+@ Improved
+- Mini player | Pointing at the song expands the bar into the player instead of opening a window above it. |
 
-# 2.4.3 | Round where it should be
-- What lights up on the bar follows the corners you chose.
+# 2.4.3 | Rounded highlights | December 27, 2026
+@ Fixed
+- Highlights | Highlighted items on the bar now match the corner radius you chose. |
 
-# 2.4.2 | Tidier highlights
-- Highlights and shadows have the same shape as what they belong to.
+# 2.4.2 | Matching shapes | December 27, 2026
+@ Fixed
+- Highlights and shadows | Both now have the same shape as the item they belong to. |
 
-# 2.4.1 | Faster and simpler
-- Icons grow right with your hand, and the bar is lighter to move over.
-- Appearance is simpler: colours are pictures with plain names.
-- Start shows the picture of your Windows account.
+# 2.4.1 | Performance and a simpler Appearance page | December 27, 2026
+@ Improved
+- Performance | The bar needs less work when you move the pointer over it. |
+- Magnification | Icons follow the pointer without delay and stay within the bar. | Settings › Apps & Widgets
+- Appearance page | Colors are shown as previews with simple names. | Settings › Appearance
+@ New
+- Account picture | Start shows the picture of your Windows account. |
 
-# 2.4.0 | A player on the bar, liquid glass
+# 2.4.0 | Mini player and Liquid Glass | December 27, 2026
 > player
-- Point at the song on the bar for a small player with everything else that plays.
-- Choose which small buttons there are in quick settings.
-- Liquid glass: clearer panels with light along their edges.
+@ New
+- Mini player | Point at the song on the bar for playback controls and a list of everything that is playing. | Settings › Apps & Widgets
+- Custom quick settings | Choose which buttons appear in quick settings. | Quick settings, pencil button
+- Liquid material | A clearer type of glass with light along its edges. | Settings › Appearance › Material
+- App volume indicator | Shows the app's icon, name, and level when you change its volume. |
 
-# 2.3.1 | Everything that plays
-- Apps, videos and streams are listed together, and a click goes to the exact tab.
+# 2.3.1 | All media in one list | December 27, 2026
+@ New
+- Media list | Apps, videos, and streams are listed together, each with its own controls. | Home panel
+- Open the right tab | Clicking a video or song opens the browser tab it is playing in. |
+@ Fixed
+- Discord mute | Mute and deafen now also work while Discord is minimized. |
 
-# 2.3.0 | Eight new styles
+# 2.3.0 | Eight new styles | December 27, 2026
 > styles
-- Classic, Bubble, Equalizer, Gauges, Poster, List, Mosaic and Compact, each with any colour.
-- The volume mixer shows every app at once.
-- Save, load or reset all your settings.
+@ New
+- Styles | Choose between Classic, Bubble, Equalizer, Gauges, Poster, List, Mosaic, and Compact. Every style works with every color. | Settings › Appearance
+- Export, import, and reset | Save your settings to a file, load them again, or restore the defaults. | Settings › General
+@ Improved
+- Volume mixer | Shows all apps at once. | Quick settings › Sound
 
-# 2.2.0 | Your own colours
+# 2.2.0 | Custom colors | December 27, 2026
 > colours
-- Make themes with a colour wheel, a code or a colour from the screen.
-- Drag the time of a song or video.
-- The settings stay open until you close them.
+@ New
+- Custom themes | Create a theme with a color wheel, a color code, or a color picked from your screen. | Settings › Appearance › Custom
+- Playback position | Drag the slider to move within a song or video, where the app allows it. |
+@ Improved
+- Settings window | Stays open until you close it. |
 
-# 2.1.1 | A bar that grows along
-- The bar can grow together with the icons under the pointer.
+# 2.1.1 | Expanding bar | December 27, 2026
+@ New
+- Expand the bar | The bar can grow together with magnified icons. | Settings › Apps & Widgets
 
-# 2.1.0 | Discord, downloads, growing icons
+# 2.1.0 | Discord calls and downloads | December 27, 2026
 > call
-- Mute and deafen in Discord from the bar during a call.
-- A ring on the bar shows how far a download is.
-- Icons grow under the pointer, and a dot shows which apps are open.
+@ New
+- Discord controls | Mute and deafen from the bar during a call. | Settings › Apps & Widgets
+- Download progress | A ring on the bar shows the progress of downloads. | Settings › Apps & Widgets
+- Magnification | Icons grow under the pointer. | Settings › Apps & Widgets
+- Websites in spaces | A space can also open websites. |
 
-# 2.0.0 | A new look and new tools
+# 2.0.0 | New design and tools | December 27, 2026
 > tools
-- Notes, a calculator, and spaces that open your windows in their places.
-- Tile windows side by side with Win+Alt+T.
-- Turn the wheel over an app on the bar to change only its volume.
+@ New
+- Notes and calculator | Open them with Win+Alt+N and Win+Alt+C. Notes are saved as text files on your PC. |
+- Spaces | Save a set of open windows and reopen them in the same places. Press Win+Alt+S. |
+- Tile windows | Press Win+Alt+T to arrange windows side by side. Press it again to change the layout. |
+- App volume | Scroll on an app on the bar to change only its volume. | Settings › General
+- Alt+Tab styles | Choose between a grid, a strip, a carousel, a list, or icons. | Settings › Shortcuts
 
-# 1.4.0 | The weather map
+# 1.4.0 | Weather map | December 27, 2026
 > map
-- Rain, temperature and wind around your town for the next 24 hours.
-- A settings button next to the clock.
+@ New
+- Weather map | Shows rain, temperature, and wind around your location for the next 24 hours. | Weather panel
+- Settings button | Opens the settings from the bar. |
 
-# 1.3.0 | Folders, calendars, easy updates
-- Folders in Start, and all apps by letter.
-- Calendars by link, also from Apple.
-- The settings have a search, and updates install with one click.
+# 1.3.0 | Folders, calendars, and updates | December 27, 2026
+= The first version of this modified edition.
+@ New
+- Folders in Start | Group apps in folders. All apps are also listed alphabetically. |
+- Shared calendars | Add a calendar with a link, including Apple calendars. | Settings › Weather & Calendar
+- Updates | Check for and install updates with one click. | Settings › About
+- Search in settings | Find any option by typing part of its name. |
 
-# 0.6.0 | Before that: the original Smooth
-- Smooth by fursonek and contributors, up to version 0.6.0. It brought the bar, Start, quick settings, the clipboard under Win+V and Alt+Tab. Everything above was added to it here.
+# 0.6.0 | The original Smooth |
+= Smooth was created by fursonek and contributors. Versions up to 0.6.0 introduced the bar, Start, quick settings, clipboard history, and Alt+Tab. Everything above was added in this modified edition.

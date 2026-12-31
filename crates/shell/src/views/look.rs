@@ -13,7 +13,7 @@ pub const HEIGHT: f32 = STAGE + 10.0 + 22.0;
 
 /// `None` is all of them together.
 pub fn part(p: Option<Part>) -> (char, &'static str) {
-    let Some(p) = p else { return (g::BRUSH, "Everything") };
+    let Some(p) = p else { return (g::BRUSH, "All panels") };
     match p {
         Part::Bar => (g::SCREEN, "Bar"),
         Part::Quick => (g::VOLUME[2], "Quick Settings"),
@@ -52,7 +52,7 @@ fn preview(ui: &mut Ui, a: Rect, p: Option<Part>, d: Design) {
     for (what, s) in all.iter().zip(sizes) {
         ui.p.scaled(a.cx() - s.0 * k / 2.0, y, k, s, |p| {
             let r = rect(0.0, 0.0, s.0, s.1);
-            render::glass(p, st, r, super::radius(st, what, s.1), &st.paint(what));
+            render::glass(p, st, r, super::radius(st, what, s), &st.paint(what));
             render::view(p, st, ctx, what, r);
         });
         y += (s.1 + 16.0) * k;

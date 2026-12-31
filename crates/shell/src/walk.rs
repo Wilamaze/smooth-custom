@@ -882,6 +882,42 @@ fn walks_through_everything() {
     w.wait(400);
     ok!(w, bar(&w, Island::Clock).is_none(), "not as before");
     w.close();
+
+    w.at("a bar at the side");
+    let was = w.rect(Slot::Bar(Island::Pill));
+    for left in [true, false] {
+        use smooth_core::config::Edge;
+        w.a.set(move |c| c.bar.edge = if left { Edge::Left } else { Edge::Right });
+        w.wait(700);
+        let c = w.a.screens[0].ctx;
+        for s in [APPS, STATUS, Slot::Bar(Island::Pill)] {
+            w.fits(s);
+            let r = w.rect(s);
+            ok!(w, if left { r.right() < 100.0 } else { r.x > c.w - 100.0 }, "{s:?} {r:?} is not at the side");
+        }
+        let button = w.find(APPS, start);
+        w.click(button);
+        same!(w, w.what(Slot::Pop), Some(What::Start));
+        w.wait(300);
+        w.fits(Slot::Pop);
+        let (r, b) = (w.rect(Slot::Pop), w.rect(APPS));
+        ok!(w, if left { r.x >= b.right() } else { r.right() <= b.x }, "Start {r:?} covers the bar {b:?}");
+        w.close();
+        for p in [What::Home, What::Quick(Quick::Main), What::Settings(Page::Bar)] {
+            w.a.act(Act::Open(p.clone()), w.a.keyboard());
+            w.wait(400);
+            let slot = if matches!(p, What::Settings(_)) { Slot::Sheet } else { Slot::Pop };
+            same!(w, w.what(slot), Some(p));
+            w.fits(slot);
+            if slot == Slot::Sheet {
+                w.press(slot, |a| matches!(a, Act::Close));
+            }
+            w.close();
+        }
+    }
+    w.a.set(|c| c.bar.edge = smooth_core::config::Edge::Bottom);
+    w.wait(700);
+    same!(w, w.rect(Slot::Bar(Island::Pill)), was, "it did not come back");
     if !w.bad.is_empty() {
         let bad = w.bad.join(" | ");
         panic!("{} things: {bad}", w.bad.len());

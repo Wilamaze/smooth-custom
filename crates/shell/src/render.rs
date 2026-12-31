@@ -6,7 +6,7 @@ use crate::{layout, views};
 use smooth_compose::{Bitmap, Gfx, Painter};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{rgb, Color, Palette};
-use smooth_core::config::{Agents, Config, Island, Layer};
+use smooth_core::config::{Edge, Agents, Config, Island, Layer};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Sky, Town, Weather};
@@ -28,7 +28,8 @@ use std::time::{Duration, Instant};
 use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 
-/// `what out.png [light] [en|pl|ru|…] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb]`
+/// `what out.png [light] [en|pl|ru|…] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb] [edge=left] [with=home]`
+/// `with`: the panel that is open next to the bar.
 /// With an accent the picture is used as it is, so that several views can be put back into one scene.
 pub fn run(args: &[String]) -> Result<()> {
     unsafe {
@@ -65,11 +66,19 @@ pub fn run(args: &[String]) -> Result<()> {
             eprintln!("unknown view: {name}");
             std::process::exit(2);
         };
+        let with = val("with").and_then(|n| pick(&mut st, n)).and_then(|l| l.into_iter().next());
+        st.crowded = with.is_some();
+        st.cfg.bar.edge = match val("edge") {
+            Some("left") => Edge::Left,
+            Some("right") => Edge::Right,
+            Some("top") => Edge::Top,
+            _ => Edge::Bottom,
+        };
         let out = args.get(1).cloned().unwrap_or("out.png".into());
         // The first pass finds out which pictures are needed.
         for _ in 0..2 {
             gfx.shared.cut();
-            let (w, h, px) = paint(&gfx, &st, &list, scale)?;
+            let (w, h, px) = paint(&gfx, &st, &list, with.as_ref(), scale)?;
             let wanted: Vec<String> = st.wanted.borrow_mut().drain().collect();
             for k in wanted {
                 let i = crate::icons::load(&k, None).map(|p| Bitmap::new(p.w, p.h, p.bgra));
@@ -119,7 +128,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.update = new_version(name != "updated");
             match name {
                 "updating" => st.update.stage = Stage::Fetching(0.46),
-                "stuck" => st.update.stage = Stage::Failed(tr("What arrived is not what was published").into()),
+                "stuck" => st.update.stage = Stage::Failed(tr("The download could not be verified").into()),
                 _ => {}
             }
             What::Update
@@ -222,7 +231,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "share" | "share-done" | "share-wrong" => {
             st.look_copied = name == "share-done";
             if name != "share" {
-                st.look_said = Some(if name == "share-done" { Ok(()) } else { Err("A part of the code is missing. Copy all of it") });
+                st.look_said = Some(if name == "share-done" { Ok(()) } else { Err("The code is incomplete. Copy the entire code.") });
             }
             if name == "share-done" {
                 st.look_before = Some(Box::default());
@@ -272,7 +281,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             return Some(vec![]);
         }
         "arrived" => {
-            let note = os::notify::Note { app: "Downloads".into(), title: "Holiday plan.pdf".into(), body: "Downloaded. A click opens it".into(), ..Default::default() };
+            let note = os::notify::Note { app: "Downloads".into(), title: "Holiday plan.pdf".into(), body: "Download complete. Click to open.".into(), ..Default::default() };
             (st.toast, st.code) = (Some(Toast { to: To::File("C:\\Holiday plan.pdf".into()), ..Toast::new(note, 15) }), None);
             return Some(vec![]);
         }
@@ -548,7 +557,7 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
                 sprites.push(serde_json::json!({ "key": s.key, "at": four(s.r), "file": name }));
             }
             let view = serde_json::json!({
-                "file": file(""), "at": four(r), "radius": views::radius(&st, &what, r.h), "sprites": sprites,
+                "file": file(""), "at": four(r), "radius": views::radius(&st, &what, (r.w, r.h)), "sprites": sprites,
                 "ring": out.ring.map(|(r, q)| serde_json::json!([r.x, r.y, r.w, r.h, q])),
                 "wave": out.wave.map(|(r, c)| serde_json::json!({ "at": four(r), "colour": hex(c) })),
                 "caret": out.caret.map(four),
@@ -643,10 +652,12 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
     });
     out
 }
-fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u32, Vec<u8>)> {
+fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], with: Option<&What>, scale: f32) -> Result<(u32, u32, Vec<u8>)> {
     let sh = &gfx.shared;
     let mut ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
     let (w, h) = match list.first() {
+        None if st.cfg.bar.edge.upright() => (if with.is_some() { 760.0 } else { 520.0 }, ctx.h),
+        None if with.is_some() => (ctx.w, ctx.h),
         None => (1920.0, 130.0),
         Some(x) => {
             let s = views::size(st, sh, ctx, x);
@@ -662,16 +673,28 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
         match list.first() {
             None => {
                 let all = layout::islands(st, sh, &mut ctx, None);
+                let (dx, dy) = match st.cfg.bar.edge {
+                    Edge::Bottom => (0.0, h - ctx.h),
+                    Edge::Right => (w - ctx.w, 0.0),
+                    Edge::Top | Edge::Left => (0.0, 0.0),
+                };
+                if let Some(x) = with {
+                    let owner = crate::overlay::panel_owner(x).unwrap_or(Island::Apps);
+                    let from = all.iter().find(|p| p.0 == owner).map_or(Rect::default(), |p| p.1);
+                    let r = layout::popover(st, ctx, from, views::size(st, sh, ctx, x)).offset(dx, dy);
+                    glass(p, st, r, views::radius(st, x, (r.w, r.h)), &st.paint(x));
+                    view(p, st, ctx, x, r);
+                }
                 for (i, r) in all {
-                    let r = r.offset(0.0, h - ctx.h);
+                    let r = r.offset(dx, dy);
                     let what = What::Island(i);
-                    glass(p, st, r, views::radius(st, &what, r.h), &st.paint(&what));
+                    glass(p, st, r, views::radius(st, &what, (r.w, r.h)), &st.paint(&what));
                     view(p, st, ctx, &what, r);
                 }
             }
             Some(x) => {
                 let r = rect(40.0, 40.0, w - 80.0, h - 80.0);
-                glass(p, st, r, views::radius(st, x, r.h), &st.paint(x));
+                glass(p, st, r, views::radius(st, x, (r.w, r.h)), &st.paint(x));
                 view(p, st, ctx, x, r);
             }
         }

@@ -734,6 +734,8 @@ pub struct State {
     pub numbers: os::badges::Numbers,
     /// Can Windows read the words in a picture? Unknown until somebody looks at one.
     pub reads: Option<bool>,
+    /// A panel is open next to the bar.
+    pub crowded: bool,
     /// Can this computer write itself to the disk and switch off?
     pub hibernates: bool,
     /// What the app offers whose menu is open.
@@ -953,6 +955,7 @@ impl State {
             progress: Default::default(),
             numbers: Default::default(),
             reads: None,
+            crowded: false,
             hibernates: os::util::session::can_hibernate(),
             stash: Default::default(),
             screen: Default::default(),
@@ -1192,6 +1195,11 @@ impl State {
             None => (helper.unwrap_or_else(|| self.app_name(exe)), exe.into()),
         }
     }
+    /// Does the pill lie down over the windows next to an upright bar? It does for what takes words and is soon over, unless
+    /// something is open there.
+    pub fn pill_lies(&self) -> bool {
+        self.cfg.bar.edge.upright() && !self.crowded && matches!(self.pill(), Pill::Volume | Pill::Shot | Pill::Toast | Pill::Code)
+    }
     pub fn pill(&self) -> Pill {
         let now = Instant::now();
         let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now && !self.cfg.alerts.corner);
@@ -1205,7 +1213,13 @@ impl State {
             Pill::Toast
         } else if self.code.as_ref().is_some_and(|c| c.until > now) {
             Pill::Code
-        } else if self.timer.is_some() {
+        } else {
+            self.pill_rest()
+        }
+    }
+    /// What it shows for as long as nothing comes in between.
+    pub fn pill_rest(&self) -> Pill {
+        if self.timer.is_some() {
             Pill::Timer
         } else if self.track.as_ref().is_some_and(|t| t.playing) {
             Pill::Media

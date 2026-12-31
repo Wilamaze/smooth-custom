@@ -532,7 +532,7 @@ impl App {
     pub fn settle(&mut self) -> Option<Instant> {
         if let Some((n, x)) = self.lens_at.take() {
             if let Some(s) = self.screens.get(n) {
-                s.lens_to(x);
+                s.lens_to(&self.st, x);
             }
         }
         if self.dirty != 0 {
@@ -550,8 +550,13 @@ impl App {
         self.timers.iter().map(|t| t.1).chain(next).min()
     }
 
-    fn refresh(&mut self, dirty: u32) {
+    fn refresh(&mut self, mut dirty: u32) {
         let mut failed = false;
+        // What the pill of an upright bar says in words would lie on it.
+        let crowded = self.shown.panel.as_ref().is_some_and(|p| !in_the_middle(&p.what));
+        if std::mem::replace(&mut self.st.crowded, crowded) != crowded && self.st.cfg.bar.edge.upright() {
+            dirty |= topic::PILL;
+        }
         // Once for every picture, however often the pointer has pulled at the map in between.
         let m = &mut self.st.map;
         if let Some(v) = m.view.filter(|v| m.drawn != Some(*v)) {
@@ -1269,8 +1274,8 @@ impl App {
                 self.dirty |= topic::LISTS;
             }
             Msg::Words(found) => match found {
-                None => self.say("Windows could not read it", "The language of the text may be missing in Windows"),
-                Some(t) if t.is_empty() => self.say("There is no text in it", ""),
+                None => self.say("The text could not be read", "The language may not be installed in Windows."),
+                Some(t) if t.is_empty() => self.say("No text found", ""),
                 Some(t) => {
                     if self.copy(&t) {
                         let line = t.lines().next().unwrap_or_default().to_string();
@@ -1345,7 +1350,7 @@ impl App {
             Msg::AppsChanged => {
                 self.apps_changed(1200);
             }
-            Msg::Uninstalled(_, name, Err(e)) => self.say(&format!("{}: {name}", tr("That did not work")), &e),
+            Msg::Uninstalled(_, name, Err(e)) => self.say(&format!("{}: {name}", tr("Something went wrong")), &e),
             Msg::Uninstalled(id, name, Ok(())) => {
                 st.apps.retain(|a| a.id != id);
                 st.icons.borrow_mut().remove(&id);
@@ -1454,7 +1459,7 @@ impl App {
             }
             Msg::Updated(Err(e)) => {
                 if self.panel() != Some(&What::Update) {
-                    self.say(tr("That did not work"), &e);
+                    self.say(tr("Something went wrong"), &e);
                 }
                 self.st.update.stage = Stage::Failed(e);
                 self.dirty |= topic::UPDATE;
@@ -1526,7 +1531,7 @@ impl App {
             Msg::ChosenPicture(p) => self.set(move |c| c.look.picture = p),
             Msg::Settings(Some(c)) => self.adopt(*c),
             Msg::NoTab(app) => self.to_player(&app),
-            Msg::Settings(None) => self.say("There are no settings of Smooth in that file", ""),
+            Msg::Settings(None) => self.say("This file does not contain Smooth settings.", ""),
         }
     }
 
@@ -1979,12 +1984,17 @@ impl App {
     /// How far the pointer is from the edge the bar is at, if it is on that screen.
     pub fn depth(&self, s: &Overlay) -> Option<i32> {
         let (x, y) = self.pointer();
-        (util::monitor_at(x, y) == s.m.id).then_some(if self.st.cfg.bar.edge == Edge::Bottom { s.m.y + s.m.h - y } else { y - s.m.y })
+        (util::monitor_at(x, y) == s.m.id).then_some(match self.st.cfg.bar.edge {
+            Edge::Bottom => s.m.y + s.m.h - y,
+            Edge::Top => y - s.m.y,
+            Edge::Left => x - s.m.x,
+            Edge::Right => s.m.x + s.m.w - x,
+        })
     }
     /// Where along the bar the pointer is, if it is on that screen.
     fn along(&self, s: &Overlay) -> Option<f32> {
         let (x, y) = self.pointer();
-        (util::monitor_at(x, y) == s.m.id).then(|| s.point(x - s.m.x, 0).0)
+        (util::monitor_at(x, y) == s.m.id).then(|| self.st.cfg.bar.edge.turn(s.point(x - s.m.x, y - s.m.y)).0)
     }
     pub fn at_edge(&self, s: &Overlay) -> bool {
         self.depth(s).is_some_and(|d| (d as f32) <= (6.0 * s.scale).max(4.0))
@@ -2063,7 +2073,7 @@ impl App {
         let from = from.or_else(|| self.shown.panel.as_ref().filter(|p| p.monitor == monitor && same(&p.what) && same(&what)).map(|p| p.from));
         let from = from.or_else(|| {
             let s = self.screen(monitor)?;
-            if !self.st.cfg.bar.floating_panels || crate::overlay::panel_owner(&what).is_none() {
+            if !self.st.cfg.bar.floats() || crate::overlay::panel_owner(&what).is_none() {
                 return s.island(island).or_else(|| s.island(Island::Pill));
             }
             // Keyboard shortcuts and deeper Quick settings pages use the same button as a click.
@@ -2657,8 +2667,8 @@ impl App {
         self.after(Tick::Clean, 40_000);
         let own = own.to_string();
         match news {
-            Some(News::Updated) => self.say_update(&tr("Smooth is now {}").replace("{}", &own), tr("Click to see what is new")),
-            Some(News::Failed(v)) => self.say_update(&tr("Smooth {} did not start").replace("{}", &v), &tr("So this is {} again").replace("{}", &own)),
+            Some(News::Updated) => self.say_update(&tr("Smooth was updated to {}").replace("{}", &own), tr("Click to see what's new.")),
+            Some(News::Failed(v)) => self.say_update(&tr("Smooth {} could not start").replace("{}", &v), &tr("Version {} was restored.").replace("{}", &own)),
             None => {}
         }
     }
@@ -2666,7 +2676,7 @@ impl App {
     /// A download is there. It waits for a moment, to be opened or dragged away.
     fn downloaded(&mut self, d: smooth_core::downloads::Download) {
         let Some(file) = d.file.filter(|_| self.st.cfg.alerts.finished && !self.quiet()) else { return };
-        self.say(&d.name, if smooth_core::downloads::is_program(&file) { "Downloaded. A click shows it in its folder" } else { "Downloaded. A click opens it" });
+        self.say(&d.name, if smooth_core::downloads::is_program(&file) { "Download complete. Click to show in folder." } else { "Download complete. Click to open." });
         if let Some(t) = &mut self.st.toast {
             t.note.app = "Downloads".into();
             t.to = To::File(file);
@@ -2701,7 +2711,7 @@ impl App {
             Answer::Nothing => u.looked = Some(util::local_now()),
             Answer::Silence => {
                 if asked {
-                    u.stage = Stage::Failed(tr("GitHub does not answer").into());
+                    u.stage = Stage::Failed(tr("GitHub is not responding").into());
                 }
             }
         }
@@ -2726,7 +2736,7 @@ impl App {
             let _ = windows::Win32::System::Diagnostics::Debug::MessageBeep(MB_ICONASTERISK);
         }
         let len = smooth_core::i18n::exact(t.total);
-        self.say(if t.focus { tr("Focus is over") } else { tr("Time is up") }, &len);
+        self.say(if t.focus { tr("Focus session complete") } else { tr("Time is up") }, &len);
         self.dirty |= topic::TIMER;
     }
 

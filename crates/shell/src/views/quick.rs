@@ -612,11 +612,11 @@ fn shortcut(ui: &Ui, t: Tile) -> (char, &'static str, Option<bool>, Act) {
             Act::Set(Rc::new(move |c| c.look.flip(dark)))
         }),
         Tile::Screenshot => (g::PICTURE, tr("Screenshot"), None, url("ms-screenclip:")),
-        Tile::Picker => (g::PICKER, tr("Colour picker"), None, Act::ColorPicker),
+        Tile::Picker => (g::PICKER, tr("Color picker"), None, Act::ColorPicker),
         Tile::NightLight => (g::NIGHT, tr("Night light"), st.night, Act::NightLight),
         Tile::Cast => (g::CAST, tr("Cast"), None, url("ms-settings-connectabledevices:devicediscovery")),
         Tile::Access => (g::ACCESS, tr("Accessibility"), None, url("ms-settings:easeofaccess")),
-        Tile::Look => (g::BRUSH, "Look", None, Act::Open(What::Settings(Page::Look))),
+        Tile::Look => (g::BRUSH, "Appearance", None, Act::Open(What::Settings(Page::Look))),
         Tile::Notes => (g::EDIT, "Notes", None, Act::Open(What::Notes)),
         Tile::Calculator => (g::CALC, "Calculator", None, Act::Open(What::Calc)),
         Tile::Spaces => (g::WINDOW, "Spaces", None, Act::Open(What::Spaces)),
@@ -647,10 +647,10 @@ fn shortcuts(ui: &mut Ui, mut a: Rect) {
     // To the left what changes them, to the right the way on. With a single page there is no way on.
     let pen = rect(foot.x, foot.y - 2.0, 24.0, 22.0);
     ui.p.icon(g::EDIT, pen, 10.5, c.faint);
-    ui.spot(pen, "Choose these buttons", 8.0, Act::Choosing).tip = Some("Choose these buttons".into());
+    ui.spot(pen, "Edit buttons", 8.0, Act::Choosing).tip = Some("Edit buttons".into());
     if all.is_empty() {
-        ui.text("Add small buttons", rect(foot.x + 30.0, foot.y, 200.0, foot.h), 12.0, 400, c.dim);
-        ui.spot(rect(foot.x + 26.0, foot.y - 2.0, 130.0, 22.0), "Add small buttons", 8.0, Act::Choosing);
+        ui.text("Add buttons", rect(foot.x + 30.0, foot.y, 200.0, foot.h), 12.0, 400, c.dim);
+        ui.spot(rect(foot.x + 26.0, foot.y - 2.0, 130.0, 22.0), "Add buttons", 8.0, Act::Choosing);
     }
     if n > 1 {
         let wide = 18.0 + (n - 1) as f32 * 11.0;
@@ -696,7 +696,7 @@ fn choose(ui: &mut Ui, mut a: Rect) {
             ui.text("Add more", a.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
         }
         if there && list.is_empty() {
-            ui.text("None. Add some below", a.cut_top(CELL).inset(4.0, 0.0), 12.5, 400, c.dim);
+            ui.text("No buttons. Add some below.", a.cut_top(CELL).inset(4.0, 0.0), 12.5, 400, c.dim);
         }
         for row in list.chunks(4) {
             for (t, r) in row.iter().zip(a.cut_top(CELL).columns(4, gap)) {
@@ -738,7 +738,7 @@ fn wifi(ui: &mut Ui, mut a: Rect) {
         ui.empty(rect(a.x, a.y, a.w, a.h - 40.0), g::PLACE, tr("Windows hides the network list"), tr("Allow location access for desktop apps"));
         ui.button(rect(a.cx() - 90.0, a.bottom() - 110.0, 180.0, 34.0), None, tr("Open settings"), Kind::Normal, Act::Url("ms-settings:privacy-location".into()));
     } else if st.net.networks.is_empty() {
-        ui.empty(a, g::WIFI[4], tr("Looking for networks…"), "");
+        ui.empty(a, g::WIFI[4], tr("Searching for networks…"), "");
     } else {
         let ask = st.wifi_ask.is_some() as u8 as f32 * 46.0;
         ui.out.body = Some((a, st.net.networks.len() as f32 * 48.0 + ask));

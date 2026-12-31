@@ -86,7 +86,7 @@ fn bytes(link: &Link, r: &Release) -> Result<Vec<u8>, String> {
     };
     let b = web::github(&r.url, LARGEST as usize, part).map_err(|e| e.message())?;
     if b.len() as u64 != r.size || sha256(&b) != r.sum {
-        return Err(tr("What arrived is not what was published").into());
+        return Err(tr("The download could not be verified").into());
     }
     Ok(b)
 }
@@ -103,7 +103,7 @@ fn replace(exe: &Path, bytes: &[u8], r: &Release, trial: bool) -> Result<(), Str
     write().map_err(|e| format!("{} {e}", tr("Smooth cannot change its own file:")))?;
     if says(&new).as_deref() != Some(&format!("{} {}", smooth_core::APP, r.version)) {
         let _ = std::fs::remove_file(&new);
-        return Err(tr("The new version does not start on this computer").into());
+        return Err(tr("The new version does not start on this PC").into());
     }
     make_room(&old, Duration::from_secs(30));
     // Windows lets a program that is running be renamed, but not overwritten.

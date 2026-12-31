@@ -37,7 +37,7 @@ impl App {
     pub fn show_desktop(&mut self) {
         self.close(false);
         if !taskbar::toggle_desktop() {
-            self.say(tr("Show desktop"), tr("That did not work"));
+            self.say(tr("Show desktop"), tr("Something went wrong"));
         }
     }
     pub fn act(&mut self, a: Act, mut at: At) {
@@ -181,12 +181,12 @@ impl App {
                 pids.dedup();
                 let failed = pids.into_iter().filter(|p| !wins::end_task(*p)).count();
                 if failed > 0 {
-                    self.say(tr("Windows did not allow it"), &self.st.app_name(&id));
+                    self.say(tr("Blocked by Windows"), &self.st.app_name(&id));
                 }
             }
             Act::EndProcess(pid) => {
                 if !wins::end_task(pid) {
-                    self.say(tr("Windows did not allow it"), "");
+                    self.say(tr("Blocked by Windows"), "");
                 }
             }
             Act::Window(h) => {
@@ -632,7 +632,7 @@ impl App {
             Act::Set(f) => self.set(|c| f(c)),
             Act::Autostart(on) => {
                 if let Err(e) = crate::install::set_autostart(on) {
-                    self.say(tr("That did not work"), &e.message());
+                    self.say(tr("Something went wrong"), &e.message());
                 }
                 self.st.autostart = crate::install::autostart();
                 self.dirty |= topic::VIEW;
@@ -642,7 +642,7 @@ impl App {
                 match &done {
                     Ok(()) if to == Claude::Code => self.say("Claude Code", tr("Connected. The limits appear after its next answer.")),
                     Ok(()) => {}
-                    Err(e) => self.say(tr("That did not work"), e),
+                    Err(e) => self.say(tr("Something went wrong"), e),
                 }
                 if done.is_ok() || to == Claude::Off {
                     self.set(|c| c.ai.claude = to != Claude::Off);
@@ -723,10 +723,10 @@ impl App {
                 let to = smooth_platform::util::downloads_dir().join("Smooth settings.toml");
                 match self.st.cfg.save(&to) {
                     Ok(()) => {
-                        self.say("Saved in your Downloads", "Smooth settings.toml");
+                        self.say("Saved to Downloads", "Smooth settings.toml");
                         util::thread("open", move || util::reveal(&to.to_string_lossy()));
                     }
-                    Err(e) => self.say("That did not work", &e.to_string()),
+                    Err(e) => self.say("Something went wrong", &e.to_string()),
                 }
             }
             Act::Import => jobs::choose_settings(&self.link),
@@ -752,7 +752,7 @@ impl App {
                     self.later(Tick::Night, 1800);
                 } else {
                     util::open("ms-settings:nightlight");
-                    self.say("Switch it on there once", "After that it works from here");
+                    self.say("Turn it on there once", "After that, you can control it from Smooth.");
                 }
                 self.dirty |= topic::VIEW;
             }
@@ -1095,7 +1095,7 @@ impl App {
                         }
                     });
                 } else if !text.is_empty() {
-                    self.say("That is not a calendar link", "It starts with webcal:// or https://");
+                    self.say("This is not a calendar link", "Calendar links start with webcal:// or https://.");
                 }
             }
             Field::Limits => {
@@ -1112,7 +1112,7 @@ impl App {
                         }
                     });
                 } else if !from.is_empty() {
-                    self.say(tr("There is no such file"), &from);
+                    self.say(tr("File not found"), &from);
                 }
             }
             Field::Name | Field::Font | Field::Github | Field::CallKeys | Field::Hex | Field::Theme => self.set_field(None),
@@ -1150,7 +1150,7 @@ impl App {
                 } else {
                     let old = self.st.cfg.bar.call_keys.clone();
                     self.st.drafts.insert(f, TextBox::new(&old));
-                    self.say("Those keys do not work here", "Write them like Ctrl+Shift+M or F13");
+                    self.say("This shortcut can't be used", "Use a format such as Ctrl+Shift+M or F13.");
                 }
             }
             Field::Folder => {
@@ -1222,10 +1222,10 @@ impl App {
             }
             Err(e) => {
                 self.st.look_said = Some(Err(match e {
-                    Wrong::Nothing if text.trim().is_empty() => "Paste a code first",
-                    Wrong::Nothing => "That is no code. It begins with SMOOTH-",
-                    Wrong::Damaged => "A part of the code is missing. Copy all of it",
-                    Wrong::Newer => "This look needs a newer Smooth. Update first",
+                    Wrong::Nothing if text.trim().is_empty() => "Paste a code first.",
+                    Wrong::Nothing => "This is not a valid code. Codes start with SMOOTH-.",
+                    Wrong::Damaged => "The code is incomplete. Copy the entire code.",
+                    Wrong::Newer => "This code requires a newer version of Smooth.",
                 }))
             }
         }

@@ -74,7 +74,7 @@ fn files(ui: &mut Ui, mut a: Rect, p: &str) {
         let words = match looked {
             None => "One moment\u{2026}",
             Some(None) => "This folder cannot be opened",
-            _ => "Nothing in here",
+            _ => "This folder is empty",
         };
         return ui.center(words, a, 13.0, 400, c.dim);
     };
@@ -193,7 +193,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         Island::Alerts => {
             title(ui, &mut a, tr("Notifications"), "");
             if st.notes.is_empty() {
-                return ui.empty(a, g::BELL, tr("No notifications"), tr("Enjoy the quiet"));
+                return ui.empty(a, g::BELL, tr("No notifications"), tr("You're all caught up"));
             }
             let mut foot = a.cut_bottom(34.0).columns(2, 8.0).into_iter();
             a.cut_bottom(10.0);
@@ -285,20 +285,20 @@ fn call(ui: &mut Ui, mut a: Rect) {
     let r = a.cut_top(34.0);
     a.cut_top(6.0);
     match st.call_sound() {
-        Some(s) => ui.slider(r, if s.muted { 0.0 } else { s.volume }, Some(if s.muted { g::MUTE } else { g::VOLUME[2] }), "Volume of Discord", Slide::App(s.exe.clone())),
-        None => ui.text("Its volume can be set once somebody speaks", r.inset(4.0, 0.0), 12.5, 400, c.faint),
+        Some(s) => ui.slider(r, if s.muted { 0.0 } else { s.volume }, Some(if s.muted { g::MUTE } else { g::VOLUME[2] }), "Discord volume", Slide::App(s.exe.clone())),
+        None => ui.text("Volume is available once someone speaks.", r.inset(4.0, 0.0), 12.5, 400, c.faint),
     }
     if st.can_leave() {
         a.cut_top(8.0);
         let r = a.cut_top(34.0);
         let q = ui.small_round(r.h);
         ui.p.fill(r, q, c.bad.alpha(0.2));
-        let w = 24.0 + ui.p.measure("Leave the call", 12.5, 600);
+        let w = 24.0 + ui.p.measure("Leave call", 12.5, 600);
         let mut b = r.center(w, r.h);
         ui.p.icon(g::HANG_UP, b.cut_left(18.0), 14.0, c.bad);
         b.cut_left(6.0);
-        ui.text("Leave the call", b, 12.5, 600, c.text);
-        ui.spot(r, "Leave the call", q, Act::CallLeave);
+        ui.text("Leave call", b, 12.5, 600, c.text);
+        ui.spot(r, "Leave call", q, Act::CallLeave);
     }
 }
 
@@ -323,7 +323,7 @@ fn share(v: f32) -> String {
 }
 fn top(ui: &mut Ui, mut a: Rect, memory: bool) {
     let (st, c) = (ui.st, ui.c);
-    ui.text(if memory { tr("Takes the most memory") } else { tr("Works the hardest") }, a.cut_top(28.0), 12.5, 600, c.dim);
+    ui.text(if memory { tr("Highest memory use") } else { tr("Highest processor use") }, a.cut_top(28.0), 12.5, 600, c.dim);
     a.cut_top(6.0);
     for p in st.top.iter().take(TOP) {
         let mut r = a.cut_top(38.0);

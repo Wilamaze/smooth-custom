@@ -18,14 +18,14 @@ impl Design {
     }
     pub fn about(self) -> &'static str {
         match self {
-            Design::Classic => "Rounded cards and wide sliders",
-            Design::Bubble => "Circles and capsules, nothing with a corner",
-            Design::Equalizer => "Tall sliders that fill in steps",
-            Design::Gauges => "Round gauges to turn",
-            Design::Poster => "Huge numbers on blocks of colour",
-            Design::List => "Plain lines with switches, no cards",
-            Design::Mosaic => "Square tiles, edge to edge",
-            Design::Compact => "Small, with icons instead of words",
+            Design::Classic => "Rounded cards and wide sliders.",
+            Design::Bubble => "Circles and rounded capsules.",
+            Design::Equalizer => "Vertical sliders that fill in steps.",
+            Design::Gauges => "Round dials that you turn.",
+            Design::Poster => "Large numbers on solid color.",
+            Design::List => "Simple rows with switches.",
+            Design::Mosaic => "Square tiles without gaps.",
+            Design::Compact => "Small panels with icons instead of labels.",
         }
     }
     /// Another one, further on or back.

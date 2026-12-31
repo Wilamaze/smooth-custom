@@ -60,7 +60,7 @@ pub fn draw(ui: &mut Ui) {
     let now = f.map(|f| f.when(hour));
     // How far the map has been moved since that forecast came.
     let off = st.map.known.get(&v.zoom).map_or((0.0, 0.0), |k| v.from(&k.view));
-    let s = ui.spot(a.center(v.w, v.h), "Map. Hold it to move it", ROUND, Act::MapGrab);
+    let s = ui.spot(a.center(v.w, v.h), "Map. Drag to move", ROUND, Act::MapGrab);
     s.glow = None;
     let (ctx, look) = (ui.ctx, (ui.c, ui.d, ui.k));
     ui.p.inner(a.center(v.w, v.h), |p| {
@@ -69,7 +69,7 @@ pub fn draw(ui: &mut Ui) {
         world(&ui, town, layer, now.as_deref(), off);
     });
     if st.map.failed {
-        chip(ui, a, "The forecast for the map did not come");
+        chip(ui, a, "The forecast could not be loaded");
         ui.button(rect(a.cx() - 55.0, a.y + 50.0, 110.0, 30.0), None, tr("Try again"), Kind::Primary, Act::MapAgain);
     } else if !st.map.fits() {
         chip(ui, a, "Loading the forecast\u{2026}");

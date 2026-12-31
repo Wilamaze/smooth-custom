@@ -93,7 +93,7 @@ pub fn page(ui: &mut Ui, a: Rect) {
         for (i, q) in shown(r).columns(2, 3.0).into_iter().enumerate() {
             picture(ui, q, &preset(i), i == 0);
         }
-        cell(ui, r, "Same as Windows", follows, Act::Set(Rc::new(|c| c.look.follow(true, true))));
+        cell(ui, r, "Match Windows", follows, Act::Set(Rc::new(|c| c.look.follow(true, true))));
     }
     for (i, p) in PRESETS.iter().enumerate() {
         let Some(r) = cells.next() else { return };
@@ -114,15 +114,15 @@ pub fn page(ui: &mut Ui, a: Rect) {
             ui.p.circle(b.cx(), b.cy(), 10.5, c.solid.alpha(0.75));
             ui.p.icon(g::EDIT, b, 10.5, c.text);
             let open = st.mix == Some(Mix::Theme(i));
-            let s = ui.spot(b, "Change this theme", 11.0, Act::Mix((!open).then_some(Mix::Theme(i))));
-            (s.role, s.tip) = (Role::Toggle(open), Some("Change this theme".into()));
+            let s = ui.spot(b, "Edit theme", 11.0, Act::Mix((!open).then_some(Mix::Theme(i))));
+            (s.role, s.tip) = (Role::Toggle(open), Some("Edit theme".into()));
         }
     }
     if look.themes.len() < THEMES_KEPT {
         let Some(r) = cells.next() else { return };
         ui.p.fill(shown(r), ui.round().clamp(0.0, 14.0), c.track);
         ui.p.icon(g::ADD, shown(r), 16.0, c.text);
-        cell(ui, r, "Make your own", false, Act::MixNew);
+        cell(ui, r, "Custom", false, Act::MixNew);
     }
 }
 
@@ -138,7 +138,7 @@ pub fn mixer(ui: &mut Ui, r: Rect, m: Mix) {
         top.cut_right(8.0);
         ui.button(top.cut_right(80.0), None, "Delete", Kind::Normal, Act::ThemeDelete(i));
         top.cut_right(12.0);
-        ui.field(rect(top.x, top.y, top.w.min(300.0), top.h), Field::Theme, "Name of the theme", None, 13.5);
+        ui.field(rect(top.x, top.y, top.w.min(300.0), top.h), Field::Theme, "Theme name", None, 13.5);
     }
     let round = a.cut_left(WHEEL);
     a.cut_left(20.0);
@@ -152,7 +152,7 @@ pub fn mixer(ui: &mut Ui, r: Rect, m: Mix) {
     ui.p.circle(x, y, 10.0, Color::BLACK.alpha(0.35));
     ui.p.circle(x, y, 9.0, Color::WHITE);
     ui.p.circle(x, y, 7.0, color);
-    ui.spot(round, "Colour wheel", q, Act::Wheel).glow = None;
+    ui.spot(round, "Color wheel", q, Act::Wheel).glow = None;
 
     let mut b = a;
     if matches!(m, Mix::Theme(_)) {
@@ -162,7 +162,7 @@ pub fn mixer(ui: &mut Ui, r: Rect, m: Mix) {
     } else {
         let mut top = b.cut_top(34.0);
         ui.button(top.cut_right(74.0), None, "Done", Kind::Primary, Act::Mix(None));
-        ui.text("Any colour as the accent", top, 13.5, 600, c.text);
+        ui.text("Custom accent color", top, 13.5, 600, c.text);
         b.cut_top(12.0);
     }
     ui.text("Brightness", b.cut_top(17.0).inset(2.0, 0.0), 12.0, 400, c.dim);
@@ -172,7 +172,7 @@ pub fn mixer(ui: &mut Ui, r: Rect, m: Mix) {
     let mut line = b.cut_top(34.0);
     ui.p.fill(line.cut_left(34.0), ui.small_round(34.0).min(10.0), color);
     line.cut_left(8.0);
-    ui.icon_button(line.cut_right(34.0), g::PICKER, "Take a colour from the screen", Act::InkPick).tip = Some("Take a colour from the screen".into());
+    ui.icon_button(line.cut_right(34.0), g::PICKER, "Pick a color from the screen", Act::InkPick).tip = Some("Pick a color from the screen".into());
     line.cut_right(8.0);
     // Text finds its own colour, and the lower one goes along with the upper one.
     if set && matches!(st.ink, Ink::Fade | Ink::Text) {
@@ -204,8 +204,8 @@ pub fn accents(ui: &mut Ui, q: Rect) {
         ui.p.fill(auto, round, c.raised);
     }
     ui.center("Auto", auto, 12.5, if on { 600 } else { 400 }, if on { c.text } else { c.dim });
-    let s = ui.spot(auto, "The accent that goes with the colour", round, Act::AccentWith);
-    (s.role, s.tip) = (Role::Radio(on), Some("The accent that goes with the colour".into()));
+    let s = ui.spot(auto, "Match the selected color", round, Act::AccentWith);
+    (s.role, s.tip) = (Role::Radio(on), Some("Match the selected color".into()));
     let ring = |ui: &Ui, r: Rect| ui.p.ring(r.cx(), r.cy(), 12.4, 1.8, 1.0, c.text, c.text);
     for hex in ACCENTS {
         let r = a.cut_left(DOT);
@@ -224,6 +224,6 @@ pub fn accents(ui: &mut Ui, q: Rect) {
         ui.p.circle(r.cx(), r.cy(), 6.0, st.palette(st.cfg.look.colors_of(st.part)).accent);
         ring(ui, r);
     }
-    let s = ui.spot(r.center(28.0, 28.0), "Any colour", 14.0, Act::Mix((!open).then_some(Mix::Accent)));
-    (s.role, s.tip) = (Role::Toggle(open), Some("Any colour".into()));
+    let s = ui.spot(r.center(28.0, 28.0), "Custom color", 14.0, Act::Mix((!open).then_some(Mix::Accent)));
+    (s.role, s.tip) = (Role::Toggle(open), Some("Custom color".into()));
 }

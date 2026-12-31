@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 3.3.0
+
+The bar can now be placed on any side of the screen. All settings and the patch notes were rewritten to be easier to understand. Your existing settings do not change.
+
+### New
+
+- **Left and right position.** The bar can stand on the left or right edge of the screen. Apps, clock, and widgets switch to a narrow layout, and panels open next to the bar. Find it under Settings › Bar › Position on screen.
+
+### Improved
+
+- **Clearer settings.** Every option has a short name and, where needed, one sentence that says what it does. Options that belong together are grouped.
+- **Detailed patch notes.** Each change now has a name, an explanation, and the place where you can find it. Every version shows its release date. Find it under Settings › Patch Notes.
+- **Privacy page.** Lists what stays on your PC and what goes online. Find it under Settings › Privacy.
+- **Messages and menus.** Notifications, menus, and the welcome screen use the same plain wording as the settings.
+
 ## 3.2.0
 
 Your choices stay as they are. Apart from the fuller menus, what is new is off until you switch it on.

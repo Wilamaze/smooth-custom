@@ -368,10 +368,12 @@ impl Lens {
         Ok(Lens { props })
     }
     /// Let a visual centred at `x` (in the lens' coordinates) grow up to `max` times.
+    /// On an `upright` bar it is the height that counts.
     /// `steep`: 1 grows all the way to the middle; more than that ends in a flat top.
-    pub fn attach(&self, v: &Visual, reach: f32, max: f32, steep: f32) -> Result<()> {
+    pub fn attach(&self, v: &Visual, reach: f32, max: f32, steep: f32, upright: bool) -> Result<()> {
         let c = v.Compositor()?;
         let near = if steep > 1.0 { "Clamp((1 - Abs(this.Target.Offset.X + this.Target.Size.X / 2 - l.x) / r) * s, 0, 1)" } else { "Max(0, 1 - Abs(this.Target.Offset.X + this.Target.Size.X / 2 - l.x) / r)" };
+        let near = if upright { near.replace(".X", ".Y") } else { near.to_string() };
         let e = c.CreateExpressionAnimationWithExpression(&HSTRING::from(format!("Vector3(1 + l.k * m * {near} * {near} * (3 - 2 * {near}), 1 + l.k * m * {near} * {near} * (3 - 2 * {near}), 1)")))?;
         e.SetReferenceParameter(h!("l"), &self.props)?;
         e.SetScalarParameter(h!("r"), reach)?;
