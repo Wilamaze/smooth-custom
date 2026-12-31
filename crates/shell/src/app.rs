@@ -1278,6 +1278,8 @@ impl App {
                     self.close(true);
                 }
             }
+            // Automatic checks bring their own.
+            Msg::Notes(_) if self.run.hands_off => {}
             Msg::Notes(e) => self.notes(e),
             Msg::Tray(e) => self.tray(e),
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),

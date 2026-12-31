@@ -59,10 +59,11 @@ impl Walk {
     /// The middle of something with that action, in units of the interface.
     #[track_caller]
     fn find(&self, slot: Slot, is: impl Fn(&Act) -> bool) -> (f32, f32) {
+        let line = std::panic::Location::caller().line();
         let s = self.a.screens[0].surface(slot).unwrap_or_else(|| panic!("{}: no {slot:?}", self.step));
         let p = s.page.order().into_iter().find(|p| s.page.spot(*p).is_some_and(|s| is(&s.act))).unwrap_or_else(|| {
             let all: Vec<_> = s.page.order().into_iter().filter_map(|p| s.page.spot(p).map(|s| s.label.chars().take(24).collect::<String>())).collect();
-            panic!("{}, line {}: nothing to press on {:?} among {}", self.step, std::panic::Location::caller().line(), s.what, all.join("; "))
+            panic!("{}, line {}: nothing to press on {:?} among {}", self.step, line, s.what, all.join("; "))
         });
         let r = self.a.screens[0].spot(slot, p).unwrap().1;
         (r.cx(), r.cy())
