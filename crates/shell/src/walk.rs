@@ -57,9 +57,13 @@ impl Walk {
         self.a.screens[0].surface(slot).unwrap_or_else(|| panic!("{}: no {slot:?}", self.step)).rect
     }
     /// The middle of something with that action, in units of the interface.
+    #[track_caller]
     fn find(&self, slot: Slot, is: impl Fn(&Act) -> bool) -> (f32, f32) {
         let s = self.a.screens[0].surface(slot).unwrap_or_else(|| panic!("{}: no {slot:?}", self.step));
-        let p = s.page.order().into_iter().find(|p| s.page.spot(*p).is_some_and(|s| is(&s.act))).unwrap_or_else(|| panic!("{}: nothing to press on {:?}", self.step, s.what));
+        let p = s.page.order().into_iter().find(|p| s.page.spot(*p).is_some_and(|s| is(&s.act))).unwrap_or_else(|| {
+            let all: Vec<_> = s.page.order().into_iter().filter_map(|p| s.page.spot(p).map(|s| s.label.chars().take(24).collect::<String>())).collect();
+            panic!("{}, line {}: nothing to press on {:?} among {}", self.step, std::panic::Location::caller().line(), s.what, all.join("; "))
+        });
         let r = self.a.screens[0].spot(slot, p).unwrap().1;
         (r.cx(), r.cy())
     }
@@ -79,6 +83,7 @@ impl Walk {
         self.button(false, at);
         self.wait(450);
     }
+    #[track_caller]
     fn press(&mut self, slot: Slot, is: impl Fn(&Act) -> bool) {
         let at = self.find(slot, is);
         self.click(at);
@@ -1007,6 +1012,9 @@ fn walks_through_everything() {
     ok!(w, w.a.screens[0].island(Island::Phone).is_none(), "there without being asked for");
     let was = w.a.st.cfg.phone.clone();
     let notes = w.a.st.notes.clone();
+    // With it the notifications are read, and those that are really there would take the place of ours.
+    w.a.set(|c| c.phone.on = true);
+    w.wait(900);
     let said = crate::render::phone(&mut w.a.st, true);
     w.a.st.cfg.phone.chats = true;
     w.a.dirty |= topic::ALL;
@@ -1092,7 +1100,8 @@ fn walks_through_everything() {
     same!(w, w.a.panel().cloned(), Some(What::Widget(Island::Phone)));
     w.fits(phone);
     w.close();
-    (w.a.st.cfg.phone, w.a.st.phone, w.a.st.notes, w.a.st.toast) = (was, Default::default(), notes, None);
+    w.a.set(move |c| c.phone = was);
+    (w.a.st.phone, w.a.st.notes, w.a.st.toast) = (Default::default(), notes, None);
     w.a.dirty |= topic::ALL;
     w.close();
     w.wait(300);
