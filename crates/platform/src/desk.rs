@@ -138,6 +138,8 @@ pub fn start(post: Post<Click>) {
     let (ask, asked) = channel::<POINT>();
     thread("desk", move || {
         let ui: Option<IUIAutomation> = unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) }.ok();
+        // The first time Explorer takes a while to answer. Nobody waits for that one.
+        let _ = (look(), ui.as_ref().map(|ui| empty(ui, POINT::default())));
         while let Ok(p) = asked.recv() {
             match ui.as_ref().is_some_and(|ui| empty(ui, p)) {
                 true => {

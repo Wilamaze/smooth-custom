@@ -1533,7 +1533,7 @@ fn rows(l: &mut List, p: Page) {
             l.about("Browser tabs", "To open the tab that is playing, Gumdrop compares the title with the names of your open tabs. It never reads web pages.");
             l.about("iPhone", "Everything comes from Phone Link on this PC and stays here. Contacts, recent calls, and the list of chats are saved encrypted for your Windows account. Messages are never saved.");
             l.about("Desktop menu", "Gumdrop notices right-clicks so it can open its menu on the desktop. All other clicks go straight through, and this is off while you play.");
-            l.about("Pointer", "Shown only while Gumdrop is running. Your Windows pointer returns when it closes.");
+            l.about("Pointer", "Shown only while Gumdrop is running. Your Windows pointer returns when it closes. With effects turned on, Gumdrop notices clicks and movement to show them there, and saves nothing.");
             l.about("Quick actions", "Right-click menus show the lists that apps and Windows keep on this PC. Gumdrop does not store them.");
             l.about("Text in pictures", "Recognized by Windows on this PC, and only when you ask for it.");
             l.section("Online");

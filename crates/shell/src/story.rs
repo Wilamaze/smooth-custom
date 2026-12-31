@@ -42,6 +42,8 @@ pub fn go(place: &'static str) -> Option<Act> {
         }
         "Quick settings" => panel(What::Quick(if parts.next() == Some("Sound") { Quick::Sound } else { Quick::Main })),
         "Home panel" => panel(What::Home),
+        "Calendar panel" => panel(What::Calendar),
+        "Search" => panel(What::Search),
         "Weather panel" => panel(What::Weather),
         "Clipboard history" => panel(What::Clips),
         "Start" => panel(What::Start),
@@ -99,6 +101,7 @@ pub fn picture(name: &str) -> Option<&'static [u8]> {
         "phone" => include_bytes!("story/phone.jpg"),
         "edges" => include_bytes!("story/edges.jpg"),
         "gumdrop" => include_bytes!("story/gumdrop.jpg"),
+        "studio" => include_bytes!("story/studio.jpg"),
         "map" => include_bytes!("story/map.jpg"),
         _ => return None,
     })

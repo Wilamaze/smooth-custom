@@ -1397,6 +1397,11 @@ fn walks_through_everything() {
             w.wait(400);
             unsafe { SendInput(&[click(MOUSEEVENTF_RIGHTUP)], size_of::<INPUT>() as i32) };
             w.wait(2100);
+            for _ in 0..10 {
+                if w.what(Slot::Menu).is_none() {
+                    w.wait(500);
+                }
+            }
             let other = unsafe { FindWindowW(windows::core::w!("#32768"), None) }.is_ok_and(|h| unsafe { IsWindowVisible(h) }.as_bool());
             ok!(w, !other, "the menu of Windows is there as well");
             same!(w, w.what(Slot::Menu), Some(What::Menu(Menu::Desk(None))), "a click on the desktop does nothing");
@@ -1469,7 +1474,7 @@ fn tells_how_fast_it_is() {
         format!("{:.2}/{:.2} ms; ", v.iter().sum::<f64>() / n as f64, v[n * 9 / 10])
     };
     let s = w.rect(Slot::Sheet);
-    let grip = (s.x + 110.0, s.y + s.h - 40.0);
+    let grip = (s.x + s.w * 0.62, s.y + 34.0);
     w.move_to(grip);
     w.button(true, grip);
     out += "settings: dragged ";
