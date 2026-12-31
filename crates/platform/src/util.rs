@@ -160,7 +160,7 @@ pub struct SystemLook {
     pub accent: Option<u32>,
 }
 /// The language Windows shows itself in, such as `pl-PL`. The region is set on its own there and says nothing about it.
-fn ui_language() -> String {
+pub fn ui_language() -> String {
     language_name(unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() })
 }
 fn language_name(id: u16) -> String {

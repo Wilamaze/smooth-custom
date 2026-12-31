@@ -34,7 +34,8 @@ blocks it, leave it blocked and open an issue here.
 - Quick settings with the buttons you choose, including night light, hotspot, airplane mode, and VPN.
 - A home panel as a list or in tiles, with music, a timer, to-dos, notifications, and your calendar.
 - Start with folders, an alphabetical list of apps, and search.
-- A mail panel for Gmail to read, answer, archive, and delete messages.
+- A mail panel for Gmail to read, search, answer, archive, and delete messages.
+- An iPhone panel with notifications, replies, recent chats, and a dialer, by way of Phone Link.
 - A weather map with rain, temperature, and wind, and shared calendars such as Apple Calendar.
 
 **Media and calls**
@@ -82,6 +83,9 @@ Updates are only checked when you click the button. Every version is explained u
 - With a Gmail account, which you add yourself, it keeps an encrypted connection to `imap.gmail.com` and sends your replies through
   `smtp.gmail.com`. The app password is in the Credential Manager of Windows. Messages stay in memory, pictures in them are never loaded,
   and links open in your browser only when you click them.
+- With the iPhone switched on, it starts Phone Link in the background and shows its notifications. A reply goes to Phone Link the way
+  Windows itself passes it on. With Messages switched on, it also moves the window of Phone Link off the screen and reads the chats there
+  as a screen reader does. It sends no key presses, changes nothing in Phone Link, and keeps all of this in memory only.
 - It goes online for the weather (Open-Meteo) once you search for a town, for calendar links you add, for mail once you add an account,
   and to GitHub when you check for updates. The town you search for and its coordinates go to Open-Meteo, and when
   you open the weather map also those of points on it, wherever you move it.

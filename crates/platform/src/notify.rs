@@ -4,6 +4,7 @@ use crate::Post;
 use smooth_core::looks::{Asks, Looks};
 pub use smooth_core::toast::Click;
 use smooth_core::toast::{asks, click_named, face, lines, session, source, tag_words, Face};
+use smooth_core::phone::{offer, Offer};
 use std::collections::HashSet;
 use std::ffi::CStr;
 use std::fs::File;
@@ -13,7 +14,7 @@ use std::time::{Duration, Instant, SystemTime};
 use windows::core::*;
 use windows::Win32::System::Com::{CoAllowSetForegroundWindow, CoCreateInstance, CLSCTX_LOCAL_SERVER};
 use windows::Win32::System::Registry::HKEY_CURRENT_USER;
-use windows::Win32::UI::Notifications::INotificationActivationCallback;
+use windows::Win32::UI::Notifications::{INotificationActivationCallback, NOTIFICATION_USER_INPUT_DATA};
 use windows::UI::Notifications::Management::*;
 use windows::UI::Notifications::*;
 
@@ -32,6 +33,8 @@ pub struct Note {
     pub source: Option<String>,
     /// It waits for an answer, which only the banner of Windows can take.
     pub asks: bool,
+    /// What can be answered right here. Only looked for in those of Phone Link.
+    pub offer: Offer,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
@@ -96,6 +99,7 @@ fn notes(db: &Db, now: i64, booted: i64, known: &[Note]) -> Option<Vec<Note>> {
         let values = if xml.contains('{') { db.rows(VALUES, id as i64).unwrap_or_default() } else { vec![] };
         let values: Vec<(String, String)> = values.into_iter().filter_map(|r| <[String; 2]>::try_from(r).ok()).map(|[k, v]| (k, v)).collect();
         let mut lines = lines(&xml, &values);
+        let offer = if smooth_core::phone::is(&sender) { offer(&xml) } else { Offer::default() };
         let title = if lines.is_empty() { String::new() } else { lines.remove(0) };
         out.push(Note {
             id,
@@ -108,6 +112,7 @@ fn notes(db: &Db, now: i64, booted: i64, known: &[Note]) -> Option<Vec<Note>> {
             face: face(&xml),
             source: source(&xml, &values),
             asks: asks(&xml),
+            offer,
         });
     }
     Some(out)
@@ -138,6 +143,7 @@ fn ask(n: &UserNotification) -> Result<Note> {
         source: None,
         // There is no telling, so Windows had better show it.
         asks: true,
+        offer: Offer::default(),
     })
 }
 
@@ -150,18 +156,33 @@ pub fn clicked(aumid: &str, click: &Click) -> bool {
         Click::Named(tag) if by_name(&class) => tag_words(tag).unwrap_or_default(),
         _ => return false,
     };
-    !words.is_empty() && tell(&class, aumid, &words).is_ok()
+    !words.is_empty() && tell(&class, aumid, &words, &[]).is_ok()
+}
+/// Press a button of a notification: its program gets the same words, and what was typed, as from Windows.
+pub fn answered(aumid: &str, words: &str, typed: &[(String, String)]) -> bool {
+    crate::apps::listener(aumid).is_some_and(|class| tell(&class, aumid, words, typed).is_ok())
+}
+/// How the notifications of a program are built, without what they say.
+pub fn shapes(is: impl Fn(&str) -> bool) -> Vec<String> {
+    let rows = || Db::open(&database()?)?.rows(c"SELECT n.Payload, h.PrimaryId FROM Notification n JOIN NotificationHandler h ON h.RecordId = n.HandlerId WHERE n.Type = 'toast' AND n.Id > ?1", 0);
+    let mut out: Vec<String> = rows().unwrap_or_default().into_iter().filter_map(|r| <[String; 2]>::try_from(r).ok()).filter(|r| is(&r[1])).map(|r| smooth_core::phone::shape(&r[0])).collect();
+    out.sort();
+    out.dedup();
+    out.truncate(12);
+    out
 }
 /// Whether this class goes by the names of notifications. Electron writes this about each that it registers.
 fn by_name(class: &GUID) -> bool {
     crate::util::reg_text(HKEY_CURRENT_USER, &format!(r"Software\Classes\CLSID\{{{class:?}}}"), "").is_some_and(|name| name == "Electron Notification Activator")
 }
-fn tell(class: &GUID, aumid: &str, words: &str) -> Result<()> {
+fn tell(class: &GUID, aumid: &str, words: &str, typed: &[(String, String)]) -> Result<()> {
     unsafe {
         let who: INotificationActivationCallback = CoCreateInstance(class, None, CLSCTX_LOCAL_SERVER)?;
         // It may come to the front.
         let _ = CoAllowSetForegroundWindow(&who, None);
-        who.Activate(&HSTRING::from(aumid), &HSTRING::from(words), &[])
+        let typed: Vec<(HSTRING, HSTRING)> = typed.iter().map(|t| (t.0.as_str().into(), t.1.as_str().into())).collect();
+        let data: Vec<NOTIFICATION_USER_INPUT_DATA> = typed.iter().map(|t| NOTIFICATION_USER_INPUT_DATA { Key: PCWSTR(t.0.as_ptr()), Value: PCWSTR(t.1.as_ptr()) }).collect();
+        who.Activate(&HSTRING::from(aumid), &HSTRING::from(words), &data)
     }
 }
 
@@ -282,10 +303,11 @@ mod tests {
 
     /// Stands for a program that listens to clicks.
     #[implement(INotificationActivationCallback)]
-    struct Ear(std::sync::mpsc::Sender<(String, String)>);
+    struct Ear(std::sync::mpsc::Sender<(String, String, Vec<(String, String)>)>);
     impl INotificationActivationCallback_Impl for Ear_Impl {
-        fn Activate(&self, app: &PCWSTR, words: &PCWSTR, _: *const NOTIFICATION_USER_INPUT_DATA, _: u32) -> Result<()> {
-            let _ = unsafe { self.0.send((app.to_string()?, words.to_string()?)) };
+        fn Activate(&self, app: &PCWSTR, words: &PCWSTR, typed: *const NOTIFICATION_USER_INPUT_DATA, n: u32) -> Result<()> {
+            let typed = (0..n as usize).map(|i| unsafe { ((*typed.add(i)).Key.to_string().unwrap(), (*typed.add(i)).Value.to_string().unwrap()) }).collect();
+            let _ = unsafe { self.0.send((app.to_string()?, words.to_string()?, typed)) };
             Ok(())
         }
     }
@@ -305,13 +327,15 @@ mod tests {
         let (tx, rx) = channel();
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-            assert!(tell(&class, "Some.App", "a").is_err(), "nobody listens yet");
+            assert!(tell(&class, "Some.App", "a", &[]).is_err(), "nobody listens yet");
             let door: IClassFactory = Door(Ear(tx).into()).into();
             let open = CoRegisterClassObject(&class, &door, CLSCTX_LOCAL_SERVER, REGCLS_MULTIPLEUSE).unwrap();
-            tell(&class, "Some.App", "action=open&chat=7").unwrap();
+            tell(&class, "Some.App", "action=open&chat=7", &[]).unwrap();
+            tell(&class, "Some.App", "send", &[("reply".into(), "Grüße, 世界\nx".into())]).unwrap();
             CoRevokeClassObject(open).unwrap();
         }
-        assert_eq!(rx.try_recv().unwrap(), ("Some.App".to_string(), "action=open&chat=7".to_string()));
+        assert_eq!(rx.try_recv().unwrap(), ("Some.App".to_string(), "action=open&chat=7".to_string(), vec![]));
+        assert_eq!(rx.try_recv().unwrap().2, [("reply".to_string(), "Grüße, 世界\nx".to_string())]);
     }
     #[test]
     fn only_current_toasts_are_read() {
@@ -327,7 +351,7 @@ mod tests {
         ] {
             db.rows(sql, 0).unwrap();
         }
-        let known = Note { id: 9, app: "Some app".into(), aumid: "Some.App".into(), title: String::new(), body: String::new(), at: 0, face: None, click: None, source: None, asks: false };
+        let known = Note { id: 9, app: "Some app".into(), aumid: "Some.App".into(), title: String::new(), body: String::new(), at: 0, face: None, click: None, source: None, asks: false, offer: Offer::default() };
         let all = notes(&db, 1000, 500 * SECOND, std::slice::from_ref(&known)).unwrap();
         assert_eq!(all.iter().map(|n| n.id).collect::<Vec<_>>(), [1, 3, 4, 8], "2 has run out, 5 is no toast, 6 and 7 are from before the restart");
         assert_eq!(all[0], Note { id: 1, title: "Hi".into(), body: "there".into(), at: 900, ..known });

@@ -90,6 +90,7 @@ pub enum Msg {
     Github(Vec<(Date, u8, u32)>),
     /// From the server of the mail account, and which attempt it belongs to.
     Mail(u32, crate::post::News),
+    Phone(crate::phone::News),
     Limits(Vec<Plan>, Found),
     /// The threads of T3 Code, if they could be read.
     Agents(Option<Vec<Agent>>),

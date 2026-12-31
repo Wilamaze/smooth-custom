@@ -39,15 +39,39 @@ pub fn draw(ui: &mut Ui) {
 
 fn list(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
+    let m = &st.mail;
+    let on = matches!(m.line, Line::Fine | Line::Down(_) | Line::Connecting);
     let mut h = a.cut_top(30.0);
     ui.icon_button(h.cut_right(30.0).center(30.0, 30.0), g::SETTINGS, "Mail settings", Act::Open(What::Settings(Page::Mail)));
     ui.icon_button(h.cut_right(32.0).center(30.0, 30.0), g::GLOBE, "Open Gmail in the browser", Act::MailBrowse(None)).tip = Some("Open Gmail in the browser".into());
+    if on {
+        ui.icon_button(h.cut_right(32.0).center(30.0, 30.0), g::REFRESH, "Refresh", if m.looking { Act::None } else { Act::MailLook }).tip = Some("Refresh".into());
+    }
     let w = ui.p.measure("Mail", 15.0, 600) + 10.0;
     ui.text("Mail", h.cut_left(w), 15.0, 600, c.text);
-    if st.mail.unread > 0 {
-        ui.text(&format!("{} unread", count(st.mail.unread, 9999)), h, 12.5, 400, c.dim);
-    }
+    // How new all this is.
+    let when = match (m.looking, m.looked) {
+        (true, _) => "Checking\u{2026}".to_string(),
+        (_, Some(t)) => format!("Updated {}", st.clock(smooth_core::date::minutes(smooth_platform::util::to_local(t)))),
+        _ => String::new(),
+    };
+    let words = [if m.unread > 0 { format!("{} unread", count(m.unread, 9999)) } else { String::new() }, when].into_iter().filter(|w| !w.is_empty()).collect::<Vec<_>>().join("  \u{b7}  ");
+    ui.text(&words, h, 12.0, 400, c.dim);
     a.cut_top(8.0);
+    if on {
+        let mut r = a.cut_top(36.0);
+        a.cut_top(8.0);
+        if m.found.is_none() {
+            let set = |p: bool| Act::Set(std::rc::Rc::new(move |c| c.mail.primary = p));
+            let p = st.cfg.mail.primary;
+            ui.segments(r.cut_right(166.0), &[("Primary".into(), p, set(true)), ("All mail".into(), !p, set(false))]);
+            r.cut_right(8.0);
+        } else {
+            ui.button(r.cut_right(74.0), None, "Clear", Kind::Normal, Act::MailUnfind);
+            r.cut_right(8.0);
+        }
+        ui.field(r, Field::MailFind, "Search all mail", Some(g::SEARCH), 13.0);
+    }
     let again = |ui: &mut Ui, a: Rect, title: &str, sub: &str, label: &str| {
         let mut a = a.center(a.w, 150.0);
         ui.empty(a.cut_top(100.0), g::MAIL, title, sub);
@@ -68,13 +92,28 @@ fn list(ui: &mut Ui, mut a: Rect) {
         Line::Connecting if st.mail.list.is_empty() => return ui.empty(a, g::MAIL, "Loading your inbox\u{2026}", ""),
         _ => {}
     }
+    if let Some(f) = &m.found {
+        match &f.done {
+            None => return ui.empty(a, g::SEARCH, "Searching\u{2026}", ""),
+            Some(Err(why)) => return ui.empty(a, g::SEARCH, "The search did not work", &format!("{why}.")),
+            _ if f.list.is_empty() => return ui.empty(a, g::SEARCH, "No results", "Try other words. You can also type from:name or subject:word."),
+            _ => {}
+        }
+        ui.out.body = Some((a, f.list.len() as f32 * ROW));
+        return;
+    }
     if st.mail.list.is_empty() {
         if st.mail.line == Line::Fine {
             ui.empty(a, g::MAIL, "Your inbox is empty", "New mail appears here.");
         }
         return;
     }
-    ui.out.body = Some((a, st.mail.list.len() as f32 * ROW));
+    ui.out.body = Some((a, st.mail.list.len() as f32 * ROW + if older(st) { MORE } else { 0.0 }));
+}
+/// The button for older ones, below all of them.
+const MORE: f32 = 50.0;
+fn older(st: &State) -> bool {
+    st.mail.more && st.mail.list.len() < smooth_core::mail::UTMOST
 }
 /// Not more digits than there is room for.
 pub fn count(n: usize, most: usize) -> String {
@@ -87,7 +126,7 @@ pub fn body(ui: &mut Ui) {
     }
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area();
-    for b in &st.mail.list {
+    for b in st.mail.found.as_ref().map_or(&st.mail.list, |f| &f.list) {
         let r = a.cut_top(ROW).inset(0.0, 3.0);
         ui.card(r);
         let s = ui.spot(r, &format!("{}{}. {}", if b.seen { "" } else { "Unread. " }, b.from.shown(), subject(b)), ui.round(), Act::MailOpen(Some(b.uid)));
@@ -112,6 +151,10 @@ pub fn body(ui: &mut Ui) {
             ui.p.icon(glyph, r, 13.0, c.faint);
             ui.spot(r, name, 14.0, Act::MailAway(b.uid, bin)).tip = Some(name.into());
         }
+    }
+    if st.mail.found.is_none() && older(st) {
+        let r = a.cut_top(MORE);
+        ui.button(rect(r.x, r.y + 6.0, r.w, 36.0), None, if st.mail.looking { "Loading\u{2026}" } else { "Load more" }, Kind::Normal, if st.mail.looking { Act::None } else { Act::MailMore });
     }
 }
 

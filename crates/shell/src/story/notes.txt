@@ -7,6 +7,24 @@
 - Quick settings | Click the Wi-Fi and volume icons for network, sound, brightness, and more. | Quick settings
 - Appearance | Choose a style and a color, or create your own. | Settings › Appearance
 
+# 4.0.0 | iPhone, and a better mail panel | December 31, 2026
+> phone
+= Use your iPhone from the bar through Phone Link, and find, refresh, and search your mail more easily. The iPhone panel and codes from email are off until you turn them on.
+@ New
+- iPhone panel | Shows the notifications of your iPhone grouped by app, with its connection and battery on the bar. Phone Link runs in the background. Pair your iPhone in Phone Link once, then turn this on. | Settings › iPhone › Use iPhone
+- Replies and calls on the bar | When Phone Link offers a reply field, you can answer in Smooth. Incoming calls show the Accept and Decline buttons of Phone Link. | Settings › iPhone › Replies and actions
+- Messages | An early version that shows recent chats and sends messages while Phone Link stays out of sight. It says Sent only when the message appears in the chat. Requires Phone Link in English. | Settings › iPhone › Messages
+- Dialer | Enter a number and start the call. The call itself opens in Phone Link, where you can mute and hang up. | Settings › iPhone › Dialer
+- Recent photos | Opens your newest photos if iCloud for Windows saves them on this PC. | Settings › iPhone › Recent photos
+- Muted apps and hidden previews | Mute an iPhone app with the bell next to its name, or show only app names on the bar. | Settings › iPhone › Hide previews
+- Phone Link check | Saves a report that shows which features work on your PC. It contains no names, numbers, or messages. | Settings › iPhone › Check Phone Link
+- Codes from email | Shows a sign-in code from a new message on the bar, so you can copy it with one click. It checks the whole inbox, on this PC only. | Settings › Mail › Codes from email
+- Search all mail | The search field in the mail panel finds messages in your whole mailbox, including archived ones. | Mail panel
+@ Improved
+- Refresh mail | A button at the top of the mail panel checks for new messages and shows when the list was last updated. | Mail panel
+- More messages | The mail panel loads older messages when you scroll to the end. It was limited to the newest 40. | Mail panel
+- Primary and All mail | Switch between them directly in the mail panel. | Settings › Mail › Show
+
 # 3.4.0 | Mail, app groups, and direct links | December 31, 2026
 > mail
 = Read and answer your Gmail from the bar, arrange apps in groups like in a dock, and open settings directly from these patch notes. Mail and app groups are off until you turn them on.

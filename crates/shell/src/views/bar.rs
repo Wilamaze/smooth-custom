@@ -146,7 +146,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
         // Without words on it, it says them when pointed at.
         s.tip = match i {
             Island::Ai if st.cfg.ai.detail == Detail::Rings => Some(s.detail.clone()),
-            Island::ShowDesktop => Some(s.label.clone()),
+            Island::ShowDesktop | Island::Phone => Some(s.label.clone()),
             // What there is no room for.
             Island::Pill => None,
             _ if upright && !s.detail.is_empty() => Some(format!("{} · {}", s.label, s.detail)),
@@ -214,6 +214,10 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Downloads => Some(("Downloads".into(), Act::Toggle(What::Widget(i)))),
         Island::Alerts => Some((plural(st.unread() as u64, "notification", "notifications"), Act::Toggle(What::Widget(i)))),
         Island::Mail => Some((if st.mail.unread > 0 { format!("Mail, {} unread", st.mail.unread) } else { "Mail".into() }, Act::Toggle(What::Widget(i)))),
+        Island::Phone => {
+            let (how, n) = (super::phone::status(st).0.replace("  \u{b7}  ", ", "), st.phone_notes().count());
+            Some((format!("iPhone. {how}{}", if n > 0 { format!(". {}", plural(n as u64, "notification", "notifications")) } else { String::new() }), Act::Toggle(What::Widget(i))))
+        }
         Island::Status | Island::Clock | Island::Apps | Island::Tray | Island::Call => None,
     }
 }
@@ -231,6 +235,7 @@ fn said(t: &Toast) -> (String, Act) {
         To::Spaces => Act::SpaceOpen(usize::MAX),
         To::File(f) => file(f),
         To::Mail(u) => Act::MailOpen(*u),
+        To::Phone => Act::PhoneAnswer(Some(t.note.id)),
     };
     (format!("{}: {}. {}", t.note.app, t.note.title, t.note.body), act)
 }
@@ -253,7 +258,11 @@ fn note_text(sh: &Shared, body: &str) -> f32 {
 }
 pub fn note_size(st: &State, sh: &Shared) -> (f32, f32) {
     let body = st.toast.as_ref().map_or(0.0, |t| note_text(sh, &t.note.body));
-    (NOTE_W, (NOTE_TEXT.y * 2.0 + 17.0 + 20.0 + 2.0 + body).ceil().max(72.0))
+    (NOTE_W, (NOTE_TEXT.y * 2.0 + 17.0 + 20.0 + 2.0 + body).ceil().max(72.0) + note_foot(st))
+}
+/// Room for buttons below the words.
+fn note_foot(st: &State) -> f32 {
+    if st.toast.as_ref().is_some_and(|t| answers(st, t) || !ringing(st, t).is_empty()) { 42.0 } else { 0.0 }
 }
 pub fn note(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
@@ -266,10 +275,19 @@ pub fn note(ui: &mut Ui) {
     ui.text(&n.app, rect(a.x, a.y, a.w, 17.0), 11.5, 400, c.dim);
     ui.text(if n.title.is_empty() { &n.app } else { &n.title }, rect(a.x, a.y + 17.0, a.w, 20.0), 14.0, 600, c.text);
     if !n.body.is_empty() {
-        let q = rect(a.x, a.y + 39.0, a.w, all.h - a.y * 2.0 - 39.0 + 1.0);
+        let q = rect(a.x, a.y + 39.0, a.w, all.h - note_foot(st) - a.y * 2.0 - 39.0 + 1.0);
         ui.p.clip(rect(q.x, q.y, q.w, q.h + 2.0));
         ui.para(&n.body, q, 12.5, c.dim);
         ui.p.unclip();
+    }
+    let mut foot = rect(a.x, all.h - 46.0, all.w - a.x - 16.0, 32.0);
+    for (i, l, good) in ringing(st, t) {
+        let w = (ui.p.measure(l, 13.0, 600) + 32.0).ceil().min(foot.w);
+        ui.button(foot.cut_left(w), None, l, if good { Kind::Primary } else { Kind::Normal }, Act::PhonePress(n.id, i));
+        foot.cut_left(8.0);
+    }
+    if answers(st, t) {
+        ui.button(foot.cut_left(84.0), Some(g::REPLY), "Reply", Kind::Normal, Act::PhoneAnswer(Some(n.id)));
     }
     // How long it is still there runs around the way to close it.
     let b = rect(all.w - 46.0, 14.0, 32.0, 32.0);
@@ -405,6 +423,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Downloads => return downloads(f, st),
         Island::Alerts => return alerts(f, st),
         Island::Mail => return post(f, st),
+        Island::Phone => return phone(f, st),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
         Island::Status | Island::Clock => {
             // Together, or the quick settings here and the rest there.
@@ -860,6 +879,44 @@ fn post(f: &mut Flow, st: &State) {
     }
     f.gap(if f.down { 9.0 } else { 13.0 });
 }
+/// The iPhone: whether it is connected, its battery, and whether it has something to say.
+fn phone(f: &mut Flow, st: &State) {
+    if !super::phone::there(st) {
+        return;
+    }
+    let c = f.c;
+    let (well, news) = (super::phone::status(st).1, st.phone_notes().next().is_some());
+    f.gap(if f.down { 9.0 } else { 12.0 });
+    f.add(18.0, |ui, r| {
+        ui.p.icon(g::PHONE, r, 17.0, if well { c.text } else { c.faint });
+        if news {
+            ui.p.circle(r.cx() + 5.5, r.cy() - 7.0, 3.4, c.accent);
+        }
+    });
+    if let Some(b) = st.iphone().filter(|_| well).and_then(|d| d.battery) {
+        f.step(6.0);
+        f.text(&format!("{b}%"), if f.down { 11.0 } else { 12.5 }, 600, if b <= 20 { c.warn } else { c.text });
+    }
+    f.gap(if f.down { 8.0 } else { 12.0 });
+}
+/// The buttons for somebody who is calling: which one it is, its sign, and whether it is the good one.
+fn ringing<'a>(st: &State, t: &'a Toast) -> Vec<(usize, &'a str, bool)> {
+    if t.to != To::Phone || !st.cfg.phone.answer || !t.note.offer.call {
+        return vec![];
+    }
+    let good = |i: usize, b: &smooth_core::phone::Button| b.good.unwrap_or(i == 0);
+    t.note.offer.buttons.iter().enumerate().filter(|(_, b)| !b.label.is_empty() && b.input.is_none()).take(3).map(|(i, b)| (i, b.label.as_str(), good(i, b))).collect()
+}
+/// Can this one be answered in the panel?
+fn answers(st: &State, t: &Toast) -> bool {
+    t.to == To::Phone && st.cfg.phone.answer && t.note.offer.send().is_some()
+}
+/// A round button of a call, green or red.
+fn ring_button(ui: &mut Ui, r: Rect, id: u32, (i, label, good): (usize, &str, bool)) {
+    ui.p.fill(r, ui.lit_round(r.h / 2.0), if good { ui.c.good } else { ui.c.bad });
+    ui.p.icon(if good { g::CALL } else { g::HANG_UP }, r, r.h * 0.46, Color::WHITE);
+    ui.spot(r, label, r.h / 2.0, Act::PhonePress(id, i)).tip = Some(label.into());
+}
 /// Something that is crossed out while it is off.
 pub fn crossed(ui: &mut Ui, r: Rect, glyph: char, size: f32, off: bool) {
     let c = ui.c;
@@ -1069,6 +1126,17 @@ fn pill(f: &mut Flow, st: &State) {
                 ui.text(if body.is_empty() { &n.app } else { &body }, rect(r.x, 31.0, r.w, 18.0), 12.5, 400, c.dim);
             });
             f.gap(8.0);
+            let t = st.toast.as_ref().unwrap();
+            for b in ringing(st, t) {
+                f.add(36.0, |ui, r| ring_button(ui, r.center(34.0, 34.0), n.id, b));
+                f.gap(8.0);
+            }
+            if answers(st, t) {
+                f.add(30.0, |ui, r| {
+                    ui.icon_button(r.center(28.0, 28.0), g::REPLY, "Reply", Act::PhoneAnswer(Some(n.id)));
+                });
+                f.gap(2.0);
+            }
             f.add(30.0, |ui, r| {
                 ui.icon_button(r.center(28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
             });

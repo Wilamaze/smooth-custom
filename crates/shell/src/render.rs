@@ -319,6 +319,45 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
             crate::views::mail::PANEL
         }
+        "phone" | "phone-reply" | "phone-chats" | "phone-chat" | "phone-dial" | "phone-none" | "phone-bar" | "phone-toast" | "phone-call" | "phone-corner" => {
+            use crate::phone::{PhoneTab, Told};
+            let said = phone(st, name == "phone-call");
+            st.cfg.phone.chats = name != "phone";
+            match name {
+                "phone-reply" => {
+                    st.phone.answer = Some(71);
+                    st.field = Some(Field::PhoneReply);
+                    st.drafts.insert(Field::PhoneReply, TextBox::new("Sure, see you at six"));
+                    st.phone.told = Some((72, Told::Handed));
+                }
+                "phone-chats" => st.phone.tab = PhoneTab::Chats,
+                "phone-chat" => {
+                    st.phone.tab = PhoneTab::Chats;
+                    st.phone.chat = Some(("Mara".into(), Some(Ok(said))));
+                    st.phone.sending = Some(Told::Unsure);
+                }
+                "phone-dial" => {
+                    st.phone.tab = PhoneTab::Dial;
+                    st.drafts.insert(Field::PhoneNumber, TextBox::new("+49 30 5550134"));
+                }
+                "phone-none" => {
+                    st.notes.clear();
+                    st.net.devices.clear();
+                }
+                "phone-bar" => return Some(vec![]),
+                "phone-toast" | "phone-call" | "phone-corner" => {
+                    let n = st.notes.iter().find(|n| n.id == if name == "phone-call" { 75 } else { 71 }).cloned()?;
+                    (st.toast, st.code) = (Some(Toast { to: To::Phone, ..Toast::new(n, 15) }), None);
+                    if name == "phone-corner" {
+                        st.cfg.alerts.corner = true;
+                        return Some(vec![What::Note]);
+                    }
+                    return Some(vec![]);
+                }
+                _ => {}
+            }
+            crate::views::phone::PANEL
+        }
         "bar-parts" | "bar-call" => {
             let b = &mut st.cfg.bar;
             (b.search, b.task_view, b.own_clock, b.alerts, b.call_bars, b.power) = (true, true, true, true, true, true);
@@ -736,6 +775,46 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], with: Option<&What>, scale: f
     Ok((pw, ph, px))
 }
 
+/// A made-up phone. `call`: it rings.
+pub fn phone(st: &mut State, call: bool) -> Vec<smooth_core::phone::Said> {
+    use smooth_core::phone::{offer, Said, Thread, APP};
+    let now = os::util::now();
+    let reply = r#"<toast><actions><input id="t" type="text" placeHolderContent="Reply"/><action content="Send" hint-inputId="t" arguments="s"/></actions></toast>"#;
+    let ring = r#"<toast scenario="incomingCall"><actions><action content="Accept" hint-buttonStyle="Success" arguments="a"/><action content="Decline" hint-buttonStyle="Critical" arguments="d"/></actions></toast>"#;
+    let one = |id, app: &str, title: &str, body: &str, ago: i64, x: &str| os::notify::Note {
+        id,
+        app: "Phone Link".into(),
+        aumid: APP.into(),
+        title: title.into(),
+        body: body.into(),
+        at: now - ago * 60,
+        source: Some(app.into()),
+        offer: offer(x),
+        ..Default::default()
+    };
+    st.notes.retain(|n| !smooth_core::phone::is(&n.aumid));
+    st.notes.extend([
+        one(71, "Messages", "Mara", "The train is on time, I will be there at six. Can you pick up bread on the way?", 3, reply),
+        one(72, "Messages", "Tom Becker", "See you Monday!", 42, reply),
+        one(73, "Calendar", "Dentist", "Tomorrow at 9:30", 65, ""),
+        one(74, "Weather", "Rain starting soon", "Light rain for the next 40 minutes.", 130, ""),
+    ]);
+    if call {
+        st.notes.push(one(75, "Phone", "Lena Fischer", "Incoming call", 0, ring));
+    }
+    st.cfg.phone.on = true;
+    st.cfg.bar.settle();
+    st.net.bluetooth = Some(true);
+    st.net.devices.insert(0, os::net::Bluetooth { name: "Ada\u{2019}s iPhone".into(), connected: true, battery: Some(78) });
+    st.phone.state.running = true;
+    st.phone.photos = Some(r"C:\Users\Ada\Pictures\iCloud Photos\Photos".into());
+    let t = |who: &str, unread, preview: &str| Thread { who: who.into(), unread, preview: preview.into() };
+    st.phone.threads = Some(Ok(vec![t("Mara", true, "The train is on time, I will be there at six."), t("Tom Becker", false, "See you Monday!"), t("Lena Fischer", false, "Saturday at 10 then"), t("+49 30 5550134", false, "Your parcel has arrived at the shop.")]));
+    let s = |mine, text: &str| Said { mine, who: if mine { "you" } else { "Mara" }.into(), text: text.into(), when: String::new(), sent: true };
+    st.phone.chat = None;
+    vec![s(false, "Are you home tonight?"), s(true, "Yes, from five on"), s(false, "Great. I bring the photos from the lake"), s(true, "Looking forward to it"), s(false, "The train is on time, I will be there at six. Can you pick up bread on the way?")]
+}
+
 /// A made-up inbox.
 pub fn mail(st: &mut State) {
     use smooth_core::mail::{Brief, Inbox, Person};
@@ -757,7 +836,7 @@ pub fn mail(st: &mut State) {
     st.cfg.mail.address = "ada@gmail.com".into();
     st.cfg.bar.settle();
     st.mail.line = crate::post::Line::Fine;
-    st.mail.put(Inbox { valid: 1, list, unread: 2 }, "");
+    st.mail.put(Inbox { valid: 1, list, unread: 2, more: true }, "");
     let b = |t: &str, links: &[(&str, &str)]| Block { text: t.into(), links: links.iter().map(|l| (l.0.to_string(), l.1.to_string())).collect() };
     let blocks = vec![
         b("Hi Ada,", &[]),

@@ -20,6 +20,7 @@ pub mod net;
 pub mod night;
 pub mod notify;
 pub mod ocr;
+pub mod phone;
 pub mod power;
 pub mod privacy;
 pub mod shelf;

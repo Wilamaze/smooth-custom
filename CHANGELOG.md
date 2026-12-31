@@ -3,6 +3,28 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 4.0.0
+
+Use your iPhone from the bar through Phone Link, and find, refresh, and search your mail more easily. The iPhone panel and codes from email are off until you turn them on. Your existing settings do not change.
+
+### New
+
+- **iPhone panel.** Shows the notifications of your iPhone grouped by app, with a button on the bar for the connection and battery. Phone Link keeps running in the background. Install Phone Link and pair your iPhone there once, then turn it on. Find it under Settings › iPhone › Use iPhone.
+- **Replies and calls on the bar.** When Phone Link offers a reply field for a message, you can answer it in Smooth. Incoming calls show the Accept and Decline buttons of Phone Link. Find it under Settings › iPhone › Replies and actions.
+- **Messages.** An early version that shows recent chats and sends messages through the Phone Link window while it stays out of sight. It says "Sent" only when the message appears in the chat, and never sends twice. Requires Phone Link in English and is off until you turn it on. Find it under Settings › iPhone › Messages.
+- **Dialer.** Enter a number and start the call. The call itself opens in Phone Link, where you can mute and hang up. Find it under Settings › iPhone › Dialer.
+- **Recent photos.** Opens your newest photos if iCloud for Windows saves them on this PC. Find it under Settings › iPhone › Recent photos.
+- **Muted apps and hidden previews.** Mute an iPhone app with the bell next to its name, or show only app names on the bar. Find it under Settings › iPhone › Hide previews.
+- **Phone Link check.** Saves a report that shows which features work on your PC. It contains no names, numbers, or messages. Find it under Settings › iPhone › Check Phone Link.
+- **Codes from email.** Shows a sign-in code from a new message on the bar, so you can copy it with one click. It checks the whole inbox, on this PC only. Find it under Settings › Mail › Codes from email.
+- **Search all mail.** The search field in the mail panel finds messages in your whole mailbox, including archived ones.
+
+### Improved
+
+- **Refresh mail.** A button at the top of the mail panel checks for new messages and shows when the list was last updated.
+- **More messages.** The mail panel loads older messages when you scroll to the end. It was limited to the newest 40.
+- **Primary and All mail.** Switch between them directly in the mail panel. Find it under Settings › Mail › Show.
+
 ## 3.4.0
 
 Read and answer your Gmail from the bar, arrange apps in groups like in a dock, and open settings directly from the patch notes. Mail and app groups are off until you turn them on. Your existing settings do not change.

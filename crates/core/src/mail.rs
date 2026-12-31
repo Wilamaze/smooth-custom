@@ -6,8 +6,13 @@ use std::time::Duration;
 
 pub const IMAP: (&str, u16) = ("imap.gmail.com", 993);
 pub const SMTP: (&str, u16) = ("smtp.gmail.com", 465);
-/// How many are listed.
+/// How many are listed at first, and how many more each time somebody wants to see older ones.
 pub const LISTED: usize = 40;
+/// The most that are kept in memory.
+pub const UTMOST: usize = 400;
+/// Marks the number of a message that was found in all mail. There the numbers are others than in the inbox, and none of
+/// them is that large.
+pub const FOUND: u32 = 1 << 31;
 /// How much of each is fetched for the list, and of the one that is read.
 const START: usize = 12 << 10;
 const WHOLE: usize = 3 << 20;
@@ -88,6 +93,8 @@ pub struct Brief {
     pub preview: String,
     pub id: String,
     pub refs: String,
+    /// A code to sign in with, if that is what it brings.
+    pub code: Option<String>,
 }
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Inbox {
@@ -96,6 +103,8 @@ pub struct Inbox {
     /// The newest first.
     pub list: Vec<Brief>,
     pub unread: usize,
+    /// There are older ones that are not listed.
+    pub more: bool,
 }
 
 /// A part of an answer of the server.
@@ -251,10 +260,14 @@ pub struct Imap<W> {
     /// The folders for what is archived and what is deleted. Their names are in the language of the account.
     places: [Option<Vec<u8>>; 2],
     valid: u32,
+    /// The number the next message gets.
+    pub next: u32,
+    /// All mail is open instead of the inbox.
+    all: bool,
 }
 impl<W: Wire> Imap<W> {
     pub fn open(w: W, user: &str, password: &str) -> Res<Imap<W>> {
-        let mut c = Imap { l: Lines { w, got: vec![], at: 0 }, n: 0, places: [None, None], valid: 0 };
+        let mut c = Imap { l: Lines { w, got: vec![], at: 0 }, n: 0, places: [None, None], valid: 0, next: 0, all: false };
         let hello = alive(c.l.line(PATIENCE))?;
         if !hello.starts_with(b"* OK") {
             return Err(Fail::Gone(said(hello.get(2..).unwrap_or(&[]))));
@@ -308,16 +321,76 @@ impl<W: Wire> Imap<W> {
     }
     pub fn select(&mut self) -> Res<u32> {
         let r = self.ask("SELECT INBOX").map_err(plainly)?;
-        let of = |b: &Vec<u8>| {
-            let s = String::from_utf8_lossy(b).to_ascii_uppercase();
-            s.split_once("[UIDVALIDITY ")?.1.split(']').next()?.trim().parse::<u32>().ok()
+        let of = |name: &str| {
+            r.iter().find_map(|b| {
+                let s = String::from_utf8_lossy(b).to_ascii_uppercase();
+                s.split_once(name)?.1.split(']').next()?.trim().parse::<u32>().ok()
+            })
         };
-        self.valid = r.iter().find_map(of).unwrap_or(0);
+        self.valid = of("[UIDVALIDITY ").unwrap_or(0);
+        self.next = of("[UIDNEXT ").unwrap_or(0);
+        self.all = false;
         Ok(self.valid)
+    }
+    /// Go to where this message is, and what it is called there.
+    fn go(&mut self, uid: u32) -> Res<u32> {
+        let all = uid & FOUND != 0;
+        if all != self.all {
+            if all {
+                self.places()?;
+                let Some(to) = self.places[0].clone() else { return Err(Fail::Said("Gmail hides All Mail from other apps".into())) };
+                self.ask(&format!("SELECT {}", quoted(&String::from_utf8_lossy(&to)))).map_err(plainly)?;
+                self.all = true;
+            } else {
+                self.select()?;
+            }
+        }
+        Ok(uid & !FOUND)
+    }
+    /// The newest of all mail that fit these words, which may be anything one can type into the search of Gmail.
+    pub fn find(&mut self, words: &str, most: usize) -> Res<Vec<Brief>> {
+        self.go(FOUND)?;
+        let words: String = words.chars().map(|c| if c.is_control() { ' ' } else { c }).take(200).collect();
+        // Letters outside of English have to be sent as bytes that are counted before.
+        self.n += 1;
+        let tag = format!("a{}", self.n);
+        self.l.w.write(format!("{tag} UID SEARCH CHARSET UTF-8 X-GM-RAW {{{}}}\r\n", words.len()).as_bytes())?;
+        let r = alive(self.answer(PATIENCE))?;
+        if !r.starts_with(b"+") {
+            return Err(Fail::Said(said(r.strip_prefix(tag.as_bytes()).unwrap_or(&r).trim_ascii_start().get(2..).unwrap_or(&[]))));
+        }
+        self.l.w.write(format!("{words}\r\n").as_bytes())?;
+        let mut v = numbers(&self.until(&tag).map_err(plainly)?);
+        v.sort_unstable();
+        let want: Vec<u32> = v.into_iter().rev().take(most).collect();
+        let unread = self.search("UNSEEN")?;
+        let mut out = self.briefs(&want)?;
+        out.sort_by_key(|b| std::cmp::Reverse((b.date, b.uid)));
+        for b in &mut out {
+            b.seen = unread.binary_search(&b.uid).is_err();
+            b.uid |= FOUND;
+            b.code = None;
+        }
+        Ok(out)
+    }
+    /// What came into the inbox after that number, whichever way Gmail sorts it.
+    pub fn since(&mut self, last: u32) -> Res<Vec<Brief>> {
+        // With a star the last one is always in it, new or not.
+        let v: Vec<u32> = self.search(&format!("UID {}:*", last.saturating_add(1)))?.into_iter().filter(|u| *u > last).collect();
+        self.briefs(&v[v.len().saturating_sub(10)..])
+    }
+    fn briefs(&mut self, uids: &[u32]) -> Res<Vec<Brief>> {
+        let fields = "FROM REPLY-TO SUBJECT MESSAGE-ID REFERENCES IN-REPLY-TO CONTENT-TYPE CONTENT-TRANSFER-ENCODING CONTENT-DISPOSITION";
+        let mut out = vec![];
+        for part in uids.chunks(10) {
+            let r = self.fetch(part, &format!("UID X-GM-THRID INTERNALDATE BODY.PEEK[HEADER.FIELDS ({fields})] BODY.PEEK[TEXT]<0.{START}>"))?;
+            out.extend(r.iter().filter_map(|f| brief(f)));
+        }
+        Ok(out)
     }
     fn search(&mut self, what: &str) -> Res<Vec<u32>> {
         let r = self.ask(&format!("UID SEARCH {what}")).map_err(plainly)?;
-        let mut v: Vec<u32> = r.iter().filter_map(|b| b.strip_prefix(b"* SEARCH")).flat_map(|b| values(b, &mut 0, 0)).filter_map(|v| v.number()?.try_into().ok()).collect();
+        let mut v = numbers(&r);
         v.sort_unstable();
         Ok(v)
     }
@@ -332,18 +405,14 @@ impl<W: Wire> Imap<W> {
     }
     /// The newest of the inbox. What is known already is only asked for whether it was read. `primary`: without
     /// promotions and the like, which Gmail sorts out.
-    pub fn list(&mut self, known: &[Brief], primary: bool) -> Res<Inbox> {
+    pub fn list(&mut self, known: &[Brief], primary: bool, most: usize) -> Res<Inbox> {
+        self.go(0)?;
         let sort = if primary { " X-GM-RAW \"category:primary\"" } else { "" };
         let all = self.search(&format!("ALL{sort}"))?;
         let unread = self.search(&format!("UNSEEN{sort}"))?;
-        let want: Vec<u32> = all.iter().rev().take(LISTED).copied().collect();
+        let want: Vec<u32> = all.iter().rev().take(most).copied().collect();
         let fresh: Vec<u32> = want.iter().filter(|u| !known.iter().any(|k| k.uid == **u)).copied().collect();
-        let fields = "FROM REPLY-TO SUBJECT MESSAGE-ID REFERENCES IN-REPLY-TO CONTENT-TYPE CONTENT-TRANSFER-ENCODING CONTENT-DISPOSITION";
-        let mut new = vec![];
-        for part in fresh.chunks(10) {
-            let r = self.fetch(part, &format!("UID X-GM-THRID INTERNALDATE BODY.PEEK[HEADER.FIELDS ({fields})] BODY.PEEK[TEXT]<0.{START}>"))?;
-            new.extend(r.iter().filter_map(|f| brief(f)));
-        }
+        let new = self.briefs(&fresh)?;
         let mut list = vec![];
         for u in want {
             // One that came or went in between is there the next time.
@@ -351,10 +420,11 @@ impl<W: Wire> Imap<W> {
                 list.push(Brief { seen: unread.binary_search(&u).is_err(), ..b.clone() });
             }
         }
-        Ok(Inbox { valid: self.valid, list, unread: unread.len() })
+        Ok(Inbox { valid: self.valid, more: all.len() > most, list, unread: unread.len() })
     }
     /// All of one.
     pub fn read(&mut self, uid: u32) -> Res<Content> {
+        let uid = self.go(uid)?;
         let r = self.fetch(&[uid], &format!("UID BODY.PEEK[]<0.{WHOLE}>"))?;
         let b = r.iter().filter(|f| part(f, "UID").and_then(Val::number) == Some(uid as u64)).find_map(|f| f.iter().find(|x| x.0.starts_with("BODY[")));
         let Some((_, b)) = b else { return Err(Fail::Said("This message is no longer in your inbox".into())) };
@@ -362,6 +432,7 @@ impl<W: Wire> Imap<W> {
         Ok(mime::content(&h, rest))
     }
     pub fn seen(&mut self, uid: u32, on: bool) -> Res<()> {
+        let uid = self.go(uid)?;
         self.ask(&format!("UID STORE {uid} {}FLAGS.SILENT (\\Seen)", if on { '+' } else { '-' })).map_err(plainly).map(drop)
     }
     fn places(&mut self) -> Res<()> {
@@ -384,6 +455,12 @@ impl<W: Wire> Imap<W> {
     /// Out of the inbox: to all the others, or to the bin, from where it can be brought back for 30 days.
     pub fn away(&mut self, uid: u32, bin: bool) -> Res<()> {
         self.places()?;
+        let found = uid & FOUND != 0;
+        let uid = self.go(uid)?;
+        if found && !bin {
+            // It is among all mail already. Only the inbox lets go of it.
+            return self.ask(&format!("UID STORE {uid} -X-GM-LABELS.SILENT (\\Inbox)")).map_err(plainly).map(drop);
+        }
         let Some(to) = self.places[bin as usize].clone() else { return Err(Fail::Said("Gmail hides this folder from other apps".into())) };
         let to = quoted(&String::from_utf8_lossy(&to));
         self.ask(&format!("UID MOVE {uid} {to}")).map_err(plainly).map(drop)
@@ -419,6 +496,9 @@ impl<W: Wire> Imap<W> {
     pub fn bye(&mut self) {
         let _ = self.l.w.write(b"z LOGOUT\r\n");
     }
+}
+fn numbers(r: &[Vec<u8>]) -> Vec<u32> {
+    r.iter().filter_map(|b| b.strip_prefix(b"* SEARCH")).flat_map(|b| values(b, &mut 0, 0)).filter_map(|v| v.number()?.try_into().ok()).collect()
 }
 /// An answer that says that the list is not what it was.
 fn tells(b: &[u8]) -> bool {
@@ -470,13 +550,15 @@ fn brief(f: &[(String, Val)]) -> Option<Brief> {
     let c = mime::content(&h, text.map_or(&[], |t| t.1.bytes()));
     let id = ids("message-id");
     let old = Some(ids("references")).filter(|r| !r.is_empty()).unwrap_or_else(|| ids("in-reply-to"));
+    let subject = mime::words(get("subject"));
     Some(Brief {
         uid,
+        code: crate::codes::mail(&subject, &c.blocks.iter().map(|b| b.text.as_str()).collect::<Vec<_>>()),
         thread: part(f, "X-GM-THRID").and_then(Val::number).unwrap_or(0),
         seen: false,
         answer: if to.address.contains('@') { to } else { from.clone() },
         from,
-        subject: mime::words(get("subject")),
+        subject,
         date: part(f, "INTERNALDATE").and_then(|d| when(&String::from_utf8_lossy(d.bytes()))).unwrap_or(0),
         preview: mime::preview(&c),
         refs: [old, id.clone()].join(" ").trim().to_string(),
@@ -705,7 +787,8 @@ mod tests {
         assert!(f.heard().starts_with("a1 LOGIN \"a\\\"b@x.org\" \"p\\\\wx\"\r\n"), "{}", f.heard());
         assert_eq!(c.select(), Ok(77));
         let known = [Brief { uid: 7, subject: "Old".into(), ..Default::default() }, Brief { uid: 3, subject: "Older".into(), ..Default::default() }];
-        let i = c.list(&known, true).unwrap();
+        let i = c.list(&known, true, LISTED).unwrap();
+        assert!(!i.more && c.list(&i.list, true, 2).unwrap().more);
         assert!(f.heard().contains("UID SEARCH UNSEEN X-GM-RAW \"category:primary\"\r\n") && f.heard().contains("UID FETCH 9 ("));
         assert_eq!((i.valid, i.unread, i.list.iter().map(|b| (b.uid, b.seen)).collect::<Vec<_>>()), (77, 1, vec![(9, false), (7, true), (3, true)]));
         let b = &i.list[0];
@@ -745,6 +828,36 @@ mod tests {
         // Nothing is removed for good when there is nowhere to put it.
         let (mut c, f) = opened(&[("LIST", "% OK~")]);
         assert!(matches!(c.away(5, true), Err(Fail::Said(_))) && !f.heard().contains("MOVE"));
+    }
+    #[test]
+    fn finds_in_all_mail() {
+        let one = mail(4, "Found\r\n");
+        let folders = "* LIST (\\All) \"/\" \"[Gmail]/All Mail\"~* LIST (\\Trash) \"/\" \"[Gmail]/Trash\"~% OK~";
+        let (mut c, f) = opened(&[
+            ("LIST", folders),
+            ("SELECT INBOX", "* OK [UIDVALIDITY 7] x~* OK [UIDNEXT 12] x~% OK~"),
+            ("SELECT \"", "% OK~"),
+            ("UID SEARCH CHARSET", "+ go on~"),
+            ("Grüße", "* SEARCH 2 4~a5 OK~"),
+            ("UID SEARCH UNSEEN", "* SEARCH 4~% OK~"),
+            ("UID SEARCH UID 11:*", "* SEARCH 9~% OK~"),
+            ("UID FETCH 4", &format!("{one}% OK~")),
+            ("UID STORE", "% OK~"),
+            ("UID MOVE", "% OK~"),
+        ]);
+        c.select().unwrap();
+        assert_eq!(c.next, 12);
+        let v = c.find("Grüße an\r\nLOGOUT", 1).unwrap();
+        assert_eq!(v.iter().map(|b| (b.uid, b.seen, b.preview.as_str())).collect::<Vec<_>>(), [(4 | FOUND, false, "Found")]);
+        assert!(f.heard().contains("X-GM-RAW {18}\r\nGrüße an  LOGOUT\r\n"), "{}", f.heard());
+        c.away(4 | FOUND, false).unwrap();
+        c.away(4 | FOUND, true).unwrap();
+        let h = f.heard();
+        assert!(h.contains("UID STORE 4 -X-GM-LABELS.SILENT (\\Inbox)") && h.contains("UID MOVE 4 \"[Gmail]/Trash\""), "{h}");
+        assert_eq!(h.matches("SELECT").count(), 2);
+        // The last one is always named, also when it is old.
+        assert_eq!(c.go(0), Ok(0));
+        assert!(c.since(10).unwrap().is_empty());
     }
     #[test]
     fn waits_for_news() {

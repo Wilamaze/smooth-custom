@@ -69,6 +69,10 @@ pub mod g {
     pub const LINK: char = '\u{E71B}';
     pub const MAIL: char = '\u{E715}';
     pub const REPLY: char = '\u{E8CA}';
+    pub const PHONE: char = '\u{E8EA}';
+    pub const CALL: char = '\u{E717}';
+    pub const CHAT: char = '\u{E8BD}';
+    pub const ERASE: char = '\u{E750}';
     pub const ARCHIVE: char = '\u{E7B8}';
     pub const SHIELD: char = '\u{EA18}';
     pub const PICTURE: char = '\u{E8B9}';

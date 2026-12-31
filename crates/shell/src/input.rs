@@ -1121,6 +1121,13 @@ impl App {
             s.page.scroll(cx, &what, -delta as f32 / 120.0 * NOTCH)
         });
         self.lettered(n, slot);
+        if self.panel() == Some(&crate::views::mail::PANEL) && self.st.mail.open.is_none() && delta < 0 {
+            // Near the end the next ones come by themselves.
+            let near = self.screens[n].surface(slot).and_then(|s| s.page.scrolled()).is_some_and(|s| s.1 > 0.0 && s.0 > s.1 - 300.0);
+            if near && self.st.mail.more && !self.st.mail.looking {
+                self.act(Act::MailMore, self.keyboard());
+            }
+        }
         if matches!(self.grab, Grab::Tile(..)) {
             return self.drag_tile(n, x, y);
         }
@@ -1154,6 +1161,8 @@ impl App {
             What::Calc => Some(Field::Calc),
             What::Notes if self.st.note.is_none() => Some(Field::NoteFind),
             What::Spaces => Some(Field::Space),
+            w if *w == crate::views::mail::PANEL && self.st.mail.open.is_none() && self.st.mail.line == crate::post::Line::Fine => Some(Field::MailFind),
+            w if *w == crate::views::phone::PANEL => crate::views::phone::home_field(&self.st),
             _ => None,
         }
     }
@@ -1338,6 +1347,12 @@ impl App {
             Field::Line => self.note_typed(),
             Field::NoteFind => self.dirty |= topic::LISTS,
             Field::Reply => self.dirty |= topic::MAIL,
+            Field::PhoneReply | Field::PhoneNumber => self.dirty |= topic::PHONE,
+            // Emptied, it shows the inbox again.
+            Field::MailFind if self.st.draft(f).trim().is_empty() => {
+                self.st.mail.found = None;
+                self.dirty |= topic::MAIL | topic::SIZE;
+            }
             _ => {}
         }
     }
@@ -1360,7 +1375,7 @@ impl App {
             VK_ESCAPE if menu => return self.close_menu(),
             VK_ESCAPE => {
                 match self.st.field {
-                    Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips | Field::Settings) => {
+                    Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips | Field::Settings | Field::MailFind) => {
                         self.st.drafts.insert(f, TextBox::default());
                         self.dirty |= topic::EDIT;
                         self.edited(f);
@@ -1375,6 +1390,10 @@ impl App {
                         if let Some(a) = a {
                             self.act(a, self.keyboard());
                         }
+                    }
+                    _ if self.panel() == Some(&crate::views::phone::PANEL) && (self.st.phone.chat.is_some() || self.st.phone.answer.is_some()) => {
+                        let a = if self.st.phone.chat.is_some() { Act::PhoneChat(None) } else { Act::PhoneAnswer(None) };
+                        self.act(a, self.keyboard());
                     }
                     Some(Field::WifiPassword) => {
                         self.set_field(None);

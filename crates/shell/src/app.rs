@@ -38,6 +38,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tick {
     Minute,
+    /// How it is with the iPhone.
+    Phone,
     Second,
     Stats,
     /// Something the pill shows has run out.
@@ -209,6 +211,8 @@ pub struct App {
     /// Whoever talks to the mail server, and a password that has not been accepted yet.
     pub post: Option<crate::post::Engine>,
     pub post_number: u32,
+    /// Whoever talks to Phone Link.
+    pub phone: Option<std::sync::mpsc::Sender<smooth_platform::phone::Cmd>>,
     pub post_key: Option<String>,
     /// The screen the settings were pulled to, and how far they were scrolled.
     pub brought: Option<(isize, f32)>,
@@ -375,6 +379,7 @@ impl App {
             brought: None,
             post: None,
             post_number: 0,
+            phone: None,
             post_key: None,
             unsaved: Unsaved::default(),
             lister: wins::Lister::default(),
@@ -460,6 +465,7 @@ impl App {
         }
         a.tools_start();
         a.mail_start();
+        a.phone_start();
         a.arrived();
         if !a.st.cfg.general.welcomed && !run.hands_off {
             a.open(What::Welcome(0), None, None);
@@ -800,6 +806,7 @@ impl App {
             }
             Tick::Cover => taskbar::cover_again(),
             Tick::Tip => self.show_tip(),
+            Tick::Phone => self.phone_look(),
             Tick::Unhover => {
                 if self.soft {
                     self.close(false);
@@ -1276,6 +1283,7 @@ impl App {
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
             Msg::Windows(wins::Change::Foreground) => {
                 self.tray_foreground(false);
+                self.phone_front();
                 if self.game {
                     self.after(Tick::Windows, 40);
                 }
@@ -1552,6 +1560,7 @@ impl App {
             Msg::Refused(id) => self.say(&format!("{} does not take files here", self.st.app_name(&id)), "Open them from inside the app"),
             Msg::ChosenPicture(p) => self.set(move |c| c.look.picture = p),
             Msg::Mail(n, x) => self.mail_news(n, x),
+            Msg::Phone(n) => self.phone_news(n),
             Msg::Settings(Some(mut c)) => {
                 // The password is not in the file, so the account stays what it is here.
                 c.mail.address.clone_from(&self.st.cfg.mail.address);
@@ -1814,7 +1823,9 @@ impl App {
 
     /// Read the list of windows and match them with apps.
     pub fn windows(&mut self) {
-        let list = self.lister.list();
+        let mut list = self.lister.list();
+        // Phone Link while it is out of sight.
+        list.retain(|w| self.st.phone.state.parked == 0 || w.hwnd != self.st.phone.state.parked);
         let st = &mut self.st;
         let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
         let mut owner = HashMap::new();
@@ -2214,6 +2225,7 @@ impl App {
                 self.st.heard = Instant::now();
                 let _ = self.to.audio.send(audio::Cmd::Watch(true));
             }
+            What::Widget(Island::Phone) => self.phone_opened(),
             What::Music => {
                 let _ = self.to.media.send(media::Cmd::Look);
                 self.st.heard = Instant::now();
@@ -2461,6 +2473,9 @@ impl App {
                 let notes = &self.st.notes;
                 self.st.icons.borrow_mut().retain(|k, _| k.strip_prefix(FACE).is_none_or(|p| notes.iter().any(|n| n.face.as_ref().is_some_and(|f| f.path == p))));
                 let fresh: Vec<_> = self.st.notes.iter().filter(|n| new.contains(&n.id) && !self.st.cfg.alerts.muted.contains(&n.aumid)).cloned().collect();
+                // The phone has stopped ringing.
+                let notes = &self.st.notes;
+                self.st.toast.take_if(|t| t.to == To::Phone && t.note.offer.call && !notes.iter().any(|n| n.id == t.note.id));
                 for n in fresh.into_iter().rev() {
                     self.toast(n);
                 }
@@ -2516,16 +2531,31 @@ impl App {
         if self.st.cfg.alerts.codes {
             if let Some(d) = smooth_core::codes::find(&format!("{}\n{}", n.title, n.body)) {
                 let from = if n.title.is_empty() { n.app.clone() } else { n.title.clone() };
-                self.keep(StashKind::Code { code: d.clone(), from: from.clone() });
-                self.st.code = Some(Code { digits: d, from, copied: false, until: Instant::now() + CODE });
-                self.dirty |= topic::PILL;
-                return;
+                // What is on the phone stays there.
+                if !self.st.cfg.phone.on || !smooth_core::phone::is(&n.aumid) {
+                    self.keep(StashKind::Code { code: d.clone(), from: from.clone() });
+                }
+                return self.code(d, from);
             }
         }
         if self.st.cfg.alerts.in_pill && !self.quiet() {
-            self.st.toast = Some(Toast::new(n, self.st.cfg.alerts.seconds as u64));
+            let t = match self.st.cfg.phone.on && smooth_core::phone::is(&n.aumid) {
+                true => self.phone_toast(n),
+                false => Some(Toast::new(n, self.st.cfg.alerts.seconds as u64)),
+            };
+            let Some(t) = t else { return };
+            // Nothing takes the place of somebody who is calling.
+            if self.st.toast.as_ref().is_some_and(|t| t.to == To::Phone && t.note.offer.call && t.until > Instant::now()) {
+                return;
+            }
+            self.st.toast = Some(t);
             self.dirty |= topic::NOTES;
         }
+    }
+    /// The pill offers it for a while.
+    pub fn code(&mut self, digits: String, from: String) {
+        self.st.code = Some(Code { digits, from, copied: false, until: Instant::now() + CODE });
+        self.dirty |= topic::PILL;
     }
     /// A message of our own.
     pub fn say(&mut self, title: &str, body: &str) {
@@ -2849,8 +2879,14 @@ impl App {
         if was.ai != now.ai {
             self.after(Tick::Limits, 0);
         }
-        if was.mail.address != now.mail.address || was.mail.primary != now.mail.primary {
+        if was.mail != now.mail {
             self.mail_changed();
+        }
+        if was.phone.on != now.phone.on {
+            self.phone_start();
+        }
+        if was.phone != now.phone {
+            self.dirty |= topic::PHONE;
         }
         if was.feeds.github != now.feeds.github {
             self.st.github.clear();

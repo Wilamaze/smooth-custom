@@ -56,6 +56,9 @@ jobs:
       - name: A click on what plays goes to its tab
         timeout-minutes: 5
         run: cargo test --locked -p smooth-platform -- --ignored --nocapture goes_to_the_right_tab 2>&1 | tee tabs.txt || { grep -A3 panicked tabs.txt | head -8 | tr '\r\n' '  ' | sed 's/^/::error::/'; exit 1; }
+      - name: Chats are read and answered in a window that nobody sees
+        timeout-minutes: 6
+        run: cargo test --locked -p smooth-platform -- --ignored --nocapture reads_and_answers_a_chat 2>&1 | tee phone.txt || { grep -A3 panicked phone.txt | head -c 3000 | tr '\r\n' '  ' | sed 's/^/::error::/'; exit 1; }
       - name: Walk through every panel on a real screen
         timeout-minutes: 8
         env:

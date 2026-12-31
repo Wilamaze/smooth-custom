@@ -66,6 +66,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Ai => (g::BOLT, "AI Limits"),
         Page::Feeds => (g::GLOBE, "Weather & Calendar"),
         Page::Mail => (g::MAIL, "Mail"),
+        Page::Phone => (g::PHONE, "iPhone"),
         Page::Privacy => (g::SHIELD, tr("Privacy")),
         Page::Story => (g::STORY, "Patch Notes"),
         Page::About => (g::INFO, tr("About")),
@@ -84,6 +85,7 @@ fn about(p: Page) -> &'static str {
         Page::Keys => "Keyboard, Alt+Tab, and window tools",
         Page::Feeds => "Location, units, and shared calendars",
         Page::Mail => "Gmail account and notifications",
+        Page::Phone => "Notifications, messages, and calls through Phone Link",
         Page::Ai => "Usage limits of your AI plans",
         Page::Privacy => "What stays on this PC and what goes online",
         Page::Story => "What changed in each version",
@@ -567,6 +569,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Clock => tr("Clock"),
         Island::Alerts => tr("Notifications"),
         Island::Mail => "Mail",
+        Island::Phone => "iPhone",
         Island::ShowDesktop => tr("Show desktop"),
     }
 }
@@ -1050,11 +1053,59 @@ fn rows(l: &mut List, p: Page) {
             l.section("Inbox");
             l.pick("Show", if m.primary { "Leaves out promotions, social updates, and other sorted mail." } else { "Includes promotions, social updates, and other sorted mail." }, picks!(m.primary, mail.primary; "Primary" => true, "All mail" => false));
             l.toggle("New mail notifications", "Shows the sender and subject when new mail arrives.", m.tell, |c| c.mail.tell ^= true);
+            l.toggle("Codes from email", "Shows a code from a new message on the bar, so you can copy it with one click. Checks the whole inbox, on this PC only.", m.codes, |c| c.mail.codes ^= true);
             l.toggle("Mail button", "Shows the number of unread messages on the bar.", cfg.bar.mail, |c| {
                 c.bar.mail ^= true;
                 c.bar.settle();
             });
             l.note("Press Win+Alt+M to open your mail. Pictures in messages are never loaded, so senders can\u{2019}t tell that you opened a message.");
+        }
+        Page::Phone => {
+            let p = &cfg.phone;
+            let there = st.apps.iter().any(|a| smooth_core::phone::is(&a.id));
+            l.section("Phone Link");
+            if !there {
+                l.button("Get Phone Link", "Smooth reaches your iPhone through Phone Link, which was not found on this PC.", "Open Store", Act::Url(super::phone::STORE.into()));
+            }
+            l.toggle("Use iPhone", "Keeps Phone Link running in the background. Pair your iPhone in Phone Link first.", p.on, |c| c.phone.on ^= true);
+            if p.on {
+                let (how, _) = super::phone::status(st);
+                let name = st.iphone().map_or("iPhone", |d| d.name.as_str()).to_string();
+                l.button(&name, &format!("{}.", how.replace("  \u{b7}  ", ", ")), "Open Phone Link", Act::PhoneShow);
+                let others: Vec<_> = st.net.devices.iter().map(|d| d.name.clone()).filter(|d| !d.is_empty()).collect();
+                if st.iphone().is_none() && !others.is_empty() {
+                    let mut names: Vec<(String, bool, Act)> = vec![];
+                    for d in others.into_iter().take(4) {
+                        let own = p.device == d;
+                        names.push((d.clone(), own, Act::Set(Rc::new(move |c| c.phone.device = d.clone()))));
+                    }
+                    for (d, _, a) in names {
+                        l.button(&d, "Bluetooth device.", "Use as iPhone", a);
+                    }
+                }
+            }
+            l.section("Features");
+            l.toggle("Replies and actions", "Shows the reply field and buttons that a notification offers, including those for calls.", p.answer, |c| c.phone.answer ^= true);
+            l.toggle("Messages", "Shows recent chats and sends messages through the Phone Link window, which stays out of sight. Requires Phone Link in English.", p.chats, |c| c.phone.chats ^= true);
+            l.toggle("Dialer", "Adds a keypad. Calls open in Phone Link.", p.dial, |c| c.phone.dial ^= true);
+            l.toggle("Recent photos", "Shows your newest photos if iCloud for Windows saves them on this PC.", p.photos, |c| c.phone.photos ^= true);
+            l.toggle("iPhone button", "Shows the connection, battery, and new notifications on the bar.", cfg.bar.phone, |c| {
+                c.bar.phone ^= true;
+                c.bar.settle();
+            });
+            l.section("Privacy");
+            l.toggle("Hide previews", "Shows only the app name on the bar. Open the iPhone panel to read the notification.", p.hide, |c| c.phone.hide ^= true);
+            l.section("Muted");
+            for m in &p.muted {
+                l.button(m, "Does not appear on the bar.", "Unmute", Act::PhoneMute(m.clone()));
+            }
+            if p.muted.is_empty() {
+                l.note("To mute an app, select the bell next to its name in the iPhone panel.");
+            }
+            l.section("Support");
+            let going = st.phone.checking;
+            l.button("Check Phone Link", "Saves a report to Downloads that shows which features work on this PC. It contains no names, numbers, or messages.", if going { "Checking\u{2026}" } else { "Check" }, if going || !p.on { Act::None } else { Act::PhoneCheck });
+            l.note("To avoid seeing notifications twice, turn on Hide Windows banners under Notifications. Screen mirroring, group chats, and pictures in messages are not available.");
         }
         Page::Feeds => {
             l.section(tr("Weather"));
@@ -1105,6 +1156,7 @@ fn rows(l: &mut List, p: Page) {
             l.about(tr("Notifications"), "Read only while the home panel, the bar, or sign-in codes need them. Codes are deleted when Smooth closes, unless you pin them.");
             l.about("Discord calls", "During a call, Smooth reads whether you are muted or deafened and whether the call is active, and uses the buttons in Discord for you.");
             l.about("Browser tabs", "To open the tab that is playing, Smooth compares the title with the names of your open tabs. It never reads web pages.");
+            l.about("iPhone", "Notifications and chats come from Phone Link on this PC. They are kept in memory only and never sent anywhere else.");
             l.about("Quick actions", "Right-click menus show the lists that apps and Windows keep on this PC. Smooth does not store them.");
             l.about("Text in pictures", "Recognized by Windows on this PC, and only when you ask for it.");
             l.section("Online");

@@ -984,9 +984,106 @@ fn walks_through_everything() {
     w.press(post, |a| matches!(a, Act::MailAway(9, false)));
     w.wait(300);
     same!(w, (w.a.st.mail.open, w.a.st.mail.list.len()), (None, 6));
+    // Older ones, everything that is new, and a search.
+    w.press(post, |a| matches!(a, Act::MailLook));
+    same!(w, w.a.st.mail.looking, true);
+    w.a.st.mail.looking = false;
+    for c in "lake".chars() {
+        w.a.input(Ev::Char(c));
+    }
+    same!(w, w.a.st.draft(Field::MailFind), "lake");
+    w.a.input(Ev::Key(VK_RETURN.0));
+    w.wait(300);
+    same!(w, w.a.st.mail.found.as_ref().map(|f| f.words.clone()), Some("lake".into()));
+    w.fits(post);
+    w.press(post, |a| matches!(a, Act::MailUnfind));
+    w.wait(300);
+    ok!(w, w.a.st.mail.found.is_none() && w.a.st.draft(Field::MailFind).is_empty(), "still searching");
     w.a.st.mail = Default::default();
     w.a.dirty |= topic::ALL;
     w.close();
+
+    w.at("the phone");
+    ok!(w, w.a.screens[0].island(Island::Phone).is_none(), "there without being asked for");
+    let was = w.a.st.cfg.phone.clone();
+    let notes = w.a.st.notes.clone();
+    let said = crate::render::phone(&mut w.a.st, true);
+    w.a.st.cfg.phone.chats = true;
+    w.a.dirty |= topic::ALL;
+    w.wait(500);
+    let phone = Slot::Bar(Island::Phone);
+    // Somebody is calling: the pill has the buttons of the notification, and nothing else gets in between.
+    let ring = w.a.st.notes.iter().find(|n| n.id == 75).cloned().unwrap();
+    let other = w.a.st.notes.iter().find(|n| n.id == 71).cloned().unwrap();
+    w.a.st.toast = None;
+    w.a.toast(ring);
+    w.a.toast(other.clone());
+    w.wait(300);
+    same!(w, w.a.st.toast.as_ref().map(|t| t.note.id), Some(75));
+    w.press(Slot::Bar(Island::Pill), |a| matches!(a, Act::PhonePress(75, 1)));
+    ok!(w, w.a.st.toast.is_none(), "still ringing");
+    // An answer to a message starts in the pill and goes on in the panel.
+    w.a.toast(smooth_platform::notify::Note { body: "Something else".into(), ..other.clone() });
+    w.wait(300);
+    w.press(Slot::Bar(Island::Pill), |a| matches!(a, Act::PhoneAnswer(Some(71))));
+    w.wait(500);
+    same!(w, (w.a.st.phone.answer, w.a.st.field), (Some(71), Some(Field::PhoneReply)));
+    w.fits(phone);
+    for c in "On my way".chars() {
+        w.a.input(Ev::Char(c));
+    }
+    w.a.input(Ev::Key(VK_RETURN.0));
+    same!(w, w.a.st.phone.told.clone(), Some((71, crate::phone::Told::Going)));
+    w.a.phone_news(crate::phone::News::Answered(71, true));
+    w.wait(300);
+    same!(w, (w.a.st.phone.told.clone(), w.a.st.phone.answer, w.a.st.field), (Some((71, crate::phone::Told::Handed)), None, None));
+    w.press(phone, |a| matches!(a, Act::PhoneMute(m) if m == "Messages"));
+    w.a.st.toast = None;
+    w.a.toast(smooth_platform::notify::Note { body: "Nobody sees this".into(), ..other.clone() });
+    ok!(w, w.a.st.toast.is_none(), "muted, and still there");
+    w.press(phone, |a| matches!(a, Act::PhoneMute(m) if m == "Messages"));
+    w.a.st.cfg.phone.hide = true;
+    w.a.toast(smooth_platform::notify::Note { body: "Nor this".into(), ..other });
+    let t = w.a.st.toast.take().map(|t| format!("{}{}", t.note.title, t.note.body)).unwrap_or_default();
+    ok!(w, t.contains("Messages") && !t.contains("Mara") && !t.contains("Nor"), "{t:?}");
+    // One chat, a message that nobody confirms, and one that fails.
+    w.press(phone, |a| matches!(a, Act::PhoneTab(crate::phone::PhoneTab::Chats)));
+    w.wait(300);
+    w.fits(phone);
+    w.press(phone, |a| matches!(a, Act::PhoneChat(Some(p)) if p == "Mara"));
+    let chat = |r| crate::phone::News::Engine(smooth_platform::phone::Event::Chat("Mara".into(), r));
+    let sent = |o| crate::phone::News::Engine(smooth_platform::phone::Event::Sent("Mara".into(), o));
+    w.a.phone_news(chat(Ok(said)));
+    w.wait(300);
+    w.fits(phone);
+    for c in "Yes".chars() {
+        w.a.input(Ev::Char(c));
+    }
+    w.press(phone, |a| matches!(a, Act::PhoneSend));
+    same!(w, w.a.st.phone.sending.clone(), Some(crate::phone::Told::Going));
+    w.a.phone_news(sent(smooth_platform::phone::Outcome::Failed("No".into())));
+    same!(w, w.a.st.draft(Field::PhoneReply), "Yes");
+    w.a.phone_news(sent(smooth_platform::phone::Outcome::Unsure));
+    ok!(w, w.a.st.draft(Field::PhoneReply).is_empty(), "it would be sent twice");
+    w.wait(300);
+    w.fits(phone);
+    w.a.input(Ev::Key(VK_ESCAPE.0));
+    ok!(w, w.a.st.phone.chat.is_none(), "still in the chat");
+    w.press(phone, |a| matches!(a, Act::PhoneTab(crate::phone::PhoneTab::Dial)));
+    w.wait(300);
+    for k in ['+', '4', '9'] {
+        w.press(phone, |a| matches!(a, Act::PhoneKey(x) if *x == k));
+    }
+    w.a.input(Ev::Char('3'));
+    same!(w, w.a.st.draft(Field::PhoneNumber), "+493");
+    w.press(phone, |a| matches!(a, Act::PhoneKey('\u{8}')));
+    same!(w, w.a.st.draft(Field::PhoneNumber), "+49");
+    w.fits(phone);
+    w.a.st.drafts.remove(&Field::PhoneNumber);
+    (w.a.st.cfg.phone, w.a.st.phone, w.a.st.notes, w.a.st.toast) = (was, Default::default(), notes, None);
+    w.a.dirty |= topic::ALL;
+    w.close();
+    w.wait(300);
 
     w.at("a bar at the side");
     let was = w.rect(Slot::Bar(Island::Pill));

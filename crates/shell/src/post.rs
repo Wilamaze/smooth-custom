@@ -10,7 +10,7 @@ use smooth_core::mime::Content;
 use smooth_platform::mail::{Cut, Secure};
 use smooth_platform::util::{now, thread, to_local};
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::time::Duration;
@@ -43,6 +43,10 @@ pub enum News {
     /// This was not done, for that reason.
     Undone(Order, String),
     Sent(u32, Result<(), Fail>),
+    /// A code to sign in with has come, and from whom.
+    Code(String, String),
+    /// What was found for these words.
+    Found(String, Result<Vec<Brief>, String>),
 }
 #[derive(Clone, Debug)]
 pub enum Order {
@@ -50,7 +54,30 @@ pub enum Order {
     Seen(u32, bool),
     Away(u32, bool),
     Send(Box<(Brief, String, Content)>),
+    /// See what there is now.
+    Look,
+    /// Search all mail.
+    Find(String),
 }
+/// What somebody was looking for in all mail.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Found {
+    pub words: String,
+    /// `None` until there is an answer.
+    pub done: Option<Result<(), String>>,
+    pub list: Vec<Brief>,
+}
+/// How much is wanted. It can change while there is a connection.
+#[derive(Default)]
+struct Want {
+    primary: AtomicBool,
+    most: AtomicUsize,
+    codes: AtomicBool,
+}
+/// How old a code may be to be of any use.
+const FRESH: i64 = 10 * 60;
+/// How much is found at the most.
+const FINDS: usize = 40;
 
 #[derive(Default)]
 pub struct Mail {
@@ -73,10 +100,17 @@ pub struct Mail {
     top: Option<(u32, u32)>,
     /// The address that somebody is signing in with. Only once that works it is written down.
     pub trying: Option<String>,
+    /// There are older ones, and how many are wanted by now.
+    pub more: bool,
+    pub most: usize,
+    /// Somebody wants to know what is new, and when that was last known.
+    pub looking: bool,
+    pub looked: Option<i64>,
+    pub found: Option<Found>,
 }
 impl Mail {
     pub fn get(&self, uid: u32) -> Option<&Brief> {
-        self.list.iter().find(|b| b.uid == uid)
+        self.list.iter().chain(self.found.iter().flat_map(|f| &f.list)).find(|b| b.uid == uid)
     }
     pub fn content(&self, uid: u32) -> Option<&Result<Content, String>> {
         self.read.get(&uid)
@@ -86,8 +120,9 @@ impl Mail {
         if self.top.is_some_and(|t| t.0 != i.valid) {
             // The numbers mean something else now.
             (self.gone, self.marks, self.read, self.top) = Default::default();
-            (self.open, self.replying) = (None, false);
+            (self.open, self.replying, self.found) = (None, false, None);
         }
+        (self.more, self.looking, self.looked) = (i.more, false, Some(now()));
         self.marks.retain(|u, on| i.list.iter().any(|b| b.uid == *u && b.seen != *on));
         let (mut unread, mut list) = (i.unread, vec![]);
         for mut b in i.list {
@@ -106,15 +141,20 @@ impl Mail {
         let new = list.iter().filter(|b| before.is_some_and(|t| b.uid > t) && !b.seen && !b.from.address.eq_ignore_ascii_case(own)).cloned().collect();
         self.top = Some((i.valid, before.unwrap_or(0).max(most)));
         // What is being read stays, also when it left the inbox somewhere else.
-        if let Some(b) = self.open.filter(|u| !list.iter().any(|b| b.uid == *u)).and_then(|u| self.get(u)).cloned() {
+        if let Some(b) = self.open.filter(|u| u & mail::FOUND == 0 && !list.iter().any(|b| b.uid == *u)).and_then(|u| self.get(u)).cloned() {
             let at = list.iter().position(|x| x.uid < b.uid).unwrap_or(list.len());
             list.insert(at, b);
         }
-        self.read.retain(|u, _| list.iter().any(|b| b.uid == *u));
+        self.read.retain(|u, _| u & mail::FOUND != 0 || list.iter().any(|b| b.uid == *u));
         (self.list, self.unread) = (list, unread);
         new
     }
     pub fn mark(&mut self, uid: u32, on: bool) -> bool {
+        if uid & mail::FOUND != 0 {
+            // The inbox hears of it from the server, if it is in there.
+            let b = self.found.iter_mut().flat_map(|f| &mut f.list).find(|b| b.uid == uid && b.seen != on);
+            return b.map(|b| b.seen = on).is_some();
+        }
         let Some(b) = self.list.iter_mut().find(|b| b.uid == uid && b.seen != on) else { return false };
         b.seen = on;
         self.unread = if on { self.unread.saturating_sub(1) } else { self.unread + 1 };
@@ -122,16 +162,19 @@ impl Mail {
         true
     }
     pub fn take(&mut self, uid: u32) {
-        if let Some(b) = self.get(uid) {
-            if !b.seen {
+        if let Some(f) = self.found.as_mut().filter(|_| uid & mail::FOUND != 0) {
+            f.list.retain(|b| b.uid != uid);
+        } else {
+            if self.get(uid).is_some_and(|b| !b.seen) {
                 self.unread = self.unread.saturating_sub(1);
             }
+            self.gone.insert(uid);
+            self.list.retain(|b| b.uid != uid);
         }
-        self.gone.insert(uid);
-        self.list.retain(|b| b.uid != uid);
         if self.open == Some(uid) {
             (self.open, self.replying) = (None, false);
         }
+        self.read.remove(&uid);
     }
     /// It did not work, so the next list tells how it is.
     pub fn undo(&mut self, o: &Order) {
@@ -155,7 +198,7 @@ impl Mail {
 pub struct Engine {
     pub number: u32,
     address: String,
-    primary: bool,
+    want: Arc<Want>,
     orders: Sender<Order>,
     nudge: Sender<()>,
     stop: Arc<AtomicBool>,
@@ -169,16 +212,17 @@ impl Drop for Engine {
     }
 }
 impl Engine {
-    pub fn start(link: &Link, number: u32, address: String, password: String, primary: bool) -> Engine {
+    pub fn start(link: &Link, number: u32, address: String, password: String, primary: bool, codes: bool) -> Engine {
         let _ = smooth_core::mime::OLD.set(smooth_platform::mail::old_text);
         let (orders, todo) = channel();
         let (nudge, nudged) = channel();
-        let e = Engine { number, address: address.clone(), primary, orders, nudge, stop: Default::default(), cuts: Default::default() };
+        let want = Arc::new(Want { primary: primary.into(), most: mail::LISTED.into(), codes: codes.into() });
+        let e = Engine { number, address: address.clone(), want: want.clone(), orders, nudge, stop: Default::default(), cuts: Default::default() };
         let say = |link: Link| move |n: News| link.send(Msg::Mail(number, n));
         let (tell, stop, cut, who) = (say(link.clone()), e.stop.clone(), e.cuts[0].clone(), (address.clone(), password.clone()));
-        thread("mail", move || listen(tell, &stop, &cut, &nudged, &who.0, &who.1, primary));
-        let (tell, stop, cut) = (say(link.clone()), e.stop.clone(), e.cuts[1].clone());
-        thread("mail orders", move || obey(tell, &stop, &cut, &todo, &address, &password));
+        thread("mail", move || listen(tell, &stop, &cut, &nudged, &who.0, &who.1, &want));
+        let (tell, stop, cut, want) = (say(link.clone()), e.stop.clone(), e.cuts[1].clone(), e.want.clone());
+        thread("mail orders", move || obey(tell, &stop, &cut, &todo, &address, &password, &want));
         e
     }
     pub fn order(&self, o: Order) {
@@ -191,18 +235,27 @@ impl Engine {
     }
 }
 
-fn listen(tell: impl Fn(News), stop: &AtomicBool, cut: &Cut, nudged: &Receiver<()>, address: &str, password: &str, primary: bool) {
+fn listen(tell: impl Fn(News), stop: &AtomicBool, cut: &Cut, nudged: &Receiver<()>, address: &str, password: &str, want: &Want) {
     let mut known: Vec<Brief> = vec![];
-    let (mut valid, mut wait) = (0, 5);
+    let (mut valid, mut wait, mut last) = (0, 5, 0);
     while !stop.load(SeqCst) {
         let mut go = || -> mail::Res<()> {
             let mut c = Imap::open(Secure::connect(mail::IMAP, cut)?, address, password)?;
             let v = c.select()?;
             if v != valid {
-                (valid, known) = (v, vec![]);
+                (valid, known, last) = (v, vec![], c.next.saturating_sub(1));
             }
             loop {
-                let i = c.list(&known, primary)?;
+                // First what somebody is waiting for.
+                if want.codes.load(SeqCst) && last > 0 {
+                    for b in c.since(last)? {
+                        last = last.max(b.uid);
+                        if let Some(k) = b.code.as_ref().filter(|_| (now() - b.date).abs() < FRESH) {
+                            tell(News::Code(k.clone(), b.from.shown().to_string()));
+                        }
+                    }
+                }
+                let i = c.list(&known, want.primary.load(SeqCst), want.most.load(SeqCst))?;
                 known.clone_from(&i.list);
                 wait = 5;
                 tell(News::Inbox(i));
@@ -236,7 +289,8 @@ fn listen(tell: impl Fn(News), stop: &AtomicBool, cut: &Cut, nudged: &Receiver<(
     }
 }
 
-fn obey(tell: impl Fn(News), stop: &AtomicBool, cut: &Cut, todo: &Receiver<Order>, address: &str, password: &str) {
+fn obey(tell: impl Fn(News), stop: &AtomicBool, cut: &Cut, todo: &Receiver<Order>, address: &str, password: &str, want: &Want) {
+    let mut known: Vec<Brief> = vec![];
     let mut line: Option<Imap<Secure>> = None;
     loop {
         let o = match todo.recv_timeout(Duration::from_secs(240)) {
@@ -264,7 +318,7 @@ fn obey(tell: impl Fn(News), stop: &AtomicBool, cut: &Cut, todo: &Receiver<Order
         }
         let mut old = line.is_some();
         let r = loop {
-            let r = ask(&mut line, cut, address, password, &o);
+            let r = ask(&mut line, cut, address, password, &o, &mut known, want);
             match r {
                 // It may have been cut while nobody used it. All of these can be done twice.
                 Err(Fail::Gone(_) | Fail::Quiet) if old => (line, old) = (None, false),
@@ -279,25 +333,43 @@ fn obey(tell: impl Fn(News), stop: &AtomicBool, cut: &Cut, todo: &Receiver<Order
             _ => "The server does not answer".into(),
         };
         match (&o, r) {
-            (Order::Read(u), Ok(c)) => tell(News::Read(*u, Ok(c.unwrap_or_default()))),
+            (Order::Read(u), Ok(Got::Content(c))) => tell(News::Read(*u, Ok(c))),
+            (Order::Look, Ok(Got::Inbox(i))) => tell(News::Inbox(i)),
+            (Order::Look, Err(f)) => tell(News::Line(Line::Down(words(f)))),
+            (Order::Find(q), Ok(Got::Found(v))) => tell(News::Found(q.clone(), Ok(v))),
+            (Order::Find(q), Err(f)) => tell(News::Found(q.clone(), Err(words(f)))),
             (Order::Read(u), Err(f)) => tell(News::Read(*u, Err(words(f)))),
             (_, Err(f)) => tell(News::Undone(o.clone(), words(f))),
             _ => {}
         }
     }
 }
-fn ask(line: &mut Option<Imap<Secure>>, cut: &Cut, address: &str, password: &str, o: &Order) -> mail::Res<Option<Content>> {
+enum Got {
+    Nothing,
+    Content(Content),
+    Inbox(Inbox),
+    Found(Vec<Brief>),
+}
+fn ask(line: &mut Option<Imap<Secure>>, cut: &Cut, address: &str, password: &str, o: &Order, known: &mut Vec<Brief>, want: &Want) -> mail::Res<Got> {
     if line.is_none() {
         let mut c = Imap::open(Secure::connect(mail::IMAP, cut)?, address, password)?;
         c.select()?;
         *line = Some(c);
     }
-    let Some(c) = line else { return Ok(None) };
+    let Some(c) = line else { return Ok(Got::Nothing) };
     match o {
-        Order::Read(u) => c.read(*u).map(Some),
-        Order::Seen(u, on) => c.seen(*u, *on).map(|_| None),
-        Order::Away(u, bin) => c.away(*u, *bin).map(|_| None),
-        Order::Send(_) => Ok(None),
+        Order::Read(u) => c.read(*u).map(Got::Content),
+        Order::Seen(u, on) => c.seen(*u, *on).map(|_| Got::Nothing),
+        Order::Away(u, bin) => c.away(*u, *bin).map(|_| Got::Nothing),
+        Order::Look => {
+            // A server need not tell of what is new until it is asked for the box again.
+            c.select()?;
+            let i = c.list(known, want.primary.load(SeqCst), want.most.load(SeqCst))?;
+            known.clone_from(&i.list);
+            Ok(Got::Inbox(i))
+        }
+        Order::Find(q) => c.find(q, FINDS).map(Got::Found),
+        Order::Send(_) => Ok(Got::Nothing),
     }
 }
 /// Different for every message.
@@ -325,13 +397,20 @@ impl App {
     fn mail_connect(&mut self, address: String, password: String, primary: bool) {
         self.post_number = self.post_number.wrapping_add(1);
         self.st.mail = Mail { line: Line::Connecting, ..Default::default() };
-        self.post = Some(Engine::start(&self.link, self.post_number, address, password, primary));
+        self.post = Some(Engine::start(&self.link, self.post_number, address, password, primary, self.st.cfg.mail.codes));
         self.dirty |= topic::MAIL | topic::VIEW | topic::SIZE;
     }
     /// The settings are different now.
     pub fn mail_changed(&mut self) {
         let m = &self.st.cfg.mail;
-        let same = self.post.as_ref().is_some_and(|e| e.address == m.address && e.primary == m.primary);
+        let same = self.post.as_ref().is_some_and(|e| {
+            e.want.codes.store(m.codes, SeqCst);
+            // The same account, only sorted in another way.
+            if e.address == m.address && e.want.primary.swap(m.primary, SeqCst) != m.primary {
+                e.order(Order::Look);
+            }
+            e.address == m.address
+        });
         if !same && self.st.mail.trying.is_none() {
             self.mail_start();
         }
@@ -392,12 +471,26 @@ impl App {
                     // Asking again with the same password could lock the account.
                     (self.post, self.post_key, self.st.mail.trying) = (None, None, None);
                 }
-                self.st.mail.line = l;
+                (self.st.mail.line, self.st.mail.looking) = (l, false);
                 self.dirty |= topic::VIEW | topic::SIZE;
             }
             News::Read(u, c) => {
                 self.st.mail.has_read(u, c.map_err(|e| e.trim_end_matches('.').to_string()));
                 self.dirty |= topic::SIZE;
+            }
+            News::Code(digits, from) => {
+                if self.st.cfg.mail.codes {
+                    self.code(digits, from);
+                }
+            }
+            News::Found(q, r) => {
+                if let Some(f) = self.st.mail.found.as_mut().filter(|f| f.words == q) {
+                    match r {
+                        Ok(v) => (f.done, f.list) = (Some(Ok(())), v),
+                        Err(e) => f.done = Some(Err(e.trim_end_matches('.').to_string())),
+                    }
+                    self.dirty |= topic::SIZE;
+                }
             }
             News::Undone(o, why) => {
                 self.st.mail.undo(&o);
@@ -440,11 +533,14 @@ impl App {
         }
     }
     fn mail_tell(&mut self, new: &[Brief]) {
+        // One with a code has said what there is to say.
+        let codes = self.st.cfg.mail.codes;
+        let new: Vec<Brief> = new.iter().filter(|b| !codes || b.code.is_none()).cloned().collect();
         if new.is_empty() || !self.st.cfg.mail.tell || !self.st.cfg.alerts.in_pill || self.quiet() || self.panel() == Some(&panel::PANEL) {
             return;
         }
         let one = |b: &Brief| b.from.shown().to_string();
-        let (title, words, to) = match new {
+        let (title, words, to) = match &new[..] {
             [b] => (one(b), panel::subject(b).to_string(), Some(b.uid)),
             v => {
                 let mut who: Vec<String> = vec![];
@@ -521,6 +617,42 @@ impl App {
                 self.st.mail.take(u);
                 self.mail_order(Order::Away(u, bin));
             }
+            Act::MailLook => {
+                self.st.mail.looking = true;
+                match self.st.mail.line {
+                    // It is waiting to try again. It need not wait any longer.
+                    Line::Down(_) => {
+                        if let Some(e) = &self.post {
+                            e.wake();
+                        }
+                    }
+                    _ => self.mail_order(Order::Look),
+                }
+            }
+            Act::MailMore => {
+                let m = &mut self.st.mail;
+                if m.more && !m.looking && m.found.is_none() && m.list.len() < mail::UTMOST {
+                    (m.most, m.looking) = (m.most.max(mail::LISTED) + mail::LISTED, true);
+                    if let Some(e) = &self.post {
+                        e.want.most.store(m.most, SeqCst);
+                        e.order(Order::Look);
+                    }
+                }
+            }
+            Act::MailFind => {
+                let words = self.st.draft(Field::MailFind).trim().to_string();
+                if words.is_empty() {
+                    self.st.mail.found = None;
+                } else if self.st.mail.found.as_ref().is_none_or(|f| f.words != words || matches!(f.done, Some(Err(_)))) {
+                    self.st.mail.found = Some(Found { words: words.clone(), ..Default::default() });
+                    self.mail_order(Order::Find(words));
+                }
+            }
+            Act::MailUnfind => {
+                self.st.drafts.remove(&Field::MailFind);
+                self.set_field(None);
+                self.st.mail.found = None;
+            }
             Act::MailBrowse(u) => {
                 let who = self.st.cfg.mail.address.clone();
                 let b = u.and_then(|u| self.st.mail.get(u)).cloned().unwrap_or_default();
@@ -560,7 +692,7 @@ impl App {
 mod tests {
     use super::*;
     fn inbox(valid: u32, all: &[(u32, bool)]) -> Inbox {
-        Inbox { valid, list: all.iter().map(|(uid, seen)| Brief { uid: *uid, seen: *seen, ..Default::default() }).collect(), unread: all.iter().filter(|a| !a.1).count() }
+        Inbox { valid, list: all.iter().map(|(uid, seen)| Brief { uid: *uid, seen: *seen, ..Default::default() }).collect(), unread: all.iter().filter(|a| !a.1).count(), more: false }
     }
     fn uids(v: &[Brief]) -> Vec<u32> {
         v.iter().map(|b| b.uid).collect()

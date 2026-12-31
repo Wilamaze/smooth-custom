@@ -735,6 +735,7 @@ impl App {
                 // Whose mail it is nobody else has to know.
                 let mut c = self.st.cfg.clone();
                 c.mail.address.clear();
+                (c.phone.device, c.phone.muted) = Default::default();
                 match c.save(&to) {
                     Ok(()) => {
                         self.say("Saved to Downloads", "Smooth settings.toml");
@@ -782,8 +783,9 @@ impl App {
                 self.cancel(Tick::Sought);
                 self.after(Tick::Sought, 2600);
             }
-            Act::MailOpen(_) | Act::MailSeen(..) | Act::MailAway(..) | Act::MailBrowse(_) | Act::MailReply(_) | Act::MailOut => self.mail_act(a, at),
+            Act::MailOpen(_) | Act::MailSeen(..) | Act::MailAway(..) | Act::MailBrowse(_) | Act::MailReply(_) | Act::MailOut | Act::MailLook | Act::MailMore | Act::MailFind | Act::MailUnfind => self.mail_act(a, at),
             Act::MailLeave => self.mail_leave(),
+            Act::PhoneTab(_) | Act::PhoneAnswer(_) | Act::PhoneSend | Act::PhonePress(..) | Act::PhoneChat(_) | Act::PhoneKey(_) | Act::PhoneCall | Act::PhoneMute(_) | Act::PhoneShow | Act::PhoneLook | Act::PhoneCheck => self.phone_act(a, at),
             Act::Unfold(i) => {
                 let v = &mut self.st.unfolded;
                 match v.iter().position(|x| *x == i) {
@@ -1129,6 +1131,9 @@ impl App {
             Field::MailAddress => self.set_field(Some(Field::MailPassword)),
             Field::MailPassword => self.mail_sign_in(),
             Field::Reply => {}
+            Field::PhoneReply => self.act(Act::PhoneSend, self.keyboard()),
+            Field::PhoneNumber => self.act(Act::PhoneCall, self.keyboard()),
+            Field::MailFind => self.act(Act::MailFind, self.keyboard()),
             Field::Limits => {
                 // Explorer copies paths in quotes.
                 let from = text.trim().trim_matches('"').to_string();

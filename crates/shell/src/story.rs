@@ -48,6 +48,7 @@ pub fn go(place: &'static str) -> Option<Act> {
         "Notes" => panel(What::Notes),
         "Spaces" => panel(What::Spaces),
         "Mail panel" => panel(What::Widget(smooth_core::config::Island::Mail)),
+        "iPhone panel" => panel(crate::views::phone::PANEL),
         _ => None,
     }
 }
@@ -95,6 +96,7 @@ pub fn picture(name: &str) -> Option<&'static [u8]> {
         "tiles" => include_bytes!("story/tiles.jpg"),
         "music" => include_bytes!("story/music.jpg"),
         "mail" => include_bytes!("story/mail.jpg"),
+        "phone" => include_bytes!("story/phone.jpg"),
         "edges" => include_bytes!("story/edges.jpg"),
         "map" => include_bytes!("story/map.jpg"),
         _ => return None,

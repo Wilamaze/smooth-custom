@@ -113,6 +113,7 @@ pub enum Page {
     Ai,
     Feeds,
     Mail,
+    Phone,
     Privacy,
     /// What each version brought.
     Story,
@@ -121,7 +122,7 @@ pub enum Page {
 impl Page {
     /// With which ones a new group begins in the list.
     pub const GROUPS: [Page; 3] = [Page::Bar, Page::Alerts, Page::Privacy];
-    pub const ALL: [Page; 13] = [Page::General, Page::Look, Page::Bar, Page::Items, Page::Home, Page::Alerts, Page::Keys, Page::Feeds, Page::Mail, Page::Ai, Page::Privacy, Page::Story, Page::About];
+    pub const ALL: [Page; 14] = [Page::General, Page::Look, Page::Bar, Page::Items, Page::Home, Page::Alerts, Page::Keys, Page::Feeds, Page::Mail, Page::Phone, Page::Ai, Page::Privacy, Page::Story, Page::About];
 }
 
 impl Field {
@@ -150,6 +151,10 @@ pub enum Field {
     MailAddress,
     MailPassword,
     Reply,
+    MailFind,
+    /// An answer to somebody on the phone, and a number to call.
+    PhoneReply,
+    PhoneNumber,
     Town,
     Github,
     Calendar,
@@ -417,6 +422,24 @@ pub enum Act {
     /// In the browser: one, or the inbox.
     MailBrowse(Option<u32>),
     MailReply(bool),
+    /// See what is new, show older ones, and search all mail.
+    MailLook,
+    MailMore,
+    MailFind,
+    MailUnfind,
+    PhoneTab(crate::phone::PhoneTab),
+    /// Show a notification of the phone and write an answer, if it takes one.
+    PhoneAnswer(Option<u32>),
+    PhoneSend,
+    /// Press this button of a notification.
+    PhonePress(u32, usize),
+    PhoneChat(Option<String>),
+    PhoneKey(char),
+    PhoneCall,
+    PhoneMute(String),
+    PhoneShow,
+    PhoneLook,
+    PhoneCheck,
     MailLeave,
     MailOut,
     /// To a page of the settings, and to the row there that is called so.
@@ -512,6 +535,8 @@ pub enum To {
     File(String),
     /// An e-mail, or all of them.
     Mail(Option<u32>),
+    /// A notification of the iPhone.
+    Phone,
 }
 
 /// What a colour can be chosen for.
@@ -666,6 +691,7 @@ pub struct State {
     /// The row of the settings that somebody was brought to.
     pub led_to: Option<&'static str>,
     pub mail: crate::post::Mail,
+    pub phone: crate::phone::Phone,
     pub awake: bool,
     /// Whether the night light of Windows is on, if it can be switched from here.
     pub night: Option<bool>,
@@ -920,6 +946,7 @@ impl State {
             sure: false,
             led_to: None,
             mail: Default::default(),
+            phone: Default::default(),
             awake: false,
             night: None,
             unfolded: vec![1],

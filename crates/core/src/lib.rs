@@ -21,6 +21,7 @@ pub mod night;
 pub mod mail;
 pub mod mime;
 pub mod notes;
+pub mod phone;
 pub mod quickadd;
 pub mod release;
 pub mod removal;

@@ -15,7 +15,11 @@ pub const STRIP: f32 = bar::PILL_H + MARGIN * 2.0 - 4.0;
 /// `grown`: an island that has turned into a panel of that size; the others make room for it.
 pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>) -> Vec<(Island, Rect)> {
     // Without an account it is as if nobody had ever heard of mail.
-    let order: Vec<Island> = st.cfg.bar.order.iter().copied().filter(|i| *i != Island::Mail || crate::views::mail::there(st)).collect();
+    let order: Vec<Island> = st.cfg.bar.order.iter().copied().filter(|i| match i {
+        Island::Mail => crate::views::mail::there(st),
+        Island::Phone => crate::views::phone::there(st),
+        _ => true,
+    }).collect();
     let (gap, edge) = (st.cfg.bar.gap, st.cfg.bar.edge);
     // Up to the end all of this is about places along the bar, whichever way that runs.
     let screen = (ctx.w, ctx.h);

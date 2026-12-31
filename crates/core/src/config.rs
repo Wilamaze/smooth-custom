@@ -152,6 +152,8 @@ pub enum Island {
     Alerts,
     /// How many e-mails are unread. Only there with an account.
     Mail,
+    /// The iPhone, while it is used here.
+    Phone,
 }
 
 impl Island {
@@ -174,6 +176,7 @@ impl Island {
         Island::Clock,
         Island::Alerts,
         Island::Mail,
+        Island::Phone,
     ];
     /// The pill and the apps are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
@@ -181,7 +184,7 @@ impl Island {
     }
     /// Those that are only there while they have something to say.
     pub fn comes_and_goes(self) -> bool {
-        matches!(self, Island::Call | Island::Downloads | Island::Alerts | Island::Mail)
+        matches!(self, Island::Call | Island::Downloads | Island::Alerts | Island::Mail | Island::Phone)
     }
 }
 
@@ -196,6 +199,7 @@ pub struct Config {
     pub search: SearchCfg,
     pub alerts: Alerts,
     pub mail: Mail,
+    pub phone: Phone,
     pub games: Games,
     pub feeds: Feeds,
     pub ai: Ai,
@@ -465,6 +469,8 @@ pub struct Bar {
     pub alerts: bool,
     /// The mail button, once there is an account.
     pub mail: bool,
+    /// The iPhone button, once it is used here.
+    pub phone: bool,
     /// Upright sliders in quick settings.
     pub upright: bool,
     /// Bars next to the buttons of a call that move while somebody speaks.
@@ -487,7 +493,7 @@ impl Bar {
     }
     /// The parts that come and go have their place in the row even when they are not there.
     pub fn settle(&mut self) {
-        let parts = [(Island::Mail, self.mail, Island::Status), (Island::Downloads, self.downloads, Island::Pill), (Island::Call, self.calls, Island::Pill), (Island::Alerts, self.alerts, Island::Status), (Island::Clock, self.own_clock, Island::Status)];
+        let parts = [(Island::Mail, self.mail, Island::Status), (Island::Phone, self.phone, Island::Status), (Island::Downloads, self.downloads, Island::Pill), (Island::Call, self.calls, Island::Pill), (Island::Alerts, self.alerts, Island::Status), (Island::Clock, self.own_clock, Island::Status)];
         for (i, on, before) in parts {
             if !on {
                 self.order.retain(|x| *x != i);
@@ -755,7 +761,7 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
-            order: vec![Disk, Memory, Cpu, Status, Mail, Pill, Call, Downloads, Apps, Ai],
+            order: vec![Disk, Memory, Cpu, Status, Phone, Mail, Pill, Call, Downloads, Apps, Ai],
             all_screens: true,
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
@@ -799,6 +805,7 @@ impl Default for Bar {
             own_clock: false,
             alerts: false,
             mail: true,
+            phone: true,
             upright: false,
             call_bars: false,
         }
@@ -828,10 +835,35 @@ pub struct Mail {
     pub primary: bool,
     /// Say when there is something new.
     pub tell: bool,
+    /// Show codes that arrive in the pill.
+    pub codes: bool,
 }
 impl Default for Mail {
     fn default() -> Self {
-        Self { address: String::new(), primary: true, tell: true }
+        Self { address: String::new(), primary: true, tell: true, codes: false }
+    }
+}
+/// The iPhone, by way of Phone Link. Nothing of it happens until somebody wants it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Phone {
+    pub on: bool,
+    /// Which of the Bluetooth devices it is. Empty: the one that says so.
+    pub device: String,
+    /// Reply and press the buttons of a notification.
+    pub answer: bool,
+    /// Read and write chats in the window of Phone Link, which nobody has promised to keep as it is.
+    pub chats: bool,
+    pub dial: bool,
+    pub photos: bool,
+    /// Only say which app it is.
+    pub hide: bool,
+    /// Apps on the phone that say nothing here.
+    pub muted: Vec<String>,
+}
+impl Default for Phone {
+    fn default() -> Self {
+        Self { on: false, device: String::new(), answer: true, chats: false, dial: true, photos: true, hide: false, muted: vec![] }
     }
 }
 impl Default for Alerts {
@@ -973,6 +1005,7 @@ impl Config {
             search: section(t, "search"),
             alerts: section(t, "alerts"),
             mail: section(t, "mail"),
+            phone: section(t, "phone"),
             games: section(t, "games"),
             feeds: section(t, "feeds"),
             ai: section(t, "ai"),
@@ -987,7 +1020,7 @@ impl Config {
     }
     /// Does anything need the notifications of other programs? If not, nobody reads them.
     pub fn reads_notifications(&self) -> bool {
-        self.home.notifications || self.alerts.in_pill || self.alerts.codes || self.bar.alerts
+        self.home.notifications || self.alerts.in_pill || self.alerts.codes || self.bar.alerts || self.phone.on
     }
     pub fn repair(&mut self) {
         // A language this version does not have, from a newer one or a typo, follows the system.
@@ -1043,6 +1076,7 @@ impl Config {
         (c.weather, c.feeds, c.ai) = (self.weather.clone(), self.feeds.clone(), self.ai.clone());
         // Signing out is a matter of its own.
         c.mail.address.clone_from(&self.mail.address);
+        (c.phone.device, c.phone.muted) = (self.phone.device.clone(), self.phone.muted.clone());
         (c.games.exes, c.alerts.muted, c.look.themes) = (self.games.exes.clone(), self.alerts.muted.clone(), self.look.themes.clone());
         c.repair();
         c
